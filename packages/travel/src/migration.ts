@@ -1,0 +1,111 @@
+/**
+ * Schema for trips, their itineraries and packing lists, and the re-usable list templates.
+ * The server applies it as migration `0031_travel` (apps/server/src/db/migrations.ts); the
+ * package's own tests apply it to a scratch schema. Never edit it once applied: add a new
+ * migration instead.
+ */
+export const TRAVEL_MIGRATION_ID = "0031_travel";
+
+export const TRAVEL_MIGRATION_SQL = `
+  create table trips (
+    id uuid primary key,
+    title text not null,
+    -- idea | planning | booked | travelling | done
+    status text not null default 'planning',
+    destination text,
+    start_date date,
+    end_date date,
+    -- Names, as Dave calls them ("Dave", "Noah"): per-person packing items are made for each.
+    travellers text[] not null default '{}',
+    -- What kind of trip: beach, city, skiing, abroad, driving, kids… Templates' items can depend on them.
+    tags text[] not null default '{}',
+    notes text not null default '',
+    -- The trip's section of the personal to-do list (its jobs: "book parking", "check in online").
+    jobs_list_id uuid references todo_lists (id) on delete set null,
+    created_by text not null,
+    created_at timestamptz not null default now(),
+    updated_at timestamptz not null default now()
+  );
+  create index trips_dates_idx on trips (start_date);
+
+  create table trip_items (
+    id uuid primary key,
+    trip_id uuid not null references trips (id) on delete cascade,
+    -- flight | train | ferry | bus | car | stay | activity | food | note
+    kind text not null,
+    title text not null,
+    -- Local wall-clock times where it happens ("YYYY-MM-DDTHH:MM") and their zones: a flight
+    -- leaves in one zone and lands in another. starts_at/ends_at are the instants, for sorting.
+    start_local text,
+    start_tz text,
+    starts_at timestamptz,
+    end_local text,
+    end_tz text,
+    ends_at timestamptz,
+    -- A day with no time ("day 3: the beach"); null when start_local is set.
+    day date,
+    -- Where it is (a stay, an activity), or where it leaves from (a flight, a drive).
+    place text,
+    -- Where it arrives, for travel between places.
+    to_place text,
+    booking_ref text,
+    provider text,
+    cost numeric(12, 2),
+    currency text,
+    -- idea | planned | booked
+    status text not null default 'planned',
+    notes text not null default '',
+    -- dave | agent
+    created_by text not null,
+    created_at timestamptz not null default now(),
+    updated_at timestamptz not null default now()
+  );
+  create index trip_items_trip_idx on trip_items (trip_id, starts_at);
+
+  create table list_templates (
+    id uuid primary key,
+    name text not null,
+    -- packing: ticked off on the trip page | tasks: jobs before the trip, onto the to-do list with due dates
+    kind text not null,
+    position integer not null default 0,
+    created_at timestamptz not null default now(),
+    updated_at timestamptz not null default now()
+  );
+  create unique index list_templates_name_idx on list_templates (lower(name));
+
+  create table template_items (
+    id uuid primary key,
+    template_id uuid not null references list_templates (id) on delete cascade,
+    text text not null,
+    section text not null default '',
+    -- One for each traveller.
+    per_person boolean not null default false,
+    -- A quantity per night of the trip ("socks: 1 a night"), capped at max_qty.
+    per_night numeric(6, 2),
+    max_qty integer,
+    -- Only for trips with at least one of these tags; empty for every trip.
+    tags text[] not null default '{}',
+    -- tasks templates: due this many days before the trip starts (0: the day itself).
+    days_before integer,
+    position integer not null,
+    created_at timestamptz not null default now()
+  );
+  create index template_items_template_idx on template_items (template_id, position);
+
+  create table trip_list_items (
+    id uuid primary key,
+    trip_id uuid not null references trips (id) on delete cascade,
+    text text not null,
+    section text not null default '',
+    traveller text,
+    qty integer,
+    packed boolean not null default false,
+    -- Where it came from, so applying a template twice doesn't add it twice.
+    template_id uuid references list_templates (id) on delete set null,
+    template_item_id uuid references template_items (id) on delete set null,
+    position integer not null,
+    created_at timestamptz not null default now(),
+    updated_at timestamptz not null default now()
+  );
+  create index trip_list_items_trip_idx on trip_list_items (trip_id, position);
+`;

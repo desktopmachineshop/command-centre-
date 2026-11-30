@@ -1,0 +1,189 @@
+import { z } from "zod";
+import { type CreatedBy, ITEM_KINDS, ITEM_STATUSES, itemLine, TEMPLATE_KINDS, TRIP_STATUSES, tripLine } from "./model";
+import type { TravelOps } from "./ops";
+import { TravelInputError } from "./store";
+
+const date = z.string().regex(/^\d{4}-\d{2}-\d{2}$/, "YYYY-MM-DD");
+const opt = <T extends z.ZodTypeAny>(t: T) => t.nullable().optional();
+
+export const TripFields = z.object({
+  title: z.string().trim().min(1).max(120),
+  status: z.enum(TRIP_STATUSES).optional().describe("idea | planning (default) | booked | travelling | done"),
+  destination: opt(z.string().max(200)),
+  startDate: opt(date).describe("Day of leaving, YYYY-MM-DD"),
+  endDate: opt(date).describe("Day of coming home, YYYY-MM-DD"),
+  travellers: z.array(z.string().max(60)).max(20).optional().describe('Who is going, by first name, e.g. ["Dave", "Noah"]'),
+  tags: z.array(z.string().max(30)).max(20).optional().describe("Kind of trip: beach, city, skiing, camping, abroad, driving, flying, kids…; templates' items can depend on them"),
+  notes: z.string().max(5000).optional(),
+});
+export const TripUpdate = TripFields.partial().extend({ id: z.string() });
+
+export const ItemFields = z.object({
+  kind: z.enum(ITEM_KINDS),
+  title: z.string().trim().min(1).max(200).describe('e.g. "TP1331 Bristol to Lisbon", "Hotel Avenida", "Sintra day trip"'),
+  start: opt(z.string()).describe("YYYY-MM-DDTHH:MM in the local time where it starts, or YYYY-MM-DD for a day with no time"),
+  startTz: opt(z.string()).describe('Zone where it starts, e.g. "Europe/London". Default: endTz, else UK'),
+  end: opt(z.string()).describe("YYYY-MM-DDTHH:MM local to endTz (a flight's landing, a stay's check-out), or YYYY-MM-DD"),
+  endTz: opt(z.string()).describe('Zone where it ends, e.g. "Europe/Lisbon". Default: startTz'),
+  place: opt(z.string().max(300)).describe("Where it is, or where it leaves from"),
+  toPlace: opt(z.string().max(300)).describe("Where it arrives (travel items)"),
+  bookingRef: opt(z.string().max(100)),
+  provider: opt(z.string().max(100)),
+  cost: opt(z.number()),
+  currency: opt(z.string().max(3)).describe("GBP, EUR…"),
+  status: z.enum(ITEM_STATUSES).optional().describe("idea | planned (default) | booked"),
+  notes: z.string().max(5000).optional(),
+});
+export const ItemsAdd = z.object({ tripId: z.string(), items: z.array(ItemFields).min(1).max(50) });
+export const ItemUpdate = ItemFields.partial().extend({ id: z.string() });
+export const ById = z.object({ id: z.string() });
+
+export const TemplateItemFields = z.object({
+  text: z.string().trim().min(1).max(200),
+  section: z.string().max(60).optional().describe("Clothes, Toiletries, Tech, Documents…"),
+  perPerson: z.boolean().optional().describe("One for each traveller"),
+  perNight: opt(z.number().positive().max(20)).describe("Quantity per night away, e.g. 1 for socks"),
+  maxQty: opt(z.number().int().min(1).max(99)).describe("Cap for perNight"),
+  tags: z.array(z.string().max(30)).max(10).optional().describe("Only for trips with one of these tags; none: every trip"),
+  daysBefore: opt(z.number().int().min(0).max(365)).describe("tasks templates: due this many days before leaving"),
+});
+export const TemplateSave = z.object({
+  name: z.string().trim().min(1).max(60),
+  kind: z.enum(TEMPLATE_KINDS).optional().describe("packing (default for a new template) | tasks"),
+  items: z.array(TemplateItemFields).max(200).default([]),
+});
+export const TemplatesApply = z.object({ tripId: z.string(), templates: z.array(z.string()).min(1).max(10).describe("Template names or ids") });
+export const PackingFields = z.object({
+  text: z.string().trim().min(1).max(200),
+  section: z.string().max(60).optional(),
+  traveller: opt(z.string().max(60)),
+  qty: opt(z.number().int().min(1).max(99)),
+});
+export const PackingAdd = z.object({ tripId: z.string(), items: z.array(PackingFields).min(1).max(100) });
+export const PackingTick = z.object({ tripId: z.string(), ids: z.array(z.string()).min(1).max(200), packed: z.boolean().default(true) });
+export const JobsAdd = z.object({ tripId: z.string(), items: z.array(z.object({ text: z.string().trim().min(1).max(500), due: opt(date) })).min(1).max(50) });
+
+interface TravelAction<S extends z.ZodTypeAny> {
+  description: string;
+  schema: S;
+  run(ops: TravelOps, p: z.infer<S>, createdBy: CreatedBy): Promise<string>;
+}
+const action = <S extends z.ZodTypeAny>(a: TravelAction<S>) => a;
+
+const must = <T>(v: T | null, what: string): T => {
+  if (v == null) throw new TravelInputError(`no ${what} with that id`);
+  return v;
+};
+
+/** Every travel write, by action type: run directly for Dave and trusted tasks, or as an approved proposal. */
+export const TRAVEL_ACTIONS = {
+  "travel.trip.create": action({
+    description: "Create a trip. payload: { title, status?, destination?, startDate?, endDate?, travellers?, tags?, notes? }",
+    schema: TripFields,
+    run: async (ops, p, by) => `Created ${tripLine(await ops.store.createTrip(p, by)).slice(2)}`,
+  }),
+  "travel.trip.update": action({
+    description: "Change a trip. payload: { id, title?, status?, destination?, startDate?, endDate?, travellers?, tags?, notes? }",
+    schema: TripUpdate,
+    run: async (ops, { id, ...patch }) => `Updated ${tripLine(must(await ops.updateTrip(id, patch), "trip")).slice(2)}`,
+  }),
+  "travel.items.add": action({
+    description:
+      "Add itinerary items (flights, stays, activities…) to a trip. payload: { tripId, items: [{ kind, title, start?, startTz?, end?, endTz?, place?, toPlace?, bookingRef?, provider?, cost?, currency?, status?, notes? }] }",
+    schema: ItemsAdd,
+    run: async (ops, p, by) => {
+      const added = await ops.store.addItems(p.tripId, p.items, by);
+      return `Added to the itinerary:\n${added.map(itemLine).join("\n")}`;
+    },
+  }),
+  "travel.item.update": action({
+    description: "Change an itinerary item. payload: { id, …any item field }",
+    schema: ItemUpdate,
+    run: async (ops, { id, ...patch }) => `Updated ${itemLine(must(await ops.store.updateItem(id, patch), "itinerary item")).slice(2)}`,
+  }),
+  "travel.item.remove": action({
+    description: "Remove an itinerary item. payload: { id }",
+    schema: ById,
+    run: async (ops, { id }) => {
+      const item = must(await ops.store.getItem(id), "itinerary item");
+      await ops.store.deleteItem(id);
+      return `Removed ${item.title} from the itinerary.`;
+    },
+  }),
+  "travel.template.save": action({
+    description:
+      "Create a re-usable list template, or add items to one. payload: { name, kind? (packing | tasks), items: [{ text, section?, perPerson?, perNight?, maxQty?, tags?, daysBefore? }] }",
+    schema: TemplateSave,
+    run: async (ops, p) => {
+      let t = await ops.store.findTemplate(p.name);
+      const made = !t;
+      if (!t) t = await ops.store.createTemplate(p.name, p.kind ?? "packing");
+      else if (p.kind && p.kind !== t.kind) throw new TravelInputError(`${t.name} is a ${t.kind} template`);
+      // Items already on it (same text and section) are left as they are.
+      const have = new Set(t.items.map((i) => `${i.section.toLowerCase()}|${i.text.toLowerCase()}`));
+      const fresh = p.items.filter((i) => !have.has(`${(i.section ?? "").trim().toLowerCase()}|${i.text.trim().toLowerCase()}`));
+      const added = await ops.store.addTemplateItems(t.id, fresh);
+      return `${made ? "Created" : "Updated"} the ${t.kind} template ${t.name}: ${added.length} item${added.length === 1 ? "" : "s"} added${p.items.length > fresh.length ? `, ${p.items.length - fresh.length} already on it` : ""}.`;
+    },
+  }),
+  "travel.templates.apply": action({
+    description: "Apply templates to a trip: packing ones onto its packing list, tasks ones onto its to-do section with due dates. payload: { tripId, templates: [names] }",
+    schema: TemplatesApply,
+    run: async (ops, p, by) => {
+      const r = await ops.applyTemplates(p.tripId, p.templates, by);
+      return `Applied ${r.applied.join(", ")}: ${r.packing.length} packing item${r.packing.length === 1 ? "" : "s"} and ${r.jobs.length} job${r.jobs.length === 1 ? "" : "s"} added (anything already there was skipped).`;
+    },
+  }),
+  "travel.packing.add": action({
+    description: "Add items to a trip's packing list. payload: { tripId, items: [{ text, section?, traveller?, qty? }] }",
+    schema: PackingAdd,
+    run: async (ops, p) => {
+      const added = await ops.store.addPacking(p.tripId, p.items);
+      return `Added ${added.length} item${added.length === 1 ? "" : "s"} to the packing list.`;
+    },
+  }),
+  "travel.packing.tick": action({
+    description: "Tick (or untick, packed: false) packing items. payload: { tripId, ids, packed? }",
+    schema: PackingTick,
+    run: async (ops, p) => `${await ops.store.setPacked(p.tripId, p.ids, p.packed)} item(s) marked ${p.packed ? "packed" : "not packed"}.`,
+  }),
+  "travel.jobs.add": action({
+    description: "Add jobs to do before a trip (onto its section of the personal to-do list). payload: { tripId, items: [{ text, due? (YYYY-MM-DD) }] }",
+    schema: JobsAdd,
+    run: async (ops, p, by) => {
+      const trip = must(await ops.store.getTrip(p.tripId), "trip");
+      const added = await ops.addJobs(trip, p.items, by);
+      return `Added ${added.length} job${added.length === 1 ? "" : "s"} to ${added[0]?.listName ?? "the trip's to-do section"}.`;
+    },
+  }),
+} as const;
+
+export type TravelActionType = keyof typeof TRAVEL_ACTIONS;
+
+function parse<T>(schema: z.ZodType<T>, payload: unknown): T {
+  const r = schema.safeParse(payload);
+  if (!r.success) throw new TravelInputError(`Invalid payload: ${r.error.issues.map((i) => `${i.path.join(".") || "payload"} ${i.message}`).join("; ")}`);
+  return r.data;
+}
+
+/** Runs a travel action now and describes what it did. */
+export async function runTravelAction(ops: TravelOps, type: TravelActionType, payload: unknown, createdBy: CreatedBy): Promise<string> {
+  const a = TRAVEL_ACTIONS[type] as TravelAction<z.ZodTypeAny>;
+  return a.run(ops, parse(a.schema, payload), createdBy);
+}
+
+/** Executors for the ActionService: travel writes that came as proposals (from a task started by outside input). */
+export function createTravelExecutors(ops: TravelOps) {
+  return Object.fromEntries(
+    (Object.keys(TRAVEL_ACTIONS) as TravelActionType[]).map((type) => [
+      type,
+      {
+        description: TRAVEL_ACTIONS[type].description,
+        validate(payload: Record<string, unknown>) {
+          parse(TRAVEL_ACTIONS[type].schema as z.ZodTypeAny, payload);
+        },
+        execute: (payload: Record<string, unknown>) => runTravelAction(ops, type, payload, "agent"),
+      },
+    ]),
+  );
+}

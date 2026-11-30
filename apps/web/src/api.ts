@@ -239,6 +239,74 @@ export type SocialOutboxEntry = {
 
 export type SocialEvent = Event & { taskId: string | null; taskStatus: string | null };
 
+// --- travel: the Travel page (GET /api/travel/…) ---
+export type TripStatus = "idea" | "planning" | "booked" | "travelling" | "done";
+export type TripItemKind = "flight" | "train" | "ferry" | "bus" | "car" | "stay" | "activity" | "food" | "note";
+export type Trip = {
+  id: string;
+  title: string;
+  status: TripStatus;
+  destination: string | null;
+  startDate: string | null;
+  endDate: string | null;
+  travellers: string[];
+  tags: string[];
+  notes: string;
+  jobsListId: string | null;
+};
+export type TripSummary = Trip & { itemCount: number; packed: number; toPack: number };
+export type TripItem = {
+  id: string;
+  tripId: string;
+  kind: TripItemKind;
+  title: string;
+  /** Local wall-clock "YYYY-MM-DDTHH:MM" where it starts, and that place's zone. */
+  startLocal: string | null;
+  startTz: string | null;
+  startsAt: string | null;
+  endLocal: string | null;
+  endTz: string | null;
+  day: string | null;
+  place: string | null;
+  toPlace: string | null;
+  bookingRef: string | null;
+  provider: string | null;
+  cost: number | null;
+  currency: string | null;
+  status: "idea" | "planned" | "booked";
+  notes: string;
+  createdBy: "dave" | "agent";
+};
+/** What the item forms send: times as "YYYY-MM-DDTHH:MM" (or a bare date) local to their zone. */
+export type TripItemInput = Partial<Omit<TripItem, "id" | "tripId" | "startLocal" | "endLocal" | "startsAt" | "day" | "createdBy">> & {
+  start?: string | null;
+  end?: string | null;
+};
+export type PackingItem = { id: string; tripId: string; text: string; section: string; traveller: string | null; qty: number | null; packed: boolean; templateId: string | null };
+export type TemplateItem = {
+  id: string;
+  templateId: string;
+  text: string;
+  section: string;
+  perPerson: boolean;
+  perNight: number | null;
+  maxQty: number | null;
+  tags: string[];
+  daysBefore: number | null;
+};
+export type ListTemplate = { id: string; name: string; kind: "packing" | "tasks"; items: TemplateItem[] };
+export type TemplateItemInput = Partial<Omit<TemplateItem, "id" | "templateId">> & { text?: string };
+export type TripView = {
+  trip: Trip;
+  nights: number | null;
+  items: TripItem[];
+  itinerary: { days: { day: string; items: TripItem[]; staying: TripItem | null }[]; undated: TripItem[] };
+  packing: PackingItem[];
+  jobs: TodoItem[];
+};
+export type TripInput = Partial<Pick<Trip, "title" | "status" | "destination" | "startDate" | "endDate" | "travellers" | "tags" | "notes">>;
+// --- end travel ---
+
 // --- pa: the Today page (GET /api/pa/today etc.) ---
 export type CalendarEvent = {
   accountId: string;
@@ -627,6 +695,32 @@ export function createApi(conn: Connection, onUnauthorized?: () => void) {
     socialOutbox: () => call<SocialOutboxEntry[]>("/social/outbox"),
     cancelOutbox: (id: string) => post<SocialOutboxEntry>(`/social/outbox/${id}/cancel`),
     compose: (campaign: Campaign) => post<Proposal>("/social/compose", campaign),
+    // --- travel ---
+    trips: (done = false) => call<TripSummary[]>(`/travel/trips${done ? "?done=1" : ""}`),
+    trip: (id: string) => call<TripView>(`/travel/trips/${id}`),
+    createTrip: (t: TripInput & { title: string }) => post<Trip>("/travel/trips", t),
+    updateTrip: (id: string, t: TripInput) => call<Trip>(`/travel/trips/${id}`, { method: "PATCH", body: JSON.stringify(t) }),
+    /** Its jobs on the to-do list go too, unless keepJobs. */
+    deleteTrip: (id: string, keepJobs = false) => call(`/travel/trips/${id}${keepJobs ? "?keepJobs=1" : ""}`, { method: "DELETE" }),
+    addTripItem: (tripId: string, item: TripItemInput & { kind: TripItemKind; title: string }) => post<TripItem[]>(`/travel/trips/${tripId}/items`, item),
+    updateTripItem: (id: string, item: TripItemInput) => call<TripItem>(`/travel/items/${id}`, { method: "PATCH", body: JSON.stringify(item) }),
+    deleteTripItem: (id: string) => call(`/travel/items/${id}`, { method: "DELETE" }),
+    addPacking: (tripId: string, item: { text: string; section?: string; traveller?: string | null; qty?: number | null }) => post<PackingItem[]>(`/travel/trips/${tripId}/packing`, item),
+    updatePacking: (id: string, change: { packed?: boolean; text?: string; section?: string; qty?: number | null }) =>
+      call<PackingItem>(`/travel/packing/${id}`, { method: "PATCH", body: JSON.stringify(change) }),
+    deletePacking: (id: string) => call(`/travel/packing/${id}`, { method: "DELETE" }),
+    resetPacking: (tripId: string) => post<{ changed: number }>(`/travel/trips/${tripId}/packing/reset`),
+    packingToTemplate: (id: string, templateId: string) => post<{ added: TemplateItem[] }>(`/travel/packing/${id}/to-template`, { templateId }),
+    applyTemplates: (tripId: string, templates: string[]) => post<{ packing: PackingItem[]; jobs: TodoItem[]; applied: string[] }>(`/travel/trips/${tripId}/apply`, { templates }),
+    addTripJob: (tripId: string, text: string, due?: string | null) => post<TodoItem[]>(`/travel/trips/${tripId}/jobs`, { text, due: due || null }),
+    templates: () => call<ListTemplate[]>("/travel/templates"),
+    createTemplate: (name: string, kind: "packing" | "tasks") => post<ListTemplate>("/travel/templates", { name, kind }),
+    renameTemplate: (id: string, name: string) => call<ListTemplate>(`/travel/templates/${id}`, { method: "PATCH", body: JSON.stringify({ name }) }),
+    deleteTemplate: (id: string) => call(`/travel/templates/${id}`, { method: "DELETE" }),
+    addTemplateItem: (templateId: string, item: TemplateItemInput & { text: string }) => post<TemplateItem[]>(`/travel/templates/${templateId}/items`, item),
+    updateTemplateItem: (id: string, item: TemplateItemInput) => call<TemplateItem>(`/travel/template-items/${id}`, { method: "PATCH", body: JSON.stringify(item) }),
+    deleteTemplateItem: (id: string) => call(`/travel/template-items/${id}`, { method: "DELETE" }),
+    // --- end travel ---
     // --- pa ---
     today: (day?: string) => call<TodayView>(`/pa/today${day ? `?day=${day}` : ""}`),
     // --- learning ---

@@ -114,6 +114,13 @@ Answer from the numbers, in the profile's `unit` (kg unless it says lb), rounded
 beyond what he asks; a gap of a week or more without training is worth one line, not a lecture.
 If the server isn't in your tools, openGym isn't connected: say so (Accounts → openGym).
 
+## Trips and holidays (MCP server `travel`)
+
+Trips, their itineraries, packing lists and jobs before leaving are in the `travel` tools; see
+the `trip-planning` skill. A trip's jobs are a section of the personal to-do list
+("Trips / Lisbon"), so they show up with the other to-dos. In the brief and wrap, mention a
+trip that starts within the week (`list_trips`) and its open jobs.
+
 ## Planning Dave's day (morning brief, evening wrap, "plan my day")
 
 1. Calendar first: fixed commitments, travel, prep needed, clashes.

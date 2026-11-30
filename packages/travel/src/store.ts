@@ -1,0 +1,565 @@
+import { randomUUID } from "node:crypto";
+import { DEFAULT_TIMEZONE, isDate } from "@cc/pa";
+import {
+  type CreatedBy,
+  expandPackingTemplate,
+  isLocalDateTime,
+  isTimeZone,
+  ITEM_KINDS,
+  ITEM_STATUSES,
+  type ItemKind,
+  type ItemStatus,
+  type ListTemplate,
+  localInstant,
+  type PackingItem,
+  TEMPLATE_KINDS,
+  type TemplateItem,
+  type TemplateKind,
+  type Trip,
+  TRIP_STATUSES,
+  type TripItem,
+  type TripStatus,
+  type TripSummary,
+} from "./model";
+
+/** What PgTravelStore needs from a pg Pool (or client): parameterised queries. */
+export interface Queryable {
+  query(text: string, params?: unknown[]): Promise<{ rows: any[]; rowCount?: number | null }>;
+}
+
+/** A mistake in what was asked for (a bad date, an unknown kind): the caller's to fix. */
+export class TravelInputError extends Error {}
+
+export interface TripInput {
+  title?: string;
+  status?: TripStatus;
+  destination?: string | null;
+  startDate?: string | null;
+  endDate?: string | null;
+  travellers?: string[];
+  tags?: string[];
+  notes?: string;
+}
+
+export interface TripItemInput {
+  kind?: ItemKind;
+  title?: string;
+  /** "YYYY-MM-DDTHH:MM" local to startTz, or a bare date (then it is `day`, with no time). */
+  start?: string | null;
+  /** Zone of the start, e.g. "Europe/Lisbon". Default: the end's zone, else the trip's home zone. */
+  startTz?: string | null;
+  end?: string | null;
+  endTz?: string | null;
+  place?: string | null;
+  toPlace?: string | null;
+  bookingRef?: string | null;
+  provider?: string | null;
+  cost?: number | null;
+  currency?: string | null;
+  status?: ItemStatus;
+  notes?: string;
+}
+
+export interface TemplateItemInput {
+  text: string;
+  section?: string;
+  perPerson?: boolean;
+  perNight?: number | null;
+  maxQty?: number | null;
+  tags?: string[];
+  daysBefore?: number | null;
+}
+
+export interface PackingInput {
+  text: string;
+  section?: string;
+  traveller?: string | null;
+  qty?: number | null;
+}
+
+const iso = (v: unknown) => (v instanceof Date ? v.toISOString() : v == null ? null : String(v));
+const date = (v: unknown) => (v == null ? null : v instanceof Date ? v.toISOString().slice(0, 10) : String(v).slice(0, 10));
+const num = (v: unknown) => (v == null ? null : Number(v));
+const clean = (s: string | null | undefined) => (s == null ? null : s.trim() || null);
+const cleanList = (xs: string[] | undefined) => [...new Set((xs ?? []).map((x) => x.trim()).filter(Boolean))];
+
+function tripOf(r: any): Trip {
+  return {
+    id: r.id,
+    title: r.title,
+    status: r.status,
+    destination: r.destination,
+    startDate: date(r.start_date),
+    endDate: date(r.end_date),
+    travellers: r.travellers ?? [],
+    tags: r.tags ?? [],
+    notes: r.notes,
+    jobsListId: r.jobs_list_id,
+    createdBy: r.created_by,
+    createdAt: iso(r.created_at)!,
+    updatedAt: iso(r.updated_at)!,
+  };
+}
+
+function itemOf(r: any): TripItem {
+  return {
+    id: r.id,
+    tripId: r.trip_id,
+    kind: r.kind,
+    title: r.title,
+    startLocal: r.start_local,
+    startTz: r.start_tz,
+    startsAt: iso(r.starts_at),
+    endLocal: r.end_local,
+    endTz: r.end_tz,
+    endsAt: iso(r.ends_at),
+    day: date(r.day),
+    place: r.place,
+    toPlace: r.to_place,
+    bookingRef: r.booking_ref,
+    provider: r.provider,
+    cost: num(r.cost),
+    currency: r.currency,
+    status: r.status,
+    notes: r.notes,
+    createdBy: r.created_by,
+    createdAt: iso(r.created_at)!,
+    updatedAt: iso(r.updated_at)!,
+  };
+}
+
+function templateItemOf(r: any): TemplateItem {
+  return {
+    id: r.id,
+    templateId: r.template_id,
+    text: r.text,
+    section: r.section,
+    perPerson: r.per_person,
+    perNight: num(r.per_night),
+    maxQty: r.max_qty,
+    tags: r.tags ?? [],
+    daysBefore: r.days_before,
+    position: r.position,
+  };
+}
+
+function packingOf(r: any): PackingItem {
+  return {
+    id: r.id,
+    tripId: r.trip_id,
+    text: r.text,
+    section: r.section,
+    traveller: r.traveller,
+    qty: r.qty,
+    packed: r.packed,
+    templateId: r.template_id,
+    templateItemId: r.template_item_id,
+    position: r.position,
+  };
+}
+
+function checkTrip(t: TripInput) {
+  if (t.title !== undefined && !t.title.trim()) throw new TravelInputError("a trip needs a title");
+  if (t.status !== undefined && !TRIP_STATUSES.includes(t.status)) throw new TravelInputError(`status must be one of ${TRIP_STATUSES.join(", ")}`);
+  for (const [k, v] of [["startDate", t.startDate], ["endDate", t.endDate]] as const) {
+    if (v != null && !isDate(v)) throw new TravelInputError(`${k} must be YYYY-MM-DD, got "${v}"`);
+  }
+}
+
+/** The columns for an item's when: local times with their zones and the instants, or a bare day. */
+function whenColumns(input: TripItemInput, defaultTz: string) {
+  const startTz = clean(input.startTz) ?? clean(input.endTz) ?? defaultTz;
+  const endTz = clean(input.endTz) ?? startTz;
+  for (const tz of [startTz, endTz]) if (!isTimeZone(tz)) throw new TravelInputError(`"${tz}" is not a time zone (use names like Europe/Lisbon)`);
+  const start = clean(input.start);
+  const end = clean(input.end);
+  for (const v of [start, end]) {
+    if (v != null && !isDate(v) && !isLocalDateTime(v)) throw new TravelInputError(`times must be YYYY-MM-DDTHH:MM (local time where it happens) or YYYY-MM-DD, got "${v}"`);
+  }
+  // A bare start date is a day with no time; a bare end date is the last day (a stay's check-out).
+  const timed = start != null && isLocalDateTime(start);
+  const endLocal = end == null ? null : isLocalDateTime(end) ? end : `${end}T00:00`;
+  const startsAt = timed ? localInstant(start!, startTz) : null;
+  const endsAt = endLocal ? localInstant(endLocal, endTz) : null;
+  if (startsAt && endsAt && endsAt < startsAt) throw new TravelInputError("the end is before the start");
+  return {
+    start_local: timed ? start : null,
+    start_tz: timed ? startTz : null,
+    starts_at: startsAt,
+    end_local: endLocal,
+    end_tz: endLocal ? endTz : null,
+    ends_at: endsAt,
+    day: timed ? null : start,
+  };
+}
+
+function checkItem(i: TripItemInput) {
+  if (i.kind !== undefined && !ITEM_KINDS.includes(i.kind)) throw new TravelInputError(`kind must be one of ${ITEM_KINDS.join(", ")}`);
+  if (i.status !== undefined && !ITEM_STATUSES.includes(i.status)) throw new TravelInputError(`status must be one of ${ITEM_STATUSES.join(", ")}`);
+  if (i.title !== undefined && !i.title.trim()) throw new TravelInputError("an itinerary item needs a title");
+  if (i.cost != null && !Number.isFinite(i.cost)) throw new TravelInputError("cost must be a number");
+}
+
+/** Trips, itineraries, packing lists and the re-usable templates, in Postgres. */
+export class PgTravelStore {
+  constructor(
+    private readonly db: Queryable,
+    /** The zone of times given without one: home. */
+    readonly homeTimeZone: string = DEFAULT_TIMEZONE,
+  ) {}
+
+  // --- Trips ---
+
+  /** Trips, soonest first (undated last); `done` trips only when asked. */
+  async listTrips(opts: { includeDone?: boolean; status?: TripStatus } = {}): Promise<TripSummary[]> {
+    const where: string[] = [];
+    const params: unknown[] = [];
+    if (opts.status) where.push(`t.status = $${params.push(opts.status)}`);
+    else if (!opts.includeDone) where.push(`t.status <> 'done'`);
+    const { rows } = await this.db.query(
+      `select t.*,
+        (select count(*) from trip_items i where i.trip_id = t.id)::int as item_count,
+        (select count(*) from trip_list_items p where p.trip_id = t.id and p.packed)::int as packed,
+        (select count(*) from trip_list_items p where p.trip_id = t.id and not p.packed)::int as to_pack
+       from trips t ${where.length ? `where ${where.join(" and ")}` : ""}
+       order by t.start_date asc nulls last, t.created_at desc`,
+      params,
+    );
+    return rows.map((r) => ({ ...tripOf(r), itemCount: r.item_count, packed: r.packed, toPack: r.to_pack }));
+  }
+
+  async getTrip(id: string): Promise<Trip | null> {
+    if (!isUuid(id)) return null;
+    const { rows } = await this.db.query(`select * from trips where id = $1`, [id]);
+    return rows[0] ? tripOf(rows[0]) : null;
+  }
+
+  async createTrip(input: TripInput & { title: string }, createdBy: CreatedBy): Promise<Trip> {
+    checkTrip(input);
+    if (input.startDate && input.endDate && input.endDate < input.startDate) throw new TravelInputError("the trip ends before it starts");
+    const { rows } = await this.db.query(
+      `insert into trips (id, title, status, destination, start_date, end_date, travellers, tags, notes, created_by)
+       values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10) returning *`,
+      [
+        randomUUID(),
+        input.title.trim(),
+        input.status ?? "planning",
+        clean(input.destination),
+        input.startDate ?? null,
+        input.endDate ?? null,
+        cleanList(input.travellers),
+        cleanList(input.tags).map((t) => t.toLowerCase()),
+        input.notes ?? "",
+        createdBy,
+      ],
+    );
+    return tripOf(rows[0]);
+  }
+
+  async updateTrip(id: string, patch: TripInput): Promise<Trip | null> {
+    checkTrip(patch);
+    const current = await this.getTrip(id);
+    if (!current) return null;
+    const startDate = patch.startDate !== undefined ? patch.startDate : current.startDate;
+    const endDate = patch.endDate !== undefined ? patch.endDate : current.endDate;
+    if (startDate && endDate && endDate < startDate) throw new TravelInputError("the trip ends before it starts");
+    const cols: Record<string, unknown> = {};
+    if (patch.title !== undefined) cols.title = patch.title.trim();
+    if (patch.status !== undefined) cols.status = patch.status;
+    if (patch.destination !== undefined) cols.destination = clean(patch.destination);
+    if (patch.startDate !== undefined) cols.start_date = patch.startDate;
+    if (patch.endDate !== undefined) cols.end_date = patch.endDate;
+    if (patch.travellers !== undefined) cols.travellers = cleanList(patch.travellers);
+    if (patch.tags !== undefined) cols.tags = cleanList(patch.tags).map((t) => t.toLowerCase());
+    if (patch.notes !== undefined) cols.notes = patch.notes;
+    return this.patchRow("trips", id, cols, tripOf);
+  }
+
+  /** Records the trip's section of the to-do list. */
+  async setJobsList(id: string, listId: string | null): Promise<void> {
+    await this.db.query(`update trips set jobs_list_id = $2 where id = $1`, [id, listId]);
+  }
+
+  async deleteTrip(id: string): Promise<boolean> {
+    if (!isUuid(id)) return false;
+    return ((await this.db.query(`delete from trips where id = $1`, [id])).rowCount ?? 0) > 0;
+  }
+
+  // --- Itinerary ---
+
+  async listItems(tripId: string): Promise<TripItem[]> {
+    if (!isUuid(tripId)) return [];
+    const { rows } = await this.db.query(`select * from trip_items where trip_id = $1 order by coalesce(starts_at, day::timestamptz) nulls last, title`, [tripId]);
+    return rows.map(itemOf);
+  }
+
+  async getItem(id: string): Promise<TripItem | null> {
+    if (!isUuid(id)) return null;
+    const { rows } = await this.db.query(`select * from trip_items where id = $1`, [id]);
+    return rows[0] ? itemOf(rows[0]) : null;
+  }
+
+  async addItems(tripId: string, inputs: (TripItemInput & { kind: ItemKind; title: string })[], createdBy: CreatedBy): Promise<TripItem[]> {
+    if (!(await this.getTrip(tripId))) throw new TravelInputError("no such trip");
+    // Check every item before writing any, so a bad one doesn't leave half a booking behind.
+    const prepared = inputs.map((i) => {
+      checkItem(i);
+      return { i, when: whenColumns(i, this.homeTimeZone) };
+    });
+    const out: TripItem[] = [];
+    for (const { i, when } of prepared) {
+      const { rows } = await this.db.query(
+        `insert into trip_items (id, trip_id, kind, title, start_local, start_tz, starts_at, end_local, end_tz, ends_at, day,
+           place, to_place, booking_ref, provider, cost, currency, status, notes, created_by)
+         values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20) returning *`,
+        [
+          randomUUID(),
+          tripId,
+          i.kind,
+          i.title.trim(),
+          when.start_local,
+          when.start_tz,
+          when.starts_at,
+          when.end_local,
+          when.end_tz,
+          when.ends_at,
+          when.day,
+          clean(i.place),
+          clean(i.toPlace),
+          clean(i.bookingRef),
+          clean(i.provider),
+          i.cost ?? null,
+          clean(i.currency)?.toUpperCase() ?? null,
+          i.status ?? "planned",
+          i.notes ?? "",
+          createdBy,
+        ],
+      );
+      out.push(itemOf(rows[0]));
+    }
+    return out;
+  }
+
+  /** Changes an item; any of start, end and their zones re-works the times from what is now set. */
+  async updateItem(id: string, patch: TripItemInput): Promise<TripItem | null> {
+    checkItem(patch);
+    const current = await this.getItem(id);
+    if (!current) return null;
+    const cols: Record<string, unknown> = {};
+    if (["start", "startTz", "end", "endTz"].some((k) => k in patch && (patch as Record<string, unknown>)[k] !== undefined)) {
+      const merged: TripItemInput = {
+        start: patch.start !== undefined ? patch.start : (current.startLocal ?? current.day),
+        startTz: patch.startTz !== undefined ? patch.startTz : current.startTz,
+        end: patch.end !== undefined ? patch.end : current.endLocal,
+        endTz: patch.endTz !== undefined ? patch.endTz : current.endTz,
+      };
+      Object.assign(cols, whenColumns(merged, this.homeTimeZone));
+    }
+    if (patch.kind !== undefined) cols.kind = patch.kind;
+    if (patch.title !== undefined) cols.title = patch.title.trim();
+    if (patch.place !== undefined) cols.place = clean(patch.place);
+    if (patch.toPlace !== undefined) cols.to_place = clean(patch.toPlace);
+    if (patch.bookingRef !== undefined) cols.booking_ref = clean(patch.bookingRef);
+    if (patch.provider !== undefined) cols.provider = clean(patch.provider);
+    if (patch.cost !== undefined) cols.cost = patch.cost;
+    if (patch.currency !== undefined) cols.currency = clean(patch.currency)?.toUpperCase() ?? null;
+    if (patch.status !== undefined) cols.status = patch.status;
+    if (patch.notes !== undefined) cols.notes = patch.notes;
+    return this.patchRow("trip_items", id, cols, itemOf);
+  }
+
+  async deleteItem(id: string): Promise<boolean> {
+    if (!isUuid(id)) return false;
+    return ((await this.db.query(`delete from trip_items where id = $1`, [id])).rowCount ?? 0) > 0;
+  }
+
+  // --- Templates ---
+
+  async listTemplates(): Promise<ListTemplate[]> {
+    const { rows } = await this.db.query(`select * from list_templates order by kind, position, lower(name)`);
+    const { rows: items } = await this.db.query(`select * from template_items order by position, created_at`);
+    return rows.map((r) => ({ id: r.id, name: r.name, kind: r.kind, position: r.position, items: items.filter((i) => i.template_id === r.id).map(templateItemOf) }));
+  }
+
+  async getTemplate(id: string): Promise<ListTemplate | null> {
+    if (!isUuid(id)) return null;
+    return (await this.listTemplates()).find((t) => t.id === id) ?? null;
+  }
+
+  /** A template by id or by name (any case). */
+  async findTemplate(idOrName: string): Promise<ListTemplate | null> {
+    const all = await this.listTemplates();
+    return all.find((t) => t.id === idOrName) ?? all.find((t) => t.name.toLowerCase() === idOrName.trim().toLowerCase()) ?? null;
+  }
+
+  async createTemplate(name: string, kind: TemplateKind): Promise<ListTemplate> {
+    if (!name.trim()) throw new TravelInputError("a template needs a name");
+    if (!TEMPLATE_KINDS.includes(kind)) throw new TravelInputError(`kind must be one of ${TEMPLATE_KINDS.join(", ")}`);
+    try {
+      const { rows } = await this.db.query(
+        `insert into list_templates (id, name, kind, position) values ($1, $2, $3, (select coalesce(max(position), -1) + 1 from list_templates)) returning *`,
+        [randomUUID(), name.trim(), kind],
+      );
+      return { id: rows[0].id, name: rows[0].name, kind: rows[0].kind, position: rows[0].position, items: [] };
+    } catch (err) {
+      if ((err as { code?: string }).code === "23505") throw new TravelInputError(`there is already a template called ${name.trim()}`);
+      throw err;
+    }
+  }
+
+  async renameTemplate(id: string, name: string): Promise<ListTemplate | null> {
+    if (!name.trim()) throw new TravelInputError("a template needs a name");
+    if (!isUuid(id)) return null;
+    try {
+      const { rowCount } = await this.db.query(`update list_templates set name = $2, updated_at = now() where id = $1`, [id, name.trim()]);
+      return rowCount ? this.getTemplate(id) : null;
+    } catch (err) {
+      if ((err as { code?: string }).code === "23505") throw new TravelInputError(`there is already a template called ${name.trim()}`);
+      throw err;
+    }
+  }
+
+  async deleteTemplate(id: string): Promise<boolean> {
+    if (!isUuid(id)) return false;
+    return ((await this.db.query(`delete from list_templates where id = $1`, [id])).rowCount ?? 0) > 0;
+  }
+
+  async addTemplateItems(templateId: string, items: TemplateItemInput[]): Promise<TemplateItem[]> {
+    if (!(await this.getTemplate(templateId))) throw new TravelInputError("no such template");
+    for (const i of items) checkTemplateItem(i);
+    const out: TemplateItem[] = [];
+    for (const i of items) {
+      const { rows } = await this.db.query(
+        `insert into template_items (id, template_id, text, section, per_person, per_night, max_qty, tags, days_before, position)
+         values ($1, $2, $3, $4, $5, $6, $7, $8, $9, (select coalesce(max(position), -1) + 1 from template_items where template_id = $2)) returning *`,
+        [randomUUID(), templateId, i.text.trim(), i.section?.trim() ?? "", i.perPerson ?? false, i.perNight ?? null, i.maxQty ?? null, cleanList(i.tags).map((t) => t.toLowerCase()), i.daysBefore ?? null],
+      );
+      out.push(templateItemOf(rows[0]));
+    }
+    return out;
+  }
+
+  async updateTemplateItem(id: string, patch: Partial<TemplateItemInput>): Promise<TemplateItem | null> {
+    if (!isUuid(id)) return null;
+    checkTemplateItem({ text: "x", ...patch });
+    const cols: Record<string, unknown> = {};
+    if (patch.text !== undefined) cols.text = patch.text.trim();
+    if (patch.section !== undefined) cols.section = patch.section.trim();
+    if (patch.perPerson !== undefined) cols.per_person = patch.perPerson;
+    if (patch.perNight !== undefined) cols.per_night = patch.perNight;
+    if (patch.maxQty !== undefined) cols.max_qty = patch.maxQty;
+    if (patch.tags !== undefined) cols.tags = cleanList(patch.tags).map((t) => t.toLowerCase());
+    if (patch.daysBefore !== undefined) cols.days_before = patch.daysBefore;
+    return this.patchRow("template_items", id, cols, templateItemOf, false);
+  }
+
+  async deleteTemplateItem(id: string): Promise<boolean> {
+    if (!isUuid(id)) return false;
+    return ((await this.db.query(`delete from template_items where id = $1`, [id])).rowCount ?? 0) > 0;
+  }
+
+  // --- Packing ---
+
+  async listPacking(tripId: string): Promise<PackingItem[]> {
+    if (!isUuid(tripId)) return [];
+    const { rows } = await this.db.query(`select * from trip_list_items where trip_id = $1 order by position, created_at`, [tripId]);
+    return rows.map(packingOf);
+  }
+
+  async getPacking(id: string): Promise<PackingItem | null> {
+    if (!isUuid(id)) return null;
+    const { rows } = await this.db.query(`select * from trip_list_items where id = $1`, [id]);
+    return rows[0] ? packingOf(rows[0]) : null;
+  }
+
+  async addPacking(tripId: string, items: (PackingInput & { templateId?: string | null; templateItemId?: string | null })[]): Promise<PackingItem[]> {
+    if (!(await this.getTrip(tripId))) throw new TravelInputError("no such trip");
+    for (const i of items) {
+      if (!i.text.trim()) throw new TravelInputError("a packing item needs some text");
+      if (i.qty != null && (!Number.isInteger(i.qty) || i.qty < 1)) throw new TravelInputError("qty must be a whole number from 1");
+    }
+    const out: PackingItem[] = [];
+    for (const i of items) {
+      const { rows } = await this.db.query(
+        `insert into trip_list_items (id, trip_id, text, section, traveller, qty, template_id, template_item_id, position)
+         values ($1, $2, $3, $4, $5, $6, $7, $8, (select coalesce(max(position), -1) + 1 from trip_list_items where trip_id = $2)) returning *`,
+        [randomUUID(), tripId, i.text.trim(), i.section?.trim() ?? "", clean(i.traveller), i.qty ?? null, i.templateId ?? null, i.templateItemId ?? null],
+      );
+      out.push(packingOf(rows[0]));
+    }
+    return out;
+  }
+
+  /**
+   * A packing template onto a trip, sized for its dates, travellers and tags. Lines the trip
+   * already has from the same template item (and traveller) are skipped, so it can be applied
+   * again after adding a traveller or changing the dates.
+   */
+  async applyPackingTemplate(tripId: string, templateId: string): Promise<PackingItem[]> {
+    const trip = await this.getTrip(tripId);
+    if (!trip) throw new TravelInputError("no such trip");
+    const template = await this.getTemplate(templateId);
+    if (!template) throw new TravelInputError("no such template");
+    if (template.kind !== "packing") throw new TravelInputError(`${template.name} is a tasks template: its items go on the to-do list`);
+    const existing = await this.listPacking(tripId);
+    const have = new Set(existing.filter((p) => p.templateItemId).map((p) => `${p.templateItemId}|${p.traveller ?? ""}`));
+    const lines = expandPackingTemplate(template.items, trip).filter((l) => !have.has(`${l.templateItemId}|${l.traveller ?? ""}`));
+    return this.addPacking(tripId, lines.map((l) => ({ ...l, templateId: template.id })));
+  }
+
+  async updatePacking(id: string, patch: Partial<PackingInput> & { packed?: boolean }): Promise<PackingItem | null> {
+    if (!isUuid(id)) return null;
+    if (patch.text !== undefined && !patch.text.trim()) throw new TravelInputError("a packing item needs some text");
+    if (patch.qty != null && (!Number.isInteger(patch.qty) || patch.qty < 1)) throw new TravelInputError("qty must be a whole number from 1");
+    const cols: Record<string, unknown> = {};
+    if (patch.text !== undefined) cols.text = patch.text.trim();
+    if (patch.section !== undefined) cols.section = patch.section.trim();
+    if (patch.traveller !== undefined) cols.traveller = clean(patch.traveller);
+    if (patch.qty !== undefined) cols.qty = patch.qty;
+    if (patch.packed !== undefined) cols.packed = patch.packed;
+    return this.patchRow("trip_list_items", id, cols, packingOf);
+  }
+
+  /** Ticks (or unticks) packing items, only on this trip. Returns how many changed. */
+  async setPacked(tripId: string, ids: string[], packed: boolean): Promise<number> {
+    const valid = ids.filter(isUuid);
+    if (!valid.length || !isUuid(tripId)) return 0;
+    const { rowCount } = await this.db.query(`update trip_list_items set packed = $3, updated_at = now() where trip_id = $1 and id = any($2::uuid[]) and packed <> $3`, [tripId, valid, packed]);
+    return rowCount ?? 0;
+  }
+
+  /** Unticks everything on a trip's list (for the journey home). */
+  async resetPacking(tripId: string): Promise<number> {
+    if (!isUuid(tripId)) return 0;
+    const { rowCount } = await this.db.query(`update trip_list_items set packed = false, updated_at = now() where trip_id = $1 and packed`, [tripId]);
+    return rowCount ?? 0;
+  }
+
+  async deletePacking(id: string): Promise<boolean> {
+    if (!isUuid(id)) return false;
+    return ((await this.db.query(`delete from trip_list_items where id = $1`, [id])).rowCount ?? 0) > 0;
+  }
+
+  private async patchRow<T>(table: string, id: string, cols: Record<string, unknown>, map: (r: any) => T, touch = true): Promise<T | null> {
+    if (!isUuid(id)) return null;
+    const keys = Object.keys(cols);
+    const sets = keys.map((k, n) => `${k} = $${n + 2}`);
+    if (touch) sets.push("updated_at = now()");
+    if (!sets.length) {
+      const { rows } = await this.db.query(`select * from ${table} where id = $1`, [id]);
+      return rows[0] ? map(rows[0]) : null;
+    }
+    const { rows } = await this.db.query(`update ${table} set ${sets.join(", ")} where id = $1 returning *`, [id, ...keys.map((k) => cols[k])]);
+    return rows[0] ? map(rows[0]) : null;
+  }
+}
+
+function checkTemplateItem(i: TemplateItemInput) {
+  if (!i.text.trim()) throw new TravelInputError("a template item needs some text");
+  if (i.perNight != null && !(i.perNight > 0)) throw new TravelInputError("perNight must be more than 0");
+  if (i.maxQty != null && (!Number.isInteger(i.maxQty) || i.maxQty < 1)) throw new TravelInputError("maxQty must be a whole number from 1");
+  if (i.daysBefore != null && (!Number.isInteger(i.daysBefore) || i.daysBefore < 0 || i.daysBefore > 365)) throw new TravelInputError("daysBefore must be a whole number of days, 0 to 365");
+}
+
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+export const isUuid = (s: string) => UUID.test(s);

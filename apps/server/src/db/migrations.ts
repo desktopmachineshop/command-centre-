@@ -1,4 +1,5 @@
 import { BRAIN_MIGRATION_ID, BRAIN_MIGRATION_SQL } from "@cc/brain";
+import { TRAVEL_MIGRATION_ID, TRAVEL_MIGRATION_SQL } from "@cc/travel";
 import { PA_MIGRATION_ID, PA_MIGRATION_SQL, PA_PHONE_MIGRATION_ID, PA_PHONE_MIGRATION_SQL, PA_TODO_TREE_MIGRATION_ID, PA_TODO_TREE_MIGRATION_SQL } from "@cc/pa";
 
 /**
@@ -664,4 +665,6 @@ export const migrations: { id: string; sql: string }[] = [
   },
   // One list per business with nested sections; reminders become to-dos with a time (SQL in @cc/pa).
   { id: PA_TODO_TREE_MIGRATION_ID, sql: PA_TODO_TREE_MIGRATION_SQL },
+  // Travel: trips, itineraries, packing lists and re-usable list templates (SQL in @cc/travel).
+  { id: TRAVEL_MIGRATION_ID, sql: TRAVEL_MIGRATION_SQL },
 ];

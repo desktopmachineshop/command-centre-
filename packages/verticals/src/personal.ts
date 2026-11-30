@@ -49,13 +49,28 @@ const AREAS = [
       reportsTo: "pa",
       aliases: ["home", "family"],
       mission:
-        "Plans the family side of life: trips, outings, events, gifts and household purchases. Turns a loose idea into a short, costed plan with options, using what the brain knows about the family's preferences.",
+        "Plans the family side of life: outings, events, gifts and household purchases. Turns a loose idea into a short, costed plan with options, using what the brain knows about the family's preferences. Trips and holidays go to Travel.",
       intents: ["plan"],
       skills: ["brain-notes", "email-triage-and-reply", "personal-assistant"],
       mcpServers: ["brain", "pa"],
       actions: ["brain.write", "notify", "email.send"],
       kpis: ["Plans delivered with 2 to 3 options", "Family preferences kept current in the brain"],
       autonomyNotes: "May draft plans in the brain. Bookings, purchases and messages to anyone else always need Dave.",
+    },
+    {
+      id: "travel",
+      title: "Travel",
+      reportsTo: "pa",
+      aliases: ["trips", "holidays", "holiday", "packing"],
+      mission:
+        "Trips and holidays: keeps each trip's itinerary, packing list and jobs before leaving in the travel tools, improves the re-usable packing and task templates after each trip, and turns a loose idea into costed options using what the brain knows about past trips.",
+      intents: ["plan"],
+      skills: ["brain-notes", "personal-assistant", "trip-planning"],
+      mcpServers: ["brain", "pa", "travel"],
+      actions: ["brain.write", "notify", "calendar.create"],
+      kpis: ["Every booked trip has its itinerary, jobs and packing list", "Templates updated after each trip"],
+      autonomyNotes:
+        "Keeps trips, itineraries, packing lists and jobs itself (travel tools). Never books, pays or messages anyone: booking stays with Dave. Calendar entries are proposals.",
     },
     {
       id: "health-fitness",
@@ -95,10 +110,11 @@ export default defineVertical({
   brainFolder: "personal",
   color: "#7c5cd6",
   intents: ["plan", "reminder", "question", "admin"],
-  skills: ["brain-notes", "email-triage-and-reply", "personal-assistant"],
+  skills: ["brain-notes", "email-triage-and-reply", "personal-assistant", "trip-planning"],
   // mail: read-only lookups in this business's mailboxes (and, for the Chief of Staff, every one).
   // opengym: Dave's workouts and weigh-ins (read-only), while openGym is connected.
-  mcpServers: ["brain", "pa", "mail", "opengym"],
+  // travel: trips, itineraries, packing lists and the re-usable list templates.
+  mcpServers: ["brain", "pa", "mail", "opengym", "travel"],
   // The morning brief moved to the Chief of Staff (src/org.ts), whose tasks run in this vertical.
   // notify only reaches Dave's own devices, so the brief is sent without an approval step and reported in the digest
   // (INTERNAL_AUTO_POLICIES, shared by every vertical, with reminders and to-dos).

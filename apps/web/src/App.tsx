@@ -22,6 +22,7 @@ import { Social } from "./pages/Social";
 import { Storage } from "./pages/Storage";
 import { TaskView } from "./pages/TaskView";
 import { Today } from "./pages/Today";
+import { Travel } from "./pages/Travel";
 import { CardsContext } from "./cards";
 import { BrandMark, Icon, type IconName } from "./icons";
 import { routeQuery, useRoute } from "./router";
@@ -144,6 +145,7 @@ export const NAV: NavItem[] = [
   { key: "chat", label: "Chat", icon: "chat", group: "Work", mobilePrimary: true },
   { key: "activity", label: "Activity", icon: "pulse", group: "Work", mobilePrimary: true },
   { key: "today", label: "Today", icon: "today", group: "Work", mobilePrimary: true },
+  { key: "travel", label: "Travel", icon: "plane", group: "Work" },
   { key: "approvals", label: "Approvals", icon: "approvals", group: "Work" },
   { key: "notifications", label: "Notifications", icon: "bell", group: "Work" },
   { key: "converse", label: "Converse", icon: "drive", group: "Work" },
@@ -231,6 +233,9 @@ function Shell({ conn, onSignOut, onUnauthorized }: { conn: Connection; onSignOu
   switch (page) {
     case "today":
       body = <Today api={api} feed={feed} />;
+      break;
+    case "travel":
+      body = <Travel api={api} feed={feed} id={id ? decodeURIComponent(id) : undefined} />;
       break;
     // Converse is the chat with its composer grown to hold it (pages/Chat.tsx, pages/Drive.tsx).
     // The same element as "chat" below, so going between them keeps the chat and animates the
