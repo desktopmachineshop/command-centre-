@@ -73,5 +73,10 @@
   "today.focus": "topics/work/today.html#focus",
   "today.lists": "topics/work/today.html#lists",
   "today.quick-add": "topics/work/today.html#quick-add",
-  "today.reminders": "topics/work/today.html#reminders"
+  "today.reminders": "topics/work/today.html#reminders",
+  "travel": "topics/work/travel.html",
+  "travel.itinerary": "topics/work/travel.html#itinerary",
+  "travel.jobs": "topics/work/travel.html#jobs",
+  "travel.packing": "topics/work/travel.html#packing",
+  "travel.templates": "topics/work/travel.html#templates"
 }

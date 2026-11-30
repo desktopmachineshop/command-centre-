@@ -12,6 +12,8 @@ apps:
       /activity: activity
       /task/:id: inbox.task
       /today: today
+      /travel/templates: travel.templates
+      /travel/**: travel
       /approvals/**: approvals
       /chat: chat
       /converse: converse

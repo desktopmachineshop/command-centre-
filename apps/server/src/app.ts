@@ -56,6 +56,7 @@ import type { OdooLateNow, OdooStockNow } from "./odoo-digest";
 import { ShippingNotes } from "./shipping-notes";
 import { createSendcloudMcpServer, ShippingService } from "@cc/sendcloud";
 import { createOpenGymMcpServer, GymService, isPairingCode } from "@cc/opengym";
+import { createTravelExecutors, createTravelMcpServer, PgTravelStore, TravelOps } from "@cc/travel";
 import { apiRoutes } from "./http/api";
 import { mediaRoutes } from "./http/social";
 import { storagePublicRoutes } from "./http/storage";
@@ -695,6 +696,8 @@ export function createServer(config: Config, overrides: Overrides = {}) {
       }),
     );
   // --- end pa ---
+  // travel: trips, itineraries, packing lists and templates; a trip's jobs are a section of the personal to-do list.
+  const travelOps = new TravelOps(new PgTravelStore(pool, config.timezone), paStore, { timeZone: config.timezone });
 
   // --- Voice keys: server speech providers (optional) and the video narration keys ---
   const buildVoice = (c: Config) => ({
@@ -735,6 +738,7 @@ export function createServer(config: Config, overrides: Overrides = {}) {
 
   // Resolved when a proposal is made or approved, so one approved after a reload uses the new credentials.
   const paExecutors = createPaExecutors(paStore, { timeZone: config.timezone });
+  const travelExecutors = createTravelExecutors(travelOps);
   const videoExecutors = video.executors();
   const davinciExecutors = davinci.executors();
   // Coding roles (a role with a repo, e.g. the Software Lead): their checkout and github.pr.create (./code.ts).
@@ -756,6 +760,7 @@ export function createServer(config: Config, overrides: Overrides = {}) {
         executors: {
           ...builtinExecutors,
           ...paExecutors,
+          ...travelExecutors,
           ...calendar.current.executors,
           ...email.current.executors,
           ...odoo.current.executors,
@@ -890,6 +895,16 @@ export function createServer(config: Config, overrides: Overrides = {}) {
         : {}),
       ...(gym.current ? { opengym: () => createOpenGymMcpServer(gym.current!, config.timezone) } : {}),
       pa: paMcpServer,
+      // travel: Dave's trips; writes are direct for Dave and trusted runs, travel.* proposals after outside input.
+      travel: (caller: Caller) =>
+        createTravelMcpServer({
+          ops: travelOps,
+          caller:
+            caller.kind === "admin"
+              ? { createdBy: "dave", untrustedSource: async () => null }
+              : { taskId: caller.scope.taskId, createdBy: "agent", untrustedSource: () => actions.untrustedSource(caller.scope.taskId) },
+          propose: (p) => actions.propose(p),
+        }),
       // video: read-only view of the video projects (specs, stored assets, renders, history); a run sees its own business's.
       video: (caller: Caller) => createVideoMcpServer(video.projects, caller.kind === "run" && !caller.scope.anyVertical ? caller.scope.vertical : null),
       // How the agents and the server are doing (run stats, recorded warnings and errors), for the Software Lead.
@@ -1109,7 +1124,7 @@ export function createServer(config: Config, overrides: Overrides = {}) {
     lexicon: () => pronunciation.lexicon(),
   };
   // --- end learning ---
-  app.route("/api", apiRoutes({ store, pipeline, actions, workers, brain, verticals, notifier, budget, digests, adminToken: config.adminToken, webhookSecret: config.webhookSecret, social: socialDeps, storage: storageDeps, auth: { service: auth, options: authHttp }, voice: { service: voiceService, conversations: voiceConversations, front: () => (overrides.voiceFront !== undefined || agentConfig.agent.runner === "claude-code" ? voiceFront : null) }, notifications, pa, integrations, claudeSetup, codexSetup, agentModels: new AgentModelCatalog(() => agentConfig, overrides.integrationsFetch), org, desktop: desktopDeps, chatFiles, help: config.help, davinci, cards, learning: { timeZone: config.timezone, narration: learningNarration, progress: new LessonProgress(pool), listening, prep: lessonPrep } }));
+  app.route("/api", apiRoutes({ store, pipeline, actions, workers, brain, verticals, notifier, budget, digests, adminToken: config.adminToken, webhookSecret: config.webhookSecret, social: socialDeps, storage: storageDeps, auth: { service: auth, options: authHttp }, voice: { service: voiceService, conversations: voiceConversations, front: () => (overrides.voiceFront !== undefined || agentConfig.agent.runner === "claude-code" ? voiceFront : null) }, notifications, pa, travel: { ops: travelOps }, integrations, claudeSetup, codexSetup, agentModels: new AgentModelCatalog(() => agentConfig, overrides.integrationsFetch), org, desktop: desktopDeps, chatFiles, help: config.help, davinci, cards, learning: { timeZone: config.timezone, narration: learningNarration, progress: new LessonProgress(pool), listening, prep: lessonPrep } }));
   app.route(
     "/mcp",
     mcpRoutes({

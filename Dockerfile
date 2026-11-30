@@ -14,6 +14,7 @@ COPY packages/odoo/package.json packages/odoo/
 COPY packages/research/package.json packages/research/
 COPY packages/sendcloud/package.json packages/sendcloud/
 COPY packages/social/package.json packages/social/
+COPY packages/travel/package.json packages/travel/
 COPY packages/triage/package.json packages/triage/
 COPY packages/verticals/package.json packages/verticals/
 COPY packages/video/package.json packages/video/

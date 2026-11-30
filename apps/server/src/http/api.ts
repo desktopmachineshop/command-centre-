@@ -27,6 +27,8 @@ import { type IntegrationService, integrationRoutes } from "../integrations";
 import type { ClaudeSetup } from "../integrations/claude-setup";
 import type { CodexSetup } from "../integrations/codex-setup";
 import { type PaApiDeps, paApiRoutes, paPushRoutes } from "./pa";
+import { type TravelApiDeps, travelApiRoutes } from "./travel";
+import { TravelInputError } from "@cc/travel";
 import { type SocialApiDeps, socialApiRoutes } from "./social";
 import { type StorageApiDeps, storageApiRoutes } from "./storage";
 import { type VoiceApiDeps, voiceApiRoutes } from "./voice";
@@ -58,6 +60,8 @@ export interface ApiDeps {
   notifications?: NotificationService;
   /** Today page API and reminder notification buttons (see ./pa.ts). */
   pa?: PaApiDeps;
+  /** Travel page: trips, itineraries, packing lists and templates (see ./travel.ts). */
+  travel?: TravelApiDeps;
   /** Accounts page: platform credentials (see ../integrations). */
   integrations?: IntegrationService;
   /** "Connect Claude" (runs `claude setup-token` on the server). */
@@ -95,6 +99,7 @@ export function apiRoutes(deps: ApiDeps) {
     if (err instanceof ProposalInvalidError) return c.json({ error: err.message }, 400);
     if (err instanceof ReplyStateError) return c.json({ error: err.message }, 409);
     if (err instanceof ChatFileError) return c.json({ error: err.message }, 400);
+    if (err instanceof TravelInputError) return c.json({ error: err.message }, 400);
     if (err instanceof BrainConflictError) return c.json({ error: err.message, version: err.currentVersion }, 409);
     if (err instanceof OrgConflictError) return c.json({ error: err.message, version: err.currentVersion }, 409);
     if (err instanceof OrgError) return c.json({ error: err.message, issues: err.issues }, 400);
@@ -478,6 +483,8 @@ export function apiRoutes(deps: ApiDeps) {
   }
   // /pa/*: the Today page.
   if (deps.pa) app.route("/", paApiRoutes(deps.pa));
+  // /travel/*: the Travel page.
+  if (deps.travel) app.route("/", travelApiRoutes(deps.travel));
   if (deps.learning) app.route("/", learningRoutes({ ...deps.learning, brain, pipeline })); // learning
   if (deps.integrations) app.route("/", integrationRoutes(deps.integrations, deps.claudeSetup, deps.codexSetup));
   if (deps.help) app.route("/", helpRoutes(deps.help));

@@ -178,9 +178,12 @@ writes). Anything that changes a `booked` item, or comes from outside input, is 
 
 Each step is useful on its own and ships as its own PR:
 
-1. **Trips and lists**: `packages/travel` (tables, store, MCP tools), templates and trip packing
-   lists, jobs on the `pa` list, the Travel page with Itinerary and Lists tabs, items added by
-   hand or in chat.
+1. **Trips and lists** (done): `packages/travel` (tables, store, `travel` MCP tools and `travel.*`
+   actions), packing and task templates, jobs on the `pa` list (section `Trips / <title>`), the
+   Travel page (`#/travel`: Itinerary, Packing and Jobs tabs, and Templates), a Travel role in the
+   Personal org chart with the `trip-planning` skill. Travellers are first names for now, not
+   contacts; cards and the post-trip "add to the template?" prompt are still to do (a packing item's
+   **Keep** button covers the second by hand).
 2. **Maps**: geocoding with the `places` cache, the Map tab, export.
 3. **Documents**: the `documents` storage folder, `travel_documents`, expiry and per-trip checks,
    offline tickets on the phone.

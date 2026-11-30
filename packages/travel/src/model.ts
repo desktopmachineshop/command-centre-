@@ -1,0 +1,259 @@
+import { addDays, isDate, zonedToUtc } from "@cc/pa";
+
+export const TRIP_STATUSES = ["idea", "planning", "booked", "travelling", "done"] as const;
+export type TripStatus = (typeof TRIP_STATUSES)[number];
+
+export const ITEM_KINDS = ["flight", "train", "ferry", "bus", "car", "stay", "activity", "food", "note"] as const;
+export type ItemKind = (typeof ITEM_KINDS)[number];
+/** Kinds that go from one place to another (place → toPlace). */
+export const TRAVEL_KINDS: readonly ItemKind[] = ["flight", "train", "ferry", "bus", "car"];
+
+export const ITEM_STATUSES = ["idea", "planned", "booked"] as const;
+export type ItemStatus = (typeof ITEM_STATUSES)[number];
+
+export const TEMPLATE_KINDS = ["packing", "tasks"] as const;
+export type TemplateKind = (typeof TEMPLATE_KINDS)[number];
+
+export type CreatedBy = "dave" | "agent";
+
+export interface Trip {
+  id: string;
+  title: string;
+  status: TripStatus;
+  destination: string | null;
+  /** YYYY-MM-DD, the day of leaving. */
+  startDate: string | null;
+  /** YYYY-MM-DD, the day of coming home. */
+  endDate: string | null;
+  travellers: string[];
+  tags: string[];
+  notes: string;
+  /** Its section of the personal to-do list, once it has jobs. */
+  jobsListId: string | null;
+  createdBy: CreatedBy;
+  createdAt: string;
+  updatedAt: string;
+}
+
+/** A trip in a list, with how far the packing has got. */
+export interface TripSummary extends Trip {
+  itemCount: number;
+  packed: number;
+  toPack: number;
+}
+
+export interface TripItem {
+  id: string;
+  tripId: string;
+  kind: ItemKind;
+  title: string;
+  /** Local wall-clock time where it starts, "YYYY-MM-DDTHH:MM", and that place's zone. */
+  startLocal: string | null;
+  startTz: string | null;
+  /** The instant, ISO, for sorting. */
+  startsAt: string | null;
+  endLocal: string | null;
+  endTz: string | null;
+  endsAt: string | null;
+  /** A day with no time; null when startLocal is set. */
+  day: string | null;
+  place: string | null;
+  toPlace: string | null;
+  bookingRef: string | null;
+  provider: string | null;
+  cost: number | null;
+  currency: string | null;
+  status: ItemStatus;
+  notes: string;
+  createdBy: CreatedBy;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface TemplateItem {
+  id: string;
+  templateId: string;
+  text: string;
+  section: string;
+  perPerson: boolean;
+  perNight: number | null;
+  maxQty: number | null;
+  tags: string[];
+  daysBefore: number | null;
+  position: number;
+}
+
+export interface ListTemplate {
+  id: string;
+  name: string;
+  kind: TemplateKind;
+  position: number;
+  items: TemplateItem[];
+}
+
+export interface PackingItem {
+  id: string;
+  tripId: string;
+  text: string;
+  section: string;
+  traveller: string | null;
+  qty: number | null;
+  packed: boolean;
+  templateId: string | null;
+  templateItemId: string | null;
+  position: number;
+}
+
+/** "YYYY-MM-DDTHH:MM". */
+export const isLocalDateTime = (s: string) => /^\d{4}-\d{2}-\d{2}T([01]\d|2[0-3]):[0-5]\d$/.test(s) && isDate(s.slice(0, 10));
+
+/** True for a zone the runtime knows, e.g. "Europe/Lisbon". */
+export function isTimeZone(tz: string): boolean {
+  try {
+    new Intl.DateTimeFormat("en-GB", { timeZone: tz });
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/** The instant of a local "YYYY-MM-DDTHH:MM" in `timeZone`. */
+export const localInstant = (local: string, timeZone: string): Date => zonedToUtc(local.slice(0, 10), local.slice(11, 16), timeZone);
+
+/** Nights away: end − start in days, or null without both dates. */
+export function tripNights(trip: Pick<Trip, "startDate" | "endDate">): number | null {
+  if (!trip.startDate || !trip.endDate) return null;
+  const n = Math.round((Date.parse(`${trip.endDate}T00:00:00Z`) - Date.parse(`${trip.startDate}T00:00:00Z`)) / 86_400_000);
+  return Math.max(0, n);
+}
+
+const norm = (s: string) => s.trim().toLowerCase();
+
+/** Whether a template item is wanted on a trip with these tags: untagged items always are. */
+export const templateItemApplies = (item: Pick<TemplateItem, "tags">, tripTags: string[]) =>
+  !item.tags.length || item.tags.some((t) => tripTags.some((x) => norm(x) === norm(t)));
+
+/** How many to pack: per night × nights (rounded up, at least 1), capped at maxQty; null for "one of". */
+export function packQuantity(item: Pick<TemplateItem, "perNight" | "maxQty">, nights: number | null): number | null {
+  if (item.perNight == null) return null;
+  const n = Math.max(1, Math.ceil(item.perNight * Math.max(1, nights ?? 1)));
+  return item.maxQty != null ? Math.min(n, item.maxQty) : n;
+}
+
+export interface PackingLine {
+  text: string;
+  section: string;
+  traveller: string | null;
+  qty: number | null;
+  templateItemId: string;
+}
+
+/**
+ * A packing template as lines for one trip: items that don't fit the trip's tags left out,
+ * per-person items once for each traveller, per-night quantities sized from the dates.
+ */
+export function expandPackingTemplate(items: TemplateItem[], trip: Pick<Trip, "startDate" | "endDate" | "travellers" | "tags">): PackingLine[] {
+  const nights = tripNights(trip);
+  const out: PackingLine[] = [];
+  for (const item of [...items].sort((a, b) => a.position - b.position)) {
+    if (!templateItemApplies(item, trip.tags)) continue;
+    const qty = packQuantity(item, nights);
+    const who = item.perPerson && trip.travellers.length ? trip.travellers : [null];
+    for (const traveller of who) out.push({ text: item.text, section: item.section, traveller, qty, templateItemId: item.id });
+  }
+  return out;
+}
+
+export interface JobLine {
+  text: string;
+  /** YYYY-MM-DD, or null when the trip has no start date or the item no daysBefore. */
+  due: string | null;
+}
+
+/** A tasks template as to-dos for one trip, due `daysBefore` the start (never before today). */
+export function expandTasksTemplate(items: TemplateItem[], trip: Pick<Trip, "startDate" | "tags">, today: string): JobLine[] {
+  return [...items]
+    .sort((a, b) => a.position - b.position)
+    .filter((i) => templateItemApplies(i, trip.tags))
+    .map((i) => {
+      if (!trip.startDate || i.daysBefore == null) return { text: i.text, due: null };
+      const due = addDays(trip.startDate, -i.daysBefore);
+      return { text: i.text, due: due < today ? today : due };
+    });
+}
+
+/** The section of the personal to-do list a trip's jobs go in. */
+export const tripJobsSection = (trip: Pick<Trip, "title">) => `Trips / ${trip.title.replace(/\//g, "-").slice(0, 60)}`;
+
+/** The local day an item happens on: its start's date, or its `day`. */
+export const itemDay = (i: Pick<TripItem, "startLocal" | "day">): string | null => i.startLocal?.slice(0, 10) ?? i.day ?? null;
+
+export interface ItineraryDay {
+  day: string;
+  items: TripItem[];
+  /** A stay that started on an earlier day and covers this night. */
+  staying: TripItem | null;
+}
+
+/** Sort key: the instant when there is one, else the day at midnight UTC, then the title. */
+const sortKey = (i: TripItem) => i.startsAt ?? (i.day ? `${i.day}T00:00:00.000Z` : "9999");
+
+/**
+ * The itinerary by day: every day of the trip (and any item's day outside it), what starts
+ * on it, and where we're staying that night. Items with no date are `undated`.
+ */
+export function itineraryDays(trip: Pick<Trip, "startDate" | "endDate">, items: TripItem[]): { days: ItineraryDay[]; undated: TripItem[] } {
+  const sorted = [...items].sort((a, b) => sortKey(a).localeCompare(sortKey(b)) || a.title.localeCompare(b.title));
+  const dated = sorted.filter((i) => itemDay(i));
+  const undated = sorted.filter((i) => !itemDay(i));
+  const daySet = new Set<string>(dated.map((i) => itemDay(i)!));
+  if (trip.startDate && trip.endDate && trip.endDate >= trip.startDate) {
+    for (let d = trip.startDate; d <= trip.endDate && daySet.size < 400; d = addDays(d, 1)) daySet.add(d);
+  } else if (trip.startDate) daySet.add(trip.startDate);
+  const stays = dated.filter((i) => i.kind === "stay" && i.endLocal);
+  const days = [...daySet].sort().map((day) => ({
+    day,
+    items: dated.filter((i) => itemDay(i) === day),
+    staying: stays.find((s) => itemDay(s)! < day && s.endLocal!.slice(0, 10) > day) ?? null,
+  }));
+  return { days, undated };
+}
+
+const time = (local: string | null) => (local ? local.slice(11, 16) : "");
+
+/** One line for an agent: time, kind, title, places, booking and status. */
+export function itemLine(i: TripItem): string {
+  const t = i.startLocal ? `${time(i.startLocal)}${i.endLocal ? `–${i.endLocal.slice(0, 10) === i.startLocal.slice(0, 10) ? time(i.endLocal) : `${i.endLocal.slice(0, 10)} ${time(i.endLocal)}`}` : ""} ` : "";
+  const where = i.place ? (i.toPlace ? ` ${i.place} → ${i.toPlace}` : ` at ${i.place}`) : i.toPlace ? ` to ${i.toPlace}` : "";
+  const zone = i.startTz && i.endTz && i.startTz !== i.endTz ? ` (${i.startTz} → ${i.endTz})` : i.startTz ? ` (${i.startTz})` : "";
+  const extra = [
+    i.provider,
+    i.bookingRef ? `ref ${i.bookingRef}` : null,
+    i.cost != null ? `${i.cost.toFixed(2)} ${i.currency ?? ""}`.trim() : null,
+    i.status !== "planned" ? i.status : null,
+  ].filter(Boolean);
+  return `- ${t}[${i.kind}] ${i.title}${where}${zone}${extra.length ? ` · ${extra.join(" · ")}` : ""} (id ${i.id})`;
+}
+
+/** The trip and its itinerary as text, for agents. */
+export function itineraryText(trip: Trip, items: TripItem[]): string {
+  const { days, undated } = itineraryDays(trip, items);
+  const out: string[] = [];
+  for (const d of days) {
+    out.push(`${d.day}:`);
+    if (d.staying) out.push(`- staying at ${d.staying.title}${d.staying.place ? `, ${d.staying.place}` : ""}`);
+    out.push(...(d.items.length ? d.items.map(itemLine) : d.staying ? [] : ["- nothing planned"]));
+  }
+  if (undated.length) out.push("No date yet:", ...undated.map(itemLine));
+  return out.join("\n") || "Nothing on the itinerary yet.";
+}
+
+/** One line for a trip in a list. */
+export function tripLine(t: Trip | TripSummary): string {
+  const dates = t.startDate ? `${t.startDate}${t.endDate && t.endDate !== t.startDate ? ` to ${t.endDate}` : ""}` : "no dates";
+  const nights = tripNights(t);
+  const packing = "toPack" in t && t.packed + t.toPack ? `, packing ${t.packed}/${t.packed + t.toPack}` : "";
+  const who = t.travellers.length ? `, ${t.travellers.join(", ")}` : "";
+  const tags = t.tags.length ? ` [${t.tags.join(", ")}]` : "";
+  return `- ${t.title}${t.destination ? ` (${t.destination})` : ""}: ${dates}${nights != null ? `, ${nights} night${nights === 1 ? "" : "s"}` : ""}, ${t.status}${who}${packing}${tags} (id ${t.id})`;
+}

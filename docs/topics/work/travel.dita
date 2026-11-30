@@ -1,0 +1,63 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE topic PUBLIC "-//OASIS//DTD DITA Topic//EN" "topic.dtd">
+<topic id="travel">
+  <title>Travel: trips, packing lists and jobs before you go</title>
+  <shortdesc>Each trip has an itinerary by day, a packing list to tick off on your phone, and its jobs before leaving. Re-usable templates fill the lists in one go.</shortdesc>
+  <prolog>
+    <resourceid appname="command-centre" appid="travel"/>
+  </prolog>
+  <body>
+    <p>The <uicontrol>Travel</uicontrol> page lists upcoming trips, soonest first, with how long until you go and how much is packed. <uicontrol>Show past trips</uicontrol> brings back trips marked done.</p>
+    <ol>
+      <li>Choose <uicontrol>New trip</uicontrol>.</li>
+      <li>Give it a <uicontrol>Name</uicontrol>, and if you know them, <uicontrol>Where</uicontrol>, the <uicontrol>Leave</uicontrol> and <uicontrol>Back</uicontrol> dates and <uicontrol>Who's going</uicontrol>.</li>
+      <li>Under <uicontrol>Kind of trip</uicontrol>, add tags such as <userinput>beach</userinput>, <userinput>city</userinput>, <userinput>skiing</userinput> or <userinput>abroad</userinput>. Template items can depend on them.</li>
+      <li>Choose <uicontrol>Save</uicontrol>. The trip opens.</li>
+    </ol>
+    <p>You can also type into <uicontrol>Ask the travel assistant</uicontrol>, for example <userinput>Plan a week somewhere warm at half term</userinput> or <userinput>We've booked Lisbon 10 to 14 April, flights TP1331 out and TP1336 back</userinput>. The assistant adds the trip for you. It never books or pays for anything.</p>
+  </body>
+  <topic id="itinerary">
+    <title>Itinerary</title>
+    <prolog><resourceid appname="command-centre" appid="travel.itinerary"/></prolog>
+    <body>
+      <p>The trip's days, one card each, with what happens on them and where you're staying that night. Things with no date yet are at the bottom.</p>
+      <ul>
+        <li>Choose <uicontrol>Add</uicontrol> (or <uicontrol>+</uicontrol> on a day) for a flight, train, stay, activity or anything else. Choose an item to change or remove it.</li>
+        <li>Times are local to where each thing happens. For a flight, set the time and time zone where it leaves, and the time and zone where it lands. A stay's dates are check-in and check-out.</li>
+        <li>Mark something <uicontrol>Idea</uicontrol> while you're deciding, and <uicontrol>Booked</uicontrol> with its booking reference once it is.</li>
+      </ul>
+    </body>
+  </topic>
+  <topic id="packing">
+    <title>Packing</title>
+    <prolog><resourceid appname="command-centre" appid="travel.packing"/></prolog>
+    <body>
+      <p>Tick things off as they go in the bag. <uicontrol>Hide packed</uicontrol> shows only what's left, and <uicontrol>Untick all</uicontrol> starts again for the way home.</p>
+      <ul>
+        <li>Choose packing templates and <uicontrol>Apply</uicontrol> to fill the list. Items are added for each person, sized for the number of nights, and left out when they don't fit the trip's tags. Applying again only adds what's missing, for example after adding a person.</li>
+        <li>Type in <uicontrol>Add something to pack</uicontrol> for a one-off. Choose <uicontrol>Keep</uicontrol> on it to add it to a template for next time.</li>
+      </ul>
+    </body>
+  </topic>
+  <topic id="jobs">
+    <title>Jobs before you go</title>
+    <prolog><resourceid appname="command-centre" appid="travel.jobs"/></prolog>
+    <body>
+      <p>Things to do before leaving, like booking airport parking or ordering currency. They are kept on your Personal to-do list in a section for the trip (for example <uicontrol>Trips / Lisbon</uicontrol>), so they also show on <xref href="today.dita">Today</xref> and can have reminders. Task templates add them with due dates counted back from the day you leave. Deleting a trip deletes its jobs too.</p>
+    </body>
+  </topic>
+  <topic id="templates">
+    <title>Templates</title>
+    <prolog><resourceid appname="command-centre" appid="travel.templates"/></prolog>
+    <body>
+      <p>Re-usable lists, under <uicontrol>Templates</uicontrol> on the Travel page. A <uicontrol>Packing</uicontrol> template fills a trip's packing list; a <uicontrol>Tasks</uicontrol> template adds its jobs.</p>
+      <ul>
+        <li><uicontrol>One for each person</uicontrol>: a passport, a toothbrush.</li>
+        <li><uicontrol>Per night</uicontrol> and <uicontrol>At most</uicontrol>: socks at 1 a night, at most 7.</li>
+        <li><uicontrol>Only for</uicontrol>: trip tags, so suncream only comes up for beach or skiing trips.</li>
+        <li><uicontrol>Days before leaving</uicontrol> (task templates): when the job is due.</li>
+      </ul>
+      <p>Changing or deleting a template doesn't change trips it was already applied to.</p>
+    </body>
+  </topic>
+</topic>

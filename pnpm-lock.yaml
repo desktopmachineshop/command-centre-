@@ -68,6 +68,9 @@ importers:
       '@cc/storage':
         specifier: workspace:*
         version: link:../../packages/storage
+      '@cc/travel':
+        specifier: workspace:*
+        version: link:../../packages/travel
       '@cc/triage':
         specifier: workspace:*
         version: link:../../packages/triage
@@ -358,6 +361,25 @@ importers:
         version: 4.6.7
 
   packages/storage: {}
+
+  packages/travel:
+    dependencies:
+      '@cc/pa':
+        specifier: workspace:*
+        version: link:../pa
+      '@modelcontextprotocol/sdk':
+        specifier: ^1.32.2
+        version: 1.32.2(zod@4.6.7)
+      zod:
+        specifier: ^4.6.7
+        version: 4.6.7
+    devDependencies:
+      '@types/pg':
+        specifier: ^8.23.1
+        version: 8.23.1
+      pg:
+        specifier: ^8.23.1
+        version: 8.23.1
 
   packages/triage:
     dependencies:

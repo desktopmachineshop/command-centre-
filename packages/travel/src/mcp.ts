@@ -1,0 +1,216 @@
+import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
+import { formatUkDate } from "@cc/pa";
+import { z } from "zod";
+import { runTravelAction, TRAVEL_ACTIONS, type TravelActionType } from "./actions";
+import { itineraryText, type PackingItem, tripLine, tripNights } from "./model";
+import type { TravelOps } from "./ops";
+import { TravelInputError } from "./store";
+
+/** Who is calling, and whether their writes may happen directly (as for the pa server). */
+export interface TravelCaller {
+  taskId?: string | null;
+  createdBy: "dave" | "agent";
+  /** Null when the caller may write directly; otherwise the untrusted source whose writes must wait for approval. */
+  untrustedSource: () => Promise<string | null>;
+}
+
+export interface TravelMcpDeps {
+  ops: TravelOps;
+  caller: TravelCaller;
+  /** Files a proposal (the server's ActionService). */
+  propose: (p: { vertical: string; taskId: string | null; actionType: string; summary: string; payload: Record<string, unknown> }) => Promise<{ id: string; status: string }>;
+}
+
+const text = (t: string) => ({ content: [{ type: "text" as const, text: t }] });
+const fail = (t: string) => ({ content: [{ type: "text" as const, text: t }], isError: true });
+
+/** The packing list as text, grouped by section, with each line's id. */
+export function packingText(items: PackingItem[], opts: { unpackedOnly?: boolean } = {}): string {
+  const shown = opts.unpackedOnly ? items.filter((i) => !i.packed) : items;
+  if (!shown.length) return items.length ? "Everything is packed." : "The packing list is empty. Apply a template (list_templates, apply_templates) or add items.";
+  const sections = [...new Set(shown.map((i) => i.section))];
+  const out: string[] = [];
+  for (const s of sections) {
+    out.push(`${s || "General"}:`);
+    for (const i of shown.filter((x) => x.section === s)) {
+      out.push(`- ${i.packed ? "[x]" : "[ ]"} ${i.text}${i.qty ? ` ×${i.qty}` : ""}${i.traveller ? ` (${i.traveller})` : ""} (id ${i.id})`);
+    }
+  }
+  const packed = items.filter((i) => i.packed).length;
+  out.push(`${packed} of ${items.length} packed.`);
+  return out.join("\n");
+}
+
+/**
+ * The `travel` MCP server: trips, their itineraries, packing lists and jobs, and the re-usable
+ * list templates. Reads are open; writes happen directly for Dave and trusted tasks, and become
+ * `travel.*` proposals for a task started by outside input (a booking email, say).
+ */
+export function createTravelMcpServer(deps: TravelMcpDeps): McpServer {
+  const { ops, caller } = deps;
+  const { store } = ops;
+  const server = new McpServer({ name: "travel", version: "0.1.0" });
+
+  const write = async (type: TravelActionType, payload: Record<string, unknown>, summary: string) => {
+    try {
+      const source = await caller.untrustedSource();
+      if (!source) return text(await runTravelAction(ops, type, payload, caller.createdBy));
+      // Check it now, so a bad proposal fails here rather than when Dave approves it.
+      const parsed = (TRAVEL_ACTIONS[type].schema as z.ZodTypeAny).safeParse(payload);
+      if (!parsed.success) return fail(`Invalid: ${parsed.error.issues.map((i) => `${i.path.join(".")} ${i.message}`).join("; ")}`);
+      const p = await deps.propose({ vertical: "personal", taskId: caller.taskId ?? null, actionType: type, summary, payload });
+      return text(
+        `This task was triggered by outside (${source}) input, so the change was not made: it is proposal ${p.id} (${p.status === "pending" ? "waiting for Dave's approval" : p.status}).`,
+      );
+    } catch (err) {
+      if (err instanceof TravelInputError) return fail(err.message);
+      throw err;
+    }
+  };
+
+  // --- Reads ---
+
+  server.registerTool(
+    "list_trips",
+    { description: "Dave's trips, soonest first, with dates, who is going, status and packing progress.", inputSchema: { includeDone: z.boolean().default(false).describe("Include past (done) trips") } },
+    async ({ includeDone }) => {
+      const trips = await store.listTrips({ includeDone });
+      return text(trips.length ? trips.map(tripLine).join("\n") : "No trips yet. create_trip adds one.");
+    },
+  );
+
+  server.registerTool(
+    "get_trip",
+    {
+      description: "One trip: details, the itinerary day by day (times are local where each thing happens), jobs before leaving and packing progress.",
+      inputSchema: { id: z.string() },
+    },
+    async ({ id }) => {
+      const trip = await store.getTrip(id);
+      if (!trip) return fail("No trip with that id (list_trips).");
+      const [items, packing, jobs] = await Promise.all([store.listItems(id), store.listPacking(id), ops.jobs(trip)]);
+      const nights = tripNights(trip);
+      const out = [
+        `# ${trip.title}`,
+        `Status: ${trip.status}`,
+        trip.destination ? `Destination: ${trip.destination}` : null,
+        trip.startDate ? `Dates: ${formatUkDate(trip.startDate)}${trip.endDate ? ` to ${formatUkDate(trip.endDate)}` : ""}${nights != null ? ` (${nights} night${nights === 1 ? "" : "s"})` : ""}` : "Dates: not set",
+        trip.travellers.length ? `Travellers: ${trip.travellers.join(", ")}` : null,
+        trip.tags.length ? `Tags: ${trip.tags.join(", ")}` : null,
+        trip.notes ? `Notes: ${trip.notes}` : null,
+        "",
+        "## Itinerary",
+        itineraryText(trip, items),
+        "",
+        "## Jobs before leaving",
+        jobs.length ? jobs.map((j) => `- ${j.done ? "[x]" : "[ ]"} ${j.text}${j.dueDate ? ` (due ${formatUkDate(j.dueDate)})` : ""} (id ${j.id})`).join("\n") : "None yet.",
+        "",
+        "## Packing",
+        packing.length ? `${packing.filter((p) => p.packed).length} of ${packing.length} packed (packing_list for the items).` : "Empty.",
+      ];
+      return text(out.filter((l) => l !== null).join("\n"));
+    },
+  );
+
+  server.registerTool(
+    "packing_list",
+    { description: "A trip's packing list by section, each line with its id (for tick_packing).", inputSchema: { tripId: z.string(), unpackedOnly: z.boolean().default(false) } },
+    async ({ tripId, unpackedOnly }) => {
+      if (!(await store.getTrip(tripId))) return fail("No trip with that id (list_trips).");
+      return text(packingText(await store.listPacking(tripId), { unpackedOnly }));
+    },
+  );
+
+  server.registerTool(
+    "list_templates",
+    { description: "The re-usable lists: packing templates (ticked off per trip) and tasks templates (jobs before a trip, with days before leaving).", inputSchema: {} },
+    async () => {
+      const all = await store.listTemplates();
+      if (!all.length) return text("No templates yet. save_template makes one.");
+      const out: string[] = [];
+      for (const t of all) {
+        out.push(`${t.name} (${t.kind}, ${t.items.length} item${t.items.length === 1 ? "" : "s"}, id ${t.id}):`);
+        for (const i of t.items) {
+          const rules = [
+            i.section || null,
+            i.perPerson ? "each person" : null,
+            i.perNight != null ? `${i.perNight} a night${i.maxQty ? `, max ${i.maxQty}` : ""}` : null,
+            i.tags.length ? `only ${i.tags.join("/")}` : null,
+            i.daysBefore != null ? `${i.daysBefore} days before` : null,
+          ].filter(Boolean);
+          out.push(`  - ${i.text}${rules.length ? ` (${rules.join("; ")})` : ""}`);
+        }
+      }
+      return text(out.join("\n"));
+    },
+  );
+
+  // --- Writes ---
+
+  server.registerTool(
+    "create_trip",
+    { description: TRAVEL_ACTIONS["travel.trip.create"].description.split(" payload")[0]!, inputSchema: TRAVEL_ACTIONS["travel.trip.create"].schema.shape },
+    async (p) => write("travel.trip.create", p, `New trip: ${p.title}`),
+  );
+  server.registerTool(
+    "update_trip",
+    { description: "Change a trip's title, dates, travellers, tags, status or notes. Mark it done once home.", inputSchema: TRAVEL_ACTIONS["travel.trip.update"].schema.shape },
+    async (p) => write("travel.trip.update", p, `Update trip ${p.title ?? ""}`.trim()),
+  );
+  server.registerTool(
+    "add_trip_items",
+    {
+      description:
+        "Add to a trip's itinerary: flights, trains, stays, activities, meals, notes. Give times as local where each thing happens, with its zone (a flight: start in the departure zone, end in the arrival zone). Use status idea for suggestions Dave hasn't agreed to.",
+      inputSchema: TRAVEL_ACTIONS["travel.items.add"].schema.shape,
+    },
+    async (p) => write("travel.items.add", p, `Add ${p.items.length} itinerary item${p.items.length === 1 ? "" : "s"}: ${p.items.map((i) => i.title).join(", ").slice(0, 200)}`),
+  );
+  server.registerTool(
+    "update_trip_item",
+    { description: "Change an itinerary item (a new time, a booking reference, idea → booked…).", inputSchema: TRAVEL_ACTIONS["travel.item.update"].schema.shape },
+    async (p) => write("travel.item.update", p, `Update itinerary item ${p.title ?? p.id}`),
+  );
+  server.registerTool(
+    "remove_trip_item",
+    { description: "Remove an itinerary item.", inputSchema: TRAVEL_ACTIONS["travel.item.remove"].schema.shape },
+    async (p) => write("travel.item.remove", p, "Remove an itinerary item"),
+  );
+  server.registerTool(
+    "save_template",
+    {
+      description:
+        "Create a re-usable list (packing or tasks), or add items to an existing one by name. Packing items can be per person, per night (with a cap) and only for some trip tags; tasks items have daysBefore.",
+      inputSchema: TRAVEL_ACTIONS["travel.template.save"].schema.shape,
+    },
+    async (p) => write("travel.template.save", p, `Template ${p.name}: add ${p.items?.length ?? 0} item(s)`),
+  );
+  server.registerTool(
+    "apply_templates",
+    {
+      description: "Put templates onto a trip: packing templates onto its packing list (sized for its nights, travellers and tags), tasks templates onto its jobs with due dates. Safe to repeat.",
+      inputSchema: TRAVEL_ACTIONS["travel.templates.apply"].schema.shape,
+    },
+    async (p) => write("travel.templates.apply", p, `Apply ${p.templates.join(", ")} to a trip`),
+  );
+  server.registerTool(
+    "add_packing_items",
+    { description: "Add one-off items to a trip's packing list (not to a template).", inputSchema: TRAVEL_ACTIONS["travel.packing.add"].schema.shape },
+    async (p) => write("travel.packing.add", p, `Pack: ${p.items.map((i) => i.text).join(", ").slice(0, 200)}`),
+  );
+  server.registerTool(
+    "tick_packing",
+    { description: "Mark packing items packed (or not, with packed: false).", inputSchema: TRAVEL_ACTIONS["travel.packing.tick"].schema.shape },
+    async (p) => write("travel.packing.tick", p, `Tick ${p.ids.length} packing item(s)`),
+  );
+  server.registerTool(
+    "add_trip_jobs",
+    {
+      description: "Add jobs to do before a trip (book parking, order currency, check in online). They go on the trip's section of the personal to-do list, so pa tools can set reminders on them.",
+      inputSchema: TRAVEL_ACTIONS["travel.jobs.add"].schema.shape,
+    },
+    async (p) => write("travel.jobs.add", p, `Trip jobs: ${p.items.map((i) => i.text).join(", ").slice(0, 200)}`),
+  );
+
+  return server;
+}
