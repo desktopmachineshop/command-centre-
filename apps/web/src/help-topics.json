@@ -70,6 +70,7 @@
   "storage.space": "topics/system/storage.html#space",
   "today": "topics/work/today.html",
   "today.agenda": "topics/work/today.html#agenda",
+  "today.focus": "topics/work/today.html#focus",
   "today.lists": "topics/work/today.html#lists",
   "today.quick-add": "topics/work/today.html#quick-add",
   "today.reminders": "topics/work/today.html#reminders"

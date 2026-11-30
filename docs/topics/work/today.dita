@@ -1,8 +1,8 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE topic PUBLIC "-//OASIS//DTD DITA Topic//EN" "topic.dtd">
 <topic id="today">
-  <title>Today: your calendar, reminders and lists</title>
-  <shortdesc>The personal assistant's page: the day's calendar, reminders that push to your phone, and to-do lists. Times are UK time.</shortdesc>
+  <title>Today: your calendar, focus and lists</title>
+  <shortdesc>The personal assistant's page: the day's calendar, what is due that day, and each business's to-do list, which you arrange by dragging. Times are UK time.</shortdesc>
   <prolog>
     <resourceid appname="command-centre" appid="today"/>
   </prolog>
@@ -10,7 +10,7 @@
     <fig id="fig-today">
       <title>Today on a phone</title>
       <image href="../../screenshots/today-phone-light.png" placement="break" width="300">
-        <alt>The Today page: a quick-add box, the agenda, reminders and lists.</alt>
+        <alt>The Today page: a quick-add box, the agenda, Focus and the lists.</alt>
       </image>
     </fig>
     <p>Use <uicontrol>‹</uicontrol> and <uicontrol>›</uicontrol> to look at other days, and <uicontrol>Today</uicontrol> to come back.</p>
@@ -29,13 +29,25 @@
       <p>The day's events from your Google calendars, with times, locations and which calendar they are in. Declined events are marked. No calendar yet? Connect a Google account in <xref href="../system/accounts.dita">Accounts</xref>, then choose its <uicontrol>Calendars</uicontrol>.</p>
     </body>
   </topic>
+  <topic id="focus">
+    <title>Focus</title>
+    <prolog><resourceid appname="command-centre" appid="today.focus"/></prolog>
+    <body>
+      <p>What needs you that day, from every list: to-dos that are overdue or due that day, and reminders whose time has come or comes later that day. Reminders are in time order, then the rest by due date. Each row says which list it is on.</p>
+      <ul>
+        <li>Drag any to-do onto <uicontrol>Focus</uicontrol> to make it due that day, or choose <uicontrol>Due today</uicontrol> in its <uicontrol>⋯</uicontrol> menu. <uicontrol>Not today</uicontrol> takes the due date off again.</li>
+        <li>A reminder that has gone off offers <uicontrol>Snooze 1h</uicontrol>; tick it when it's done.</li>
+        <li><uicontrol>New reminder</uicontrol> adds one; <uicontrol>Coming up</uicontrol> lists the next ones after that day.</li>
+      </ul>
+    </body>
+  </topic>
   <topic id="reminders">
     <title>Reminders</title>
     <prolog><resourceid appname="command-centre" appid="today.reminders"/></prolog>
     <body>
-      <p>A reminder is a to-do with a time: it sits on a list like any other to-do, and also sends a push notification when it is due. The notification has <uicontrol>Done</uicontrol> and <uicontrol>Snooze 1h</uicontrol> buttons, and so does its row here; <uicontrol>Coming up</uicontrol> lists later ones.</p>
+      <p>A reminder is a to-do with a time: it sits on a list like any other to-do, and also sends a push notification when it is due. The notification has <uicontrol>Done</uicontrol> and <uicontrol>Snooze 1h</uicontrol> buttons. On the day it shows in <uicontrol>Focus</uicontrol>.</p>
       <ol>
-        <li>Choose <uicontrol>Add</uicontrol> (or <uicontrol>Edit</uicontrol> on a reminder).</li>
+        <li>Choose <uicontrol>New reminder</uicontrol> in Focus, or <uicontrol>Remind me…</uicontrol> (<uicontrol>Edit reminder</uicontrol>) in a to-do's <uicontrol>⋯</uicontrol> menu.</li>
         <li>Write the <uicontrol>Reminder</uicontrol>, and set <uicontrol>When</uicontrol>.</li>
         <li>Optionally set <uicontrol>Repeats</uicontrol>: <uicontrol>Every day</uicontrol>, <uicontrol>Weekdays (Mon–Fri)</uicontrol>, <uicontrol>Weekly on…</uicontrol> (pick the days) or <uicontrol>Monthly on day N</uicontrol>. For a repeat, the date is when it starts and the time is the time of day.</li>
         <li>Choose <uicontrol>Save</uicontrol>. <uicontrol>Remove time</uicontrol> keeps it on its list without the reminder; <uicontrol>Delete</uicontrol> removes the to-do and all its repeats.</li>
@@ -46,11 +58,13 @@
     <title>Lists</title>
     <prolog><resourceid appname="command-centre" appid="today.lists"/></prolog>
     <body>
-      <p>Each business has one to-do list, which you and the agents share. A list is split into sections, and sections can have sections of their own (for example <uicontrol>Accounting</uicontrol>, with <uicontrol>VAT</uicontrol> inside it). Tap a business or section name to fold it away.</p>
+      <p>Each business has one to-do list, which you and the agents share. A list is split into sections, and sections can have sections of their own (for example <uicontrol>Accounting</uicontrol>, with <uicontrol>VAT</uicontrol> inside it). Only you make sections: when an agent names one that doesn't exist, its to-do goes at the top of the list for you to drag into place. A to-do an agent added says <uicontrol>added by the assistant</uicontrol>, which opens the task that did.</p>
       <ul>
-        <li>Tick a to-do to mark it done, <uicontrol>×</uicontrol> to remove it, and type in <uicontrol>Add to …</uicontrol> to add one. <uicontrol>Show done</uicontrol> brings back ticked to-dos.</li>
-        <li>Choose <uicontrol>⏰</uicontrol> on any to-do to give it a time; it then also works as a reminder. Ticking it off ends the reminder.</li>
-        <li>Add a section with <uicontrol>New section</uicontrol> at the bottom of a business's list, or <uicontrol>+ Section</uicontrol> on a section to put one inside it. <uicontrol>Rename</uicontrol> and <uicontrol>Delete</uicontrol> are on each section; deleting one also deletes what is inside it.</li>
+        <li><b>Drag</b> a to-do by its handle (<uicontrol>⋮⋮</uicontrol>) to put it in order, into another section (drop it on the section's name, even a folded one), onto another business's name, or onto Focus. Drag a section by its handle to reorder it, or drop it in the middle of another section's name to put it inside that one. On a phone, hold the handle and drag.</li>
+        <li><b>Tap a to-do's words</b> to change them; <uicontrol>Enter</uicontrol> saves and <uicontrol>Esc</uicontrol> cancels.</li>
+        <li>The <uicontrol>⋯</uicontrol> menu on a to-do has <uicontrol>Move to…</uicontrol> (any business and section, without dragging), <uicontrol>Due today</uicontrol>, <uicontrol>Due date…</uicontrol>, <uicontrol>Remind me…</uicontrol> and <uicontrol>Delete</uicontrol>.</li>
+        <li><uicontrol>+</uicontrol> on a section adds a to-do to it; the box at the bottom of a card adds one at the top of that business's list. The section's <uicontrol>⋯</uicontrol> menu has <uicontrol>New section inside</uicontrol>, <uicontrol>Rename</uicontrol>, <uicontrol>Move to the top level</uicontrol> and <uicontrol>Delete</uicontrol> (which also deletes what is inside it). The business's <uicontrol>⋯</uicontrol> menu has <uicontrol>New section</uicontrol> and <uicontrol>Show done</uicontrol>.</li>
+        <li>Tap a business or section name to fold it away; the page remembers. A section with nothing open starts folded. A business with nothing on its list is left out: <uicontrol>+ List for…</uicontrol> brings it back.</li>
       </ul>
     </body>
   </topic>

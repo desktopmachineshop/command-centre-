@@ -6,7 +6,7 @@ import { type ContactsService, describeContact } from "./contacts/service";
 import { addReminder, changeReminder, describeReminder, normalisePhone } from "./reminders";
 import type { PgPaStore } from "./store";
 import { addDays, formatUk, isDate, parseInstant } from "./time";
-import { addTodos, checkTodos } from "./todos";
+import { addTodos, checkTodos, findSection, missingNote } from "./todos";
 
 /**
  * Structurally the server's `ActionExecutor`. The server passes the proposal's
@@ -15,7 +15,7 @@ import { addTodos, checkTodos } from "./todos";
 export interface PaActionExecutor {
   description: string;
   validate?(payload: Record<string, unknown>, ctx: { vertical: string }): void | Promise<void>;
-  execute(payload: Record<string, unknown>, ctx: { vertical?: string }): Promise<unknown>;
+  execute(payload: Record<string, unknown>, ctx: { vertical?: string; taskId?: string | null }): Promise<unknown>;
 }
 
 function parse<T>(schema: z.ZodType<T>, payload: unknown): T {
@@ -304,9 +304,9 @@ export function createPaExecutors(store: PgPaStore, options: { timeZone: string;
       },
       async execute(payload, ctx) {
         const p = parse(ReminderAdd, payload);
-        const section = p.list?.trim() ? await store.ensureList(vertical(ctx), p.list) : null;
-        const r = await addReminder(store, p, { vertical: vertical(ctx), createdBy: "agent", timeZone: options.timeZone, now: options.now?.(), listId: section?.id ?? null });
-        return describeReminder(r);
+        const { section, missing } = await findSection(store, vertical(ctx), p.list);
+        const r = await addReminder(store, p, { vertical: vertical(ctx), createdBy: "agent", taskId: ctx.taskId ?? null, timeZone: options.timeZone, now: options.now?.(), listId: section?.id ?? null });
+        return `${missingNote(missing)}${missing ? "it went at the top of the list: " : ""}${describeReminder(r)}`;
       },
     },
     "pa.reminder.complete": {
@@ -348,14 +348,14 @@ export function createPaExecutors(store: PgPaStore, options: { timeZone: string;
     },
     "pa.items.add": {
       description:
-        "Add to-dos to the business's list, in section list (a path like \"Accounting / VAT\", created if needed) or at the top. payload: { list?, items: [{ text, due? (YYYY-MM-DD), remind? (YYYY-MM-DDTHH:MM), recurrence?, phone? }] }",
+        "Add to-dos to the business's list, in an existing section list (a path like \"Accounting / VAT\"; an unknown one means the top) or at the top. payload: { list?, items: [{ text, due? (YYYY-MM-DD), remind? (YYYY-MM-DDTHH:MM), recurrence?, phone? }] }",
       validate(payload) {
         checkTodos(parse(ItemsAdd, payload).items, options.timeZone, options.now?.() ?? new Date());
       },
       async execute(payload, ctx) {
         const p = parse(ItemsAdd, payload);
-        const added = await addTodos(store, { vertical: vertical(ctx), list: p.list, items: p.items }, { createdBy: "agent", timeZone: options.timeZone, now: options.now?.() });
-        return `${added.items.length} added to ${added.section?.path ?? "the top of the list"}`;
+        const added = await addTodos(store, { vertical: vertical(ctx), list: p.list, items: p.items }, { createdBy: "agent", taskId: ctx.taskId ?? null, timeZone: options.timeZone, now: options.now?.() });
+        return `${missingNote(added.missing)}${added.items.length} added to ${added.section?.path ?? "the top of the list"}`;
       },
     },
     "pa.item.complete": {

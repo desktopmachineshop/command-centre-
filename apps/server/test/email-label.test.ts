@@ -76,7 +76,7 @@ describe.skipIf(!DB_URL)("filing email in Gmail (integration)", () => {
     configureEmailOAuth({ fetch: (i, init) => fetch(i, init), googleToken: "https://oauth2.googleapis.com/token", gmailApi: "https://gmail.googleapis.com" });
   });
 
-  it("labels and archives the email that started the task straight away, but holds labelling any other email for approval", async () => {
+  it("labels and archives the email that started the task straight away, but holds archiving any other email for approval", async () => {
     const raw = await new MailComposer({ from: "Sam <sam@example.com>", to: "shop@desktopmachineshop.com", subject: "Order 1042", messageId: "<n1@example.com>", text: "Where is my order?" })
       .compile()
       .build();
@@ -89,7 +89,7 @@ describe.skipIf(!DB_URL)("filing email in Gmail (integration)", () => {
     expect(own.result.result).toMatchObject({ threadId: "t1", archived: true, createdLabels: ["Shop/Orders"] });
     const other = proposals.find((p) => p.payload.messageId === "<someone-else@example.com>");
     expect(other).toMatchObject({ policy: "draft", status: "pending" });
-    expect(other.payload.policyDowngrade.reason).toContain("untrusted email input");
+    expect(other.payload.policyDowngrade.reason).toBe("it archives an email from outside input");
 
     expect(gmail.find((c) => c.path.startsWith("/messages?"))?.path).toContain(encodeURIComponent("rfc822msgid:n1@example.com"));
     expect(gmail.find((c) => c.method === "POST" && c.path === "/labels")?.body).toMatchObject({ name: "Shop/Orders" });

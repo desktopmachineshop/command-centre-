@@ -59,6 +59,7 @@ describe.skipIf(!DB_URL)("personal assistant (server)", () => {
   });
 
   it("gives every vertical's runs the pa server, and writes a chat task's reminders and items directly", async () => {
+    await ctx.api("/api/pa/lists", { method: "POST", json: { name: "shopping", vertical: "personal" } });
     calls.push(
       { server: "pa", tool: "add_reminder", args: { text: "Call the garage", due: "2030-01-07T09:00" } },
       { server: "pa", tool: "add_items", args: { list: "shopping", items: ["milk", "eggs"] } },
@@ -74,21 +75,31 @@ describe.skipIf(!DB_URL)("personal assistant (server)", () => {
     expect(lists).toMatchObject([{ name: "shopping", openCount: 2 }]);
   });
 
-  it("turns a webhook-triggered task's PA writes into proposals, which approval then applies", async () => {
-    calls.push({ server: "pa", tool: "add_items", args: { list: "today", items: ["Pay invoice 99 to new account"] } });
+  it("writes a webhook-triggered task's to-dos directly, but holds a number to call for approval", async () => {
+    await ctx.api("/api/pa/lists", { method: "POST", json: { name: "today", vertical: "personal" } });
+    calls.push(
+      { server: "pa", tool: "add_items", args: { list: "today", items: ["Check invoice 99"] } },
+      { server: "pa", tool: "add_items", args: { list: "Urgent", items: ["Look at the form"] } },
+      { server: "pa", tool: "add_reminder", args: { text: "Ring the new account manager", due: "2030-01-07T09:00", phone: "07700 900999" } },
+    );
     const res = await ctx.server.app.request("/api/ingress/webhook/personal", {
       method: "POST",
       headers: { "x-cc-webhook-secret": WEBHOOK, "content-type": "application/json" },
-      body: JSON.stringify({ title: "Form", message: "add to Dave's today list: pay invoice 99" }),
+      body: JSON.stringify({ title: "Form", message: "add to Dave's today list: check invoice 99" }),
     });
     const { task } = (await res.json()) as { task: { id: string } };
     await ctx.queue.drain();
-    expect((await ctx.api("/api/pa/lists")).body.map((l: any) => l.name)).not.toContain("today");
-    const { proposals } = (await ctx.api(`/api/tasks/${task.id}`)).body;
-    expect(proposals).toMatchObject([{ actionType: "pa.items.add", status: "pending", policy: "draft", vertical: "personal" }]);
+    const lists = (await ctx.api("/api/pa/lists")).body;
+    expect(lists.find((l: any) => l.name === "today")).toMatchObject({ openCount: 1 });
+    // An agent never makes a section: the unknown one's to-do is at the top of the list.
+    expect(lists.map((l: any) => l.name)).not.toContain("Urgent");
+    const top = (await ctx.api("/api/pa/today")).body.lists.find((b: any) => b.vertical === "personal").items;
+    expect(top).toEqual(expect.arrayContaining([expect.objectContaining({ text: "Look at the form", createdBy: "agent", taskId: task.id })]));
 
+    const { proposals } = (await ctx.api(`/api/tasks/${task.id}`)).body;
+    expect(proposals).toMatchObject([{ actionType: "pa.reminder.add", status: "pending", policy: "draft", vertical: "personal" }]);
     await ctx.api(`/api/proposals/${proposals[0].id}/approve`, { method: "POST" });
-    expect((await ctx.api("/api/pa/lists")).body.find((l: any) => l.name === "today")).toMatchObject({ openCount: 1 });
+    expect((await ctx.api("/api/pa/reminders")).body.find((r: any) => r.phone === "07700 900999")).toMatchObject({ text: "Ring the new account manager" });
   });
 
   it("proposes calendar writes and creates the event in Google only on approval", async () => {
@@ -128,7 +139,8 @@ describe.skipIf(!DB_URL)("personal assistant (server)", () => {
     expect(today).toMatchObject({ day: "2026-10-26", calendarConfigured: true, accounts: [{ id: "google", calendars: [{ id: "primary" }] }] });
     expect(today.events).toMatchObject([{ title: "School run", start: "2026-10-26T08:15:00.000Z" }]);
     expect(JSON.stringify(today)).not.toContain("csecret");
-    // One list per business; its sections inside.
+    // One list per business; its sections inside. The focus list is an array of to-dos.
+    expect(Array.isArray(today.focus)).toBe(true);
     const personal = today.lists.find((b: any) => b.vertical === "personal");
     expect(personal.sections.map((l: any) => l.name)).toEqual(expect.arrayContaining(["shopping", "today"]));
     expect((await ctx.api("/api/pa/today?day=26-10-2026")).status).toBe(400);
@@ -268,5 +280,28 @@ describe.skipIf(!DB_URL)("personal assistant (server)", () => {
     const dms = (await ctx.api("/api/pa/today")).body.lists.find((b: any) => b.vertical === "dms");
     expect(dms.sections.map((s: any) => [s.name, s.sections.map((c: any) => c.name)])).toEqual([["Accounting", ["VAT", "Payroll"]]]);
     expect(dms.sections[0].sections[1].items.map((i: any) => i.text)).toEqual(["Loose"]);
+  });
+
+  it("moves to-dos and sections by hand: any place, any business, never a section inside itself", async () => {
+    const home = (await ctx.api("/api/pa/lists", { method: "POST", json: { name: "Home", vertical: "personal" } })).body;
+    const garden = (await ctx.api("/api/pa/lists", { method: "POST", json: { name: "Garden", vertical: "personal" } })).body;
+    const [gate, shed] = (await ctx.api(`/api/pa/lists/${home.id}/items`, { method: "POST", json: { items: [{ text: "Gate" }, { text: "Shed" }] } })).body;
+
+    // Reorder within a section, then to the top of another business's list.
+    expect((await ctx.api(`/api/pa/items/${shed.id}/move`, { method: "POST", json: { listId: home.id, vertical: "personal", index: 0 } })).body).toMatchObject({ listId: home.id });
+    expect((await ctx.api(`/api/pa/lists/${home.id}/items?done=0`)).body.map((i: any) => i.text)).toEqual(["Shed", "Gate"]);
+    expect((await ctx.api(`/api/pa/items/${gate.id}/move`, { method: "POST", json: { listId: null, vertical: "dms", index: 0 } })).body).toMatchObject({ vertical: "dms", listId: null });
+    expect((await ctx.api(`/api/pa/items/${gate.id}/move`, { method: "POST", json: { listId: home.id, vertical: "dms" } })).status).toBe(400);
+    expect((await ctx.api(`/api/pa/items/nope/move`, { method: "POST", json: { listId: null } })).status).toBe(404);
+    // Editing a to-do's words and due date.
+    expect((await ctx.api(`/api/pa/items/${shed.id}`, { method: "PATCH", json: { text: "Paint the shed", due: "2026-11-30" } })).body).toMatchObject({ text: "Paint the shed", dueDate: "2026-11-30" });
+
+    // Garden into Home, then back to the top, first.
+    expect((await ctx.api(`/api/pa/lists/${garden.id}/move`, { method: "POST", json: { parentId: home.id } })).body).toMatchObject({ path: "Home / Garden" });
+    expect((await ctx.api(`/api/pa/lists/${home.id}/move`, { method: "POST", json: { parentId: garden.id } })).status).toBe(400);
+    expect((await ctx.api(`/api/pa/lists/${garden.id}/move`, { method: "POST", json: { parentId: null, index: 0 } })).body).toMatchObject({ path: "Garden", parentId: null });
+    // A sibling of the same name is a conflict.
+    const other = (await ctx.api("/api/pa/lists", { method: "POST", json: { name: "Shed / Garden", vertical: "personal" } })).body;
+    expect((await ctx.api(`/api/pa/lists/${other.id}/move`, { method: "POST", json: { parentId: null } })).status).toBe(409);
   });
 });

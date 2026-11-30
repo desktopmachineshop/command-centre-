@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import { type Brain, isMisplacedIssue } from "@cc/brain";
 import {
   type EventSource,
+  INTERNAL_ODOO_NOTE,
   type NewProposal,
   type NotificationCategory,
   type NotificationMedia,
@@ -127,8 +128,75 @@ const AGENT_CATEGORIES: ReadonlySet<string> = new Set<NotificationCategory>(["br
 /** Event sources Dave controls. Anything else (email, webhook, ...) carries outside text. */
 const TRUSTED_SOURCES: ReadonlySet<EventSource> = new Set(["chat", "cron", "system"]);
 
-/** Internal-only actions that keep their policy even when outside input triggered the task. */
-const UNTRUSTED_AUTO_ALLOWED: ReadonlySet<string> = new Set(["brain.journal", "brain.write"]);
+/**
+ * Internal-only actions that keep their policy even when outside input triggered the task: they
+ * only touch Dave's own notes, to-dos and reminders, his mailbox's labels or a staff-only Odoo
+ * note, so an email can't use them to reach anyone. Each is still only as automatic as its
+ * vertical's policy. `notify` is not one: it would put outside text on his phone at once, as if
+ * from his assistant (a phishing link, say), so it waits.
+ */
+const UNTRUSTED_AUTO_ALLOWED: ReadonlySet<string> = new Set([
+  "brain.journal",
+  "brain.write",
+  "pa.reminder.add",
+  "pa.reminder.update",
+  "pa.reminder.complete",
+  "pa.reminder.cancel",
+  "pa.items.add",
+  "pa.item.complete",
+  // Labels only: archiving other mail could hide a real email from Dave (see outsideInputHold).
+  "email.label",
+  INTERNAL_ODOO_NOTE,
+]);
+
+/** How long a draft waits for a decision before it is withdrawn as out of date (expireStale). */
+export const STALE_AFTER_DAYS = 7;
+
+/**
+ * What a proposal acts on, for spotting a newer draft of the same action: the email answered or
+ * written to, the Odoo record, else the whole payload.
+ */
+export function proposalTarget(p: Pick<Proposal, "actionType" | "payload">): string {
+  const v = p.payload;
+  const str = (x: unknown) => (typeof x === "string" || typeof x === "number" ? String(x) : Array.isArray(x) ? x.join(",") : "");
+  if (p.actionType.startsWith("email.")) return `email:${str(v.accountId)}:${str(v.inReplyTo) || str(v.messageId) || `${str(v.to)}:${str(v.subject)}`}`;
+  if (p.actionType.startsWith("odoo.") && v.model !== undefined && (v.id !== undefined || v.ids !== undefined)) {
+    return `odoo:${str(v.model)}:${str(v.id ?? v.ids)}${v.internal === true ? ":internal" : ""}`;
+  }
+  const { policyDowngrade: _ignored, ...rest } = v;
+  return `payload:${stableJson(rest)}`;
+}
+
+/** JSON with object keys sorted at every depth, so equal payloads give equal text. */
+function stableJson(v: unknown): string {
+  if (Array.isArray(v)) return `[${v.map(stableJson).join(",")}]`;
+  if (v && typeof v === "object") {
+    return `{${Object.keys(v)
+      .sort()
+      .map((k) => `${JSON.stringify(k)}:${stableJson((v as Record<string, unknown>)[k])}`)
+      .join(",")}}`;
+  }
+  return JSON.stringify(v) ?? "null";
+}
+
+/** True when a PA payload sets a number to call (a reminder's `phone`, or an item's in `items`). */
+const setsPhone = (payload: Record<string, unknown>): boolean => {
+  const has = (v: unknown) => typeof v === "string" && v.trim() !== "";
+  return has(payload.phone) || (Array.isArray(payload.items) && payload.items.some((i) => !!i && typeof i === "object" && has((i as { phone?: unknown }).phone)));
+};
+
+/**
+ * Why an internal action still waits for Dave when outside input triggered its task, or null when it
+ * may keep its policy. A number to call could be anyone's (a planted Call button), and archiving
+ * an email could hide it from him.
+ */
+export function outsideInputHold(actionType: string, payload: Record<string, unknown>): string | null {
+  const key = actionType === "odoo.message.post" && payload.internal === true ? INTERNAL_ODOO_NOTE : actionType;
+  if (!UNTRUSTED_AUTO_ALLOWED.has(key)) return "";
+  if (actionType.startsWith("pa.") && setsPhone(payload)) return "it sets a number to call from outside input";
+  if (actionType === "email.label" && payload.archive === true) return "it archives an email from outside input";
+  return null;
+}
 
 /**
  * Proposals are the only way agents affect the outside world. Each one is
@@ -177,6 +245,7 @@ export class ActionService {
     this.hub.broadcast({ type: "proposal.updated", proposal });
 
     if (decided.policy === "draft") {
+      await this.withdrawReplaced(proposal);
       await this.requestApproval(vertical.name, vertical.id, p.summary, proposal.id);
       return proposal;
     }
@@ -184,12 +253,41 @@ export class ActionService {
   }
 
   /**
+   * A task that drafts the same action on the same thing again (a second reply to one email, a
+   * second message on one Odoo record) has revised it: the older drafts still waiting are replaced
+   * (`supersede`), so Approvals shows each thing once.
+   */
+  private async withdrawReplaced(proposal: Proposal): Promise<void> {
+    if (!proposal.taskId || proposal.batchId) return;
+    const target = proposalTarget(proposal);
+    const older = (await this.store.listProposals({ taskId: proposal.taskId, status: "pending", limit: 100 })).filter(
+      (p) => p.id !== proposal.id && !p.batchId && p.actionType === proposal.actionType && proposalTarget(p) === target,
+    );
+    if (older.length) await this.supersede(older.map((p) => p.id), proposal);
+  }
+
+  /**
+   * Withdraws drafts that have waited longer than `days` without a decision: by then they are out
+   * of date, and they only bury the ones that matter. Returns those withdrawn.
+   */
+  async expireStale(now = new Date(), days = STALE_AFTER_DAYS): Promise<Proposal[]> {
+    const cutoff = now.getTime() - days * 86_400_000;
+    const stale = (await this.store.listProposals({ status: "pending", limit: 500 })).filter((p) => Date.parse(p.createdAt) < cutoff);
+    const out: Proposal[] = [];
+    for (const p of stale) {
+      const done = await this.withdraw(p.id, `expired after ${days} days without a decision`);
+      if (done) out.push(done);
+    }
+    return out;
+  }
+
+  /**
    * Proposes related actions as one batch (say, a message to each open delivery order), which
    * Dave approves or rejects once (`approveBatch`, `rejectBatch`) after seeing every item. Every
    * item is checked first, and a refused one stops the whole batch before anything is stored.
-   * Each item gets its policy as if proposed alone (outside input still makes drafts); if any of
-   * them needs approval, they all wait, so the batch is decided as a whole. Dave gets one
-   * approval request for the batch, not one per item.
+   * Each item gets its policy as if proposed alone (outside input still makes drafts): the ones
+   * that may run by themselves run straight away, and the ones that need approval wait and are
+   * decided together. Dave gets one approval request for those, not one per item.
    */
   async proposeBatch(input: {
     taskId?: string | null;
@@ -209,11 +307,7 @@ export class ActionService {
         throw new Error(`Item ${i + 1} (${item.actionType}): ${(err as Error).message}. Nothing in the batch was proposed.`);
       }
     }
-    let decided = await Promise.all(items.map((item) => this.decide(item)));
-    if (decided.some((d) => d.policy === "draft")) {
-      const reason = "part of a batch that waits for Dave's approval as a whole";
-      decided = decided.map((d) => (d.policy === "draft" ? d : { policy: "draft", payload: { ...d.payload, policyDowngrade: { from: d.policy, reason } } }));
-    }
+    const decided = await Promise.all(items.map((item) => this.decide(item)));
     const batchId = randomUUID();
     const stored = await this.store.transaction(async (tx) => {
       const out: Proposal[] = [];
@@ -224,17 +318,18 @@ export class ActionService {
     });
     for (const proposal of stored) this.hub.broadcast({ type: "proposal.updated", proposal });
 
-    if (decided[0]!.policy === "draft") {
-      const body = `${input.summary.trim()} (${plural(stored.length, "item")}). ${stored
+    // Items that may run by themselves run now; only the ones that need a yes wait, as the batch.
+    const out: Proposal[] = [];
+    for (const [i, proposal] of stored.entries()) out.push(decided[i]!.policy === "draft" ? proposal : await this.execute(proposal.id, ["pending"]));
+    const waiting = stored.filter((_, i) => decided[i]!.policy === "draft");
+    if (waiting.length) {
+      const body = `${input.summary.trim()} (${plural(waiting.length, "item")}). ${waiting
         .slice(0, 3)
         .map((p) => p.summary)
-        .join("; ")}${stored.length > 3 ? `; and ${stored.length - 3} more` : ""}`;
-      await this.requestApproval(vertical.name, vertical.id, body, stored[0]!.id, { batchId, batchSize: stored.length, title: `Approve ${stored.length}: ${vertical.name}` });
-      return { batchId, proposals: stored };
+        .join("; ")}${waiting.length > 3 ? `; and ${waiting.length - 3} more` : ""}`;
+      await this.requestApproval(vertical.name, vertical.id, body, waiting[0]!.id, { batchId, batchSize: waiting.length, title: `Approve ${waiting.length}: ${vertical.name}` });
     }
-    const done: Proposal[] = [];
-    for (const proposal of stored) done.push(await this.execute(proposal.id, ["pending"]));
-    return { batchId, proposals: done };
+    return { batchId, proposals: out };
   }
 
   /** Checks a new proposal (`check`), then runs its executor's `prepare`: the payload and summary to store. */
@@ -266,12 +361,10 @@ export class ActionService {
     const vertical = this.verticals.require(p.vertical);
     let policy: Policy = proposalPolicy(vertical, p.actionType, p.payload);
     let payload = p.payload;
-    const untrusted =
-      policy !== "draft" && !UNTRUSTED_AUTO_ALLOWED.has(p.actionType) && !(await this.filesOwnEmail(p.taskId, p.actionType, payload))
-        ? await this.untrustedSource(p.taskId)
-        : null;
+    const hold = policy === "draft" ? null : outsideInputHold(p.actionType, payload);
+    const untrusted = hold !== null && !(await this.filesOwnEmail(p.taskId, p.actionType, payload)) ? await this.untrustedSource(p.taskId) : null;
     if (untrusted) {
-      payload = { ...payload, policyDowngrade: { from: policy, reason: `task was triggered by untrusted ${untrusted} input` } };
+      payload = { ...payload, policyDowngrade: { from: policy, reason: hold || `task was triggered by untrusted ${untrusted} input` } };
       policy = "draft";
     }
     if (forceDraft && policy !== "draft") {

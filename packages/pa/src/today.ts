@@ -9,8 +9,11 @@ export interface TodayView {
   calendarConfigured: boolean;
   events: CalendarEvent[];
   calendarErrors: string[];
-  /** Open reminders due by the end of the day (including overdue and sent-but-not-done). */
-  reminders: Reminder[];
+  /**
+   * The day's focus: open to-dos that are overdue or due that day, or whose reminder is due by
+   * the end of it (sent but not done included). Reminders by time first, then by due date.
+   */
+  focus: TodoItem[];
   /** Open reminders after today, the next few. */
   upcoming: Reminder[];
   /** One list per business: its top-level to-dos and its sections, nested. */
@@ -53,6 +56,28 @@ export function buildListTree(sections: TodoList[], items: TodoItem[]): Business
   return [...byVertical.values()];
 }
 
+/** When an item is due for the focus list, in ms (its reminder's time, else the start of its due date), or null if not by `end`. */
+function focusAt(i: TodoItem, day: string, end: number, timeZone: string): number | null {
+  if (i.done) return null;
+  const r = i.reminder;
+  if (r) {
+    const at = Math.min(Date.parse(r.dueAt), r.snoozedUntil ? Date.parse(r.snoozedUntil) : Infinity);
+    if (r.status === "sent" || at < end) return at;
+  }
+  if (i.dueDate && i.dueDate <= day) return dayBounds(i.dueDate, timeZone).start.getTime();
+  return null;
+}
+
+/** The focus list from a day's items (see TodayView.focus). Pure. */
+export function focusItems(items: TodoItem[], day: string, timeZone: string): TodoItem[] {
+  const end = dayBounds(day, timeZone).end.getTime();
+  return items
+    .map((i) => ({ i, at: focusAt(i, day, end, timeZone) }))
+    .filter((x): x is { i: TodoItem; at: number } => x.at !== null)
+    .sort((a, b) => a.at - b.at)
+    .map((x) => x.i);
+}
+
 /** Everything the Today page shows for one local day. */
 export async function buildToday(
   deps: { store: PgPaStore; calendar: CalendarService | null; timeZone: string },
@@ -74,7 +99,7 @@ export async function buildToday(
     calendarConfigured: !!deps.calendar?.configured,
     events: cal.events,
     calendarErrors: cal.errors,
-    reminders: open.filter((r) => r.status === "sent" || dueBy(r) < end.getTime()),
+    focus: focusItems(items, day, deps.timeZone),
     upcoming: open.filter((r) => r.status !== "sent" && dueBy(r) >= end.getTime()).slice(0, 10),
     lists: buildListTree(sections, items),
   };

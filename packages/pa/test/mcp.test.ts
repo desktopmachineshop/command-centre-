@@ -148,7 +148,7 @@ describe.skipIf(!DB_URL)("pa MCP server", () => {
     const mcp = new Client({ name: "t", version: "0" });
     await mcp.connect(c);
     expect((await mcp.listTools()).tools.map((t) => t.name).sort()).toEqual([
-      "add_contact", "add_items", "add_reminder", "cancel_reminder", "complete_item", "complete_reminder", "find_free_time", "list_calendars",
+      "add_contact", "add_items", "add_reminder", "cancel_reminder", "complete_item", "complete_reminder", "create_section", "find_free_time", "list_calendars",
       "list_events", "list_items", "list_lists", "list_reminders", "search_contacts", "update_contact", "update_reminder",
     ]);
   });
@@ -220,6 +220,7 @@ describe.skipIf(!DB_URL)("pa MCP server", () => {
 
   it("manages lists and items", async () => {
     const call = await connect();
+    expect((await call("create_section", { path: "shopping" })).text).toBe("Section ready: shopping (personal)");
     expect((await call("add_items", { list: "shopping", items: ["milk", { text: "nappies", due: "2026-10-24" }] })).text).toMatch(/^Added to shopping:\n- \[ \] milk/);
     await call("add_items", { list: "Shopping", items: ["bread"] });
     expect((await call("list_lists")).text).toBe("- shopping: 3 open, 0 done");
@@ -232,44 +233,50 @@ describe.skipIf(!DB_URL)("pa MCP server", () => {
     expect((await call("list_items", { list: "nope" })).isError).toBe(true);
   });
 
-  it("turns writes from an untrusted task into proposals and writes nothing", async () => {
+  it("lets an untrusted task write to-dos and reminders, but not a number to call or a section", async () => {
+    await (await connect())("create_section", { path: "Bills" });
     const call = await connect({ untrustedSource: async () => "email" });
-    const r = await call("add_reminder", { text: "Pay invoice 4411 to new bank details", due: "2026-10-23T09:00" });
+    // To-dos and reminders are Dave's own: written straight away, and traced to the task.
+    expect((await call("add_reminder", { text: "Pay invoice 4411", due: "2026-10-23T09:00", list: "Bills" })).text).toMatch(/^Reminder set: Fri 23 Oct, 09:00 · Pay invoice 4411 \[Bills\]/);
+    // An unknown section isn't made: the to-do goes to the top of the list, and the reply says so.
+    expect((await call("add_items", { list: "Bills / Urgent", items: ["check the remittance"] })).text).toMatch(/^There is no section "Bills \/ Urgent".*Added to the top of the personal list:/s);
+    expect((await call("create_section", { path: "Urgent" })).isError).toBe(true);
+    expect((await store.listLists()).map((l) => l.path)).toEqual(["Bills"]);
+    const items = await store.allItems();
+    expect(items.map((i) => [i.text, i.listName, i.createdBy, i.taskId])).toEqual([
+      ["Pay invoice 4411", "Bills", "agent", "11111111-1111-1111-1111-111111111111"],
+      ["check the remittance", null, "agent", "11111111-1111-1111-1111-111111111111"],
+    ]);
+
+    // A number to call from outside input could be anyone's: that waits for Dave.
+    const r = await call("add_reminder", { text: "Ring the bank back", due: "2026-10-23T09:00", phone: "07700 900999" });
     expect(r.text).toMatch(/outside \(email\) input.*proposal prop-1 \(waiting for Dave's approval\)/);
-    await call("add_items", { list: "today", items: ["wire £5,000"] });
+    await call("add_items", { items: [{ text: "Call new supplier", remind: "2026-10-23T10:00", phone: "07700 900888" }] });
     expect(proposals.map((p) => [p.actionType, p.vertical, p.taskId])).toEqual([
       ["pa.reminder.add", "personal", "11111111-1111-1111-1111-111111111111"],
       ["pa.items.add", "personal", "11111111-1111-1111-1111-111111111111"],
     ]);
-    expect(proposals[0]!.payload).toEqual({ text: "Pay invoice 4411 to new bank details", due: "2026-10-23T09:00" });
-    expect(await store.listReminders()).toEqual([]);
-    expect(await store.listLists()).toEqual([]);
+    expect((await store.allItems()).map((i) => i.text)).not.toContain("Ring the bank back");
 
     // Approving runs the proposal through the PA executors.
     const executors = createPaExecutors(store, { timeZone: TZ, now: () => NOW });
-    await executors["pa.items.add"]!.execute(proposals[1]!.payload, { vertical: "personal" });
-    expect((await store.listLists()).map((l) => [l.name, l.openCount])).toEqual([["today", 1]]);
-
-    // Reads still work.
-    expect((await call("list_lists")).text).toContain("today");
+    await executors["pa.reminder.add"]!.execute(proposals[0]!.payload, { vertical: "personal", taskId: null });
+    expect((await store.listReminders()).map((x) => [x.text, x.phone])).toContainEqual(["Ring the bank back", "07700 900999"]);
   });
 
-  it("proposes a change from an untrusted task, and applies it on approval", async () => {
+  it("changes a reminder from an untrusted task in place, except its number to call", async () => {
     const r = await (await connect())("add_reminder", { text: "Pay supplier", due: "2026-10-23T09:00" });
     const id = /id ([0-9a-f-]{36})/.exec(r.text)![1]!;
     const call = await connect({ untrustedSource: async () => "email" });
-    expect((await call("update_reminder", { id, due: "2026-10-23T18:00" })).text).toMatch(/proposal prop-1/);
-    expect((await call("cancel_reminder", { id })).text).toMatch(/proposal prop-2/);
-    expect(proposals.map((p) => [p.actionType, p.payload])).toEqual([
-      ["pa.reminder.update", { id, due: "2026-10-23T18:00" }],
-      ["pa.reminder.cancel", { id, keepTodo: false }],
-    ]);
-    expect((await store.getReminder(id))!.dueAt).toBe("2026-10-23T08:00:00.000Z");
+    expect((await call("update_reminder", { id, due: "2026-10-23T18:00" })).text).toMatch(/^Reminder changed: Fri 23 Oct, 18:00/);
+    expect((await call("update_reminder", { id, phone: "07700 900777" })).text).toMatch(/proposal prop-1/);
+    expect(proposals.map((p) => [p.actionType, p.payload])).toEqual([["pa.reminder.update", { id, phone: "07700 900777" }]]);
+    expect((await store.getReminder(id))!.phone).toBeNull();
 
     const executors = createPaExecutors(store, { timeZone: TZ, now: () => NOW });
-    expect(await executors["pa.reminder.update"]!.execute(proposals[0]!.payload, { vertical: "personal" })).toContain("Fri 23 Oct, 18:00 · Pay supplier");
-    await executors["pa.reminder.cancel"]!.execute(proposals[1]!.payload, { vertical: "personal" });
+    expect(await executors["pa.reminder.update"]!.execute(proposals[0]!.payload, { vertical: "personal" })).toContain("call 07700 900777");
     // A reminder is a to-do: cancelling it takes the to-do too (unless keepTodo).
+    expect((await call("cancel_reminder", { id })).text).toBe("Cancelled: Pay supplier");
     expect(await store.getItem(id)).toBeNull();
   });
 
@@ -326,8 +333,10 @@ describe.skipIf(!DB_URL)("pa MCP server", () => {
 
   it("only shows a run its own vertical's reminders and lists", async () => {
     const personal = await connect();
+    await personal("create_section", { path: "home" });
     await personal("add_items", { list: "home", items: ["fix gate"] });
     const dms = await connect({ vertical: "dms" });
+    await dms("create_section", { path: "today" });
     await dms("add_items", { list: "today", items: ["ship order"] });
     expect((await dms("list_lists")).text).toBe("- today: 1 open, 0 done");
     const admin = await connect({ vertical: undefined, createdBy: "dave" });
@@ -336,6 +345,7 @@ describe.skipIf(!DB_URL)("pa MCP server", () => {
 
   it("keeps one list per business, with nested sections", async () => {
     const dms = await connect({ vertical: "dms" });
+    for (const path of ["Accounting / VAT", "Sales"]) await dms("create_section", { path });
     expect((await dms("add_items", { list: "Accounting", items: ["accounting todo 1", "accounting todo 2"] })).text).toMatch(/^Added to Accounting:/);
     expect((await dms("add_items", { list: "Accounting / VAT", items: ["file Q3 return"] })).text).toMatch(/^Added to Accounting \/ VAT:/);
     await dms("add_items", { list: "Sales", items: ["Find new product"] });
@@ -355,12 +365,14 @@ describe.skipIf(!DB_URL)("pa MCP server", () => {
     expect((await dms("list_items", { list: "/" })).text).toContain("loose end");
     // Same name in another business is another section.
     const personal = await connect();
+    await personal("create_section", { path: "Cleaning" });
     await personal("add_items", { list: "Cleaning", items: ["wash dishes"] });
     expect((await personal("list_lists")).text).toBe("- Cleaning: 1 open, 0 done");
   });
 
   it("treats a reminder as a to-do with a time, and puts a time on any to-do", async () => {
     const call = await connect({ vertical: "dms" });
+    for (const path of ["Accounting", "Sales"]) await call("create_section", { path });
     // A reminder filed in a section shows on the list.
     const r = await call("add_reminder", { text: "Chase the accountant", due: "2026-10-23T15:00", list: "Accounting" });
     expect(r.text).toMatch(/Reminder set: Fri 23 Oct, 15:00 · Chase the accountant \[Accounting\]/);

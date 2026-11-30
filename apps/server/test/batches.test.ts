@@ -33,7 +33,7 @@ describe.skipIf(!DB_URL)("proposal batches", () => {
 
   beforeAll(async () => {
     await odoo.start();
-    for (const id of [41, 42, 43, 51, 52, 61, 62, 71, 81, 82, 91, 92, 101, 102, 111, 112, 113]) {
+    for (const id of [41, 42, 43, 51, 52, 61, 62, 71, 81, 82, 91, 92, 93, 101, 102, 111, 112, 113, 121, 122]) {
       odoo.add("sale.order", { id, name: `S000${id}`, partner_id: [id, `Customer ${id}`], state: "sale", amount_total: 10, currency_id: [1, "GBP"] });
     }
     await resetDatabase(DB_URL!);
@@ -127,20 +127,26 @@ describe.skipIf(!DB_URL)("proposal batches", () => {
     expect(ctx.notifier.sent.filter((n) => n.title.startsWith("Approve"))).toEqual([]);
   });
 
-  it("holds the whole batch when one item is customer-facing", async () => {
-    calls.push(batch([post(91, "Jo", true), post(92, "Kit")], "Note and message"));
-    const taskId = await chat("dms: note one, message the other");
+  it("runs the internal items of a mixed batch, and holds only the customer-facing ones", async () => {
+    calls.push(batch([post(91, "Jo", true), post(92, "Kit"), post(93, "Lee")], "Note and messages"));
+    const taskId = await chat("dms: note one, message the others");
     const proposals = await proposalsOf(taskId);
-    expect(proposals.map((p) => p.status)).toEqual(["pending", "pending"]);
     const note = proposals.find((p) => p.payload.internal === true);
-    expect(note.payload.policyDowngrade).toEqual({ from: "auto-with-digest", reason: "part of a batch that waits for Dave's approval as a whole" });
-    expect(ctx.notifier.sent.filter((n) => n.title.startsWith("Approve"))).toHaveLength(1);
-    await ctx.api(`/api/batches/${proposals[0].batchId}/reject`, { method: "POST" });
+    expect(note).toMatchObject({ status: "executed", policy: "auto-with-digest" });
+    expect(note.payload.policyDowngrade).toBeUndefined();
+    expect(proposals.filter((p) => p.payload.internal !== true).map((p) => p.status)).toEqual(["pending", "pending"]);
+    // One approval request, for the two that wait.
+    const asked = ctx.notifier.sent.filter((n) => n.title.startsWith("Approve"));
+    expect(asked).toEqual([expect.objectContaining({ title: "Approve 2: Desktop Machine Shop" })]);
+    expect((asked[0] as { data?: unknown }).data).toMatchObject({ batchSize: 2 });
+    const rejected = (await ctx.api(`/api/batches/${proposals[0].batchId}/reject`, { method: "POST" })).body;
+    expect(rejected).toHaveLength(2);
   });
 
-  it("keeps outside input from sending anything: a webhook's batch and chasers are drafts", async () => {
-    calls.push(batch([post(101, "Lou", true), post(102, "Max", true)], "Notes"));
+  it("lets outside input write Dave's own chasers, but hold anything that reaches a customer", async () => {
+    calls.push(batch([post(101, "Lou", true), post(102, "Max")], "Note and message"));
     calls.push({ server: "actions", tool: "propose_action", args: { actionType: "pa.reminder.add", summary: "x", payload: { text: "x", due: "2030-01-07T09:00" } } });
+    calls.push({ server: "actions", tool: "propose_action", args: { actionType: "pa.reminder.add", summary: "y", payload: { text: "Ring them", due: "2030-01-07T09:00", phone: "07700 900999" } } });
     const res = await ctx.server.app.request("/api/ingress/webhook/dms", {
       method: "POST",
       headers: { "x-cc-webhook-secret": WEBHOOK, "content-type": "application/json" },
@@ -149,9 +155,15 @@ describe.skipIf(!DB_URL)("proposal batches", () => {
     const { task } = (await res.json()) as { task: { id: string } };
     await ctx.queue.drain();
     const proposals = await proposalsOf(task.id);
-    expect(proposals).toHaveLength(3);
-    expect(proposals.every((p) => p.policy === "draft" && p.status === "pending")).toBe(true);
-    expect(proposals.find((p) => p.actionType === "pa.reminder.add").payload.policyDowngrade.reason).toContain("untrusted webhook");
+    expect(proposals).toHaveLength(4);
+    const status = (f: (p: any) => boolean) => proposals.filter(f).map((p) => [p.policy, p.status]);
+    expect(status((p) => p.payload.internal === true)).toEqual([["auto-with-digest", "executed"]]);
+    expect(status((p) => p.actionType === "odoo.message.post" && p.payload.internal !== true)).toEqual([["draft", "pending"]]);
+    expect(status((p) => p.actionType === "pa.reminder.add" && !p.payload.phone)).toEqual([["auto", "executed"]]);
+    // A number to call from outside input could be anyone's.
+    const call = proposals.find((p) => p.payload.phone);
+    expect(call).toMatchObject({ policy: "draft", status: "pending" });
+    expect(call.payload.policyDowngrade.reason).toBe("it sets a number to call from outside input");
   });
 
   it("reads a batch out as one approval in Drive mode, with every item", async () => {
@@ -174,5 +186,23 @@ describe.skipIf(!DB_URL)("proposal batches", () => {
     const after = (await ctx.api(`/api/voice/approvals/next?skip=${next.proposal.id}`)).body;
     expect(after.proposal).toMatchObject({ summary: "Single message to Pat" });
     expect(after.proposal.batchId).toBeUndefined();
+  });
+
+  it("withdraws a task's older draft of the same action on the same record, and drafts left waiting a week", async () => {
+    const message = (id: number, body: string) => ({ server: "actions", tool: "propose_action", args: { actionType: "odoo.message.post", summary: `Message S000${id}`, payload: { model: "sale.order", id, body } } });
+    calls.push(message(121, "<p>First go</p>"), message(122, "<p>Other order</p>"), message(121, "<p>Second go</p>"));
+    const taskId = await chat("dms: message 121 and 122");
+    const proposals = await proposalsOf(taskId);
+    const byBody = (body: string) => proposals.find((p) => p.payload.body === body);
+    expect(byBody("<p>First go</p>")).toMatchObject({ status: "rejected", result: { replacedBy: byBody("<p>Second go</p>").id } });
+    expect(byBody("<p>Second go</p>")).toMatchObject({ status: "pending" });
+    expect(byBody("<p>Other order</p>")).toMatchObject({ status: "pending" });
+
+    // A week on, what still waits is out of date: withdrawn, with the reason.
+    expect(await ctx.server.actions.expireStale(new Date(Date.now() + 6 * 86_400_000))).toEqual([]);
+    const expired = await ctx.server.actions.expireStale(new Date(Date.now() + 8 * 86_400_000));
+    expect(expired.map((p) => p.id)).toEqual(expect.arrayContaining([byBody("<p>Second go</p>").id, byBody("<p>Other order</p>").id]));
+    expect(expired.every((p) => p.status === "rejected" && (p.result as any).error === "expired after 7 days without a decision")).toBe(true);
+    expect((await ctx.api("/api/proposals?status=pending&limit=200")).body).toEqual([]);
   });
 });
