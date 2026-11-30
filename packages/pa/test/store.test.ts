@@ -7,9 +7,12 @@ import {
   PA_MIGRATION_SQL,
   PA_PHONE_MIGRATION_SQL,
   PA_TODO_TREE_MIGRATION_SQL,
+  addTodos,
+  focusItems,
   PgPaStore,
   type ReminderPush,
   snoozeUntil,
+  type TodoItem,
 } from "../src";
 import { DB_URL, freshStore } from "./db";
 
@@ -234,6 +237,98 @@ describe.skipIf(!DB_URL)("sections and reminders as to-dos (Postgres)", () => {
     expect(await store.cancelReminder(item!.id)).toMatchObject({ status: "cancelled" });
     expect(await store.getItem(item!.id)).toMatchObject({ text: "Wash dishes", reminder: null });
     expect(await store.listReminders()).toEqual([]);
+  });
+});
+
+describe.skipIf(!DB_URL)("moving to-dos and sections by hand (Postgres)", () => {
+  let pool: pg.Pool;
+  let store: PgPaStore;
+
+  beforeEach(async () => {
+    await pool?.end();
+    ({ pool, store } = await freshStore());
+  });
+  afterAll(() => pool?.end());
+
+  const texts = async (vertical: string, listId: string | null) => (await store.listItems(listId, { vertical })).map((i) => i.text);
+
+  it("moves a to-do to a place in any section of any business, and reorders the top of a list", async () => {
+    const home = await store.ensureList("personal", "Home");
+    const sales = await store.ensureList("dms", "Sales");
+    await store.addItems({ vertical: "personal", listId: null }, [{ text: "a" }, { text: "b" }, { text: "c" }], "dave");
+    await store.addItems(home.id, [{ text: "gate" }, { text: "shed" }], "dave");
+    const [a, , c] = await store.listItems(null, { vertical: "personal" });
+
+    // Within the top of the list: c to the front.
+    expect(await store.moveItem(c!.id, { listId: null, index: 0 })).toMatchObject({ text: "c", listId: null });
+    expect(await texts("personal", null)).toEqual(["c", "a", "b"]);
+    // Into a section, between its items.
+    expect(await store.moveItem(a!.id, { listId: home.id, index: 1 })).toMatchObject({ listName: "Home", vertical: "personal" });
+    expect(await texts("personal", home.id)).toEqual(["gate", "a", "shed"]);
+    // To another business, reminder and all.
+    await store.updateReminder(a!.id, { text: "a", schedule: { dueAt: new Date("2026-10-23T08:00:00Z"), recurrence: null, localTime: "09:00", timeZone: "Europe/London" } });
+    expect(await store.moveItem(a!.id, { vertical: "dms", listId: sales.id })).toMatchObject({ vertical: "dms", listName: "Sales" });
+    expect((await store.getReminder(a!.id))!.vertical).toBe("dms");
+    // A section of another business than the one named is refused; a scoped caller can't leave its business.
+    await expect(store.moveItem(c!.id, { vertical: "personal", listId: sales.id })).rejects.toThrow(/no such section/);
+    await expect(store.moveItem(c!.id, { vertical: "dms", listId: null }, "personal")).rejects.toThrow(/no such section/);
+    expect(await store.moveItem("nope", { listId: null })).toBeNull();
+  });
+
+  it("re-nests and reorders sections, never inside themselves", async () => {
+    const vat = await store.ensureList("dms", "Accounting / VAT");
+    const accounting = (await store.findList("dms", "Accounting"))!;
+    const sales = await store.ensureList("dms", "Sales");
+    await store.addItems(vat.id, [{ text: "file Q3" }], "dave");
+
+    // VAT up to the top level, before Accounting; its to-dos go with it.
+    expect(await store.moveSection(vat.id, { parentId: null, index: 0 })).toMatchObject({ path: "VAT", parentId: null });
+    expect((await store.listLists("dms")).map((l) => l.path)).toEqual(["VAT", "Accounting", "Sales"]);
+    expect((await store.listItems(vat.id)).map((i) => i.listName)).toEqual(["VAT"]);
+    // Accounting into Sales.
+    await store.moveSection(accounting.id, { parentId: sales.id });
+    expect((await store.listLists("dms")).map((l) => l.path)).toEqual(["VAT", "Sales", "Sales / Accounting"]);
+    // Not into itself or below itself, nor under another business's section.
+    await expect(store.moveSection(sales.id, { parentId: accounting.id })).rejects.toThrow(/inside itself/);
+    await expect(store.moveSection(sales.id, { parentId: sales.id })).rejects.toThrow(/inside itself/);
+    await expect(store.moveSection(sales.id, { parentId: (await store.ensureList("personal", "Home")).id })).rejects.toThrow(/no such section/);
+    // A sibling with the same name already there: Postgres refuses (the route answers 409).
+    const other = await store.ensureList("dms", "Ops / VAT");
+    await expect(store.moveSection(other.id, { parentId: null })).rejects.toMatchObject({ code: "23505" });
+  });
+
+  it("files an agent's to-dos only in sections that exist", async () => {
+    await store.ensureList("dms", "Accounting");
+    const ok = await addTodos(store, { vertical: "dms", list: "accounting", items: [{ text: "VAT" }] }, { createdBy: "agent", taskId: "11111111-1111-1111-1111-111111111111", timeZone: TZ });
+    expect(ok).toMatchObject({ section: { path: "Accounting" }, missing: null, items: [{ taskId: "11111111-1111-1111-1111-111111111111", createdBy: "agent" }] });
+    const loose = await addTodos(store, { vertical: "dms", list: "Accounting / Q3 / Misc", items: [{ text: "receipts" }] }, { createdBy: "agent", timeZone: TZ });
+    expect(loose).toMatchObject({ section: null, missing: "Accounting / Q3 / Misc", items: [{ listId: null }] });
+    expect((await store.listLists("dms")).map((l) => l.path)).toEqual(["Accounting"]);
+  });
+});
+
+describe("focusItems", () => {
+  const item = (text: string, extra: Partial<TodoItem> = {}): TodoItem => ({
+    id: text, listId: null, listName: null, vertical: "personal", text, done: false, doneAt: null, position: 0, dueDate: null,
+    createdBy: "dave", taskId: null, createdAt: "", updatedAt: "", reminder: null, ...extra,
+  });
+  const reminder = (dueAt: string, extra: Record<string, unknown> = {}) => ({ dueAt, snoozedUntil: null, status: "pending", ...extra }) as TodoItem["reminder"];
+
+  it("lists what is overdue or due that day, reminders by time, and leaves the rest", () => {
+    const day = "2026-10-23";
+    const items = [
+      item("no date"),
+      item("due tomorrow", { dueDate: "2026-10-24" }),
+      item("due today", { dueDate: "2026-10-23" }),
+      item("overdue", { dueDate: "2026-10-20" }),
+      item("done", { dueDate: "2026-10-20", done: true }),
+      item("at 15:00", { reminder: reminder("2026-10-23T14:00:00Z") }),
+      item("at 09:00", { reminder: reminder("2026-10-23T08:00:00Z") }),
+      item("tomorrow 09:00", { reminder: reminder("2026-10-24T08:00:00Z") }),
+      item("sent last week", { reminder: reminder("2026-10-16T08:00:00Z", { status: "sent" }) }),
+      item("snoozed to today", { reminder: reminder("2026-10-30T08:00:00Z", { snoozedUntil: "2026-10-23T16:00:00Z" }) }),
+    ];
+    expect(focusItems(items, day, TZ).map((i) => i.text)).toEqual(["sent last week", "overdue", "due today", "at 09:00", "at 15:00", "snoozed to today"]);
   });
 });
 

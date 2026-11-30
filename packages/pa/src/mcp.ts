@@ -6,7 +6,7 @@ import { type ContactsService, describeContact } from "./contacts/service";
 import { ContactChangeSchema, ContactCreateSchema, contactChangeOf, contactInputOf } from "./executors";
 import { addReminder, changeReminder, describeReminder, normalisePhone, resolveReminder } from "./reminders";
 import type { CreatedBy, PgPaStore, ReminderStatus, TodoItem, TodoList } from "./store";
-import { addTodos, checkTodos } from "./todos";
+import { addTodos, checkTodos, findSection, missingNote } from "./todos";
 import { addDays, dayBounds, formatUk, formatUkDate, isDate, isTime, localDate, localTime, weekdayOf } from "./time";
 
 /** Who is calling, and whether their writes may happen directly. */
@@ -16,9 +16,9 @@ export interface PaCaller {
   taskId?: string | null;
   createdBy: CreatedBy;
   /**
-   * Null when the caller may write directly (Dave, or a task started by chat,
-   * cron or system); otherwise the untrusted source (email, webhook, social...)
-   * whose writes must wait for approval as proposals.
+   * Null for Dave, or a task started by chat, cron or system; otherwise the untrusted source
+   * (email, webhook, social...). Such a task still writes Dave's to-dos and reminders directly,
+   * but a number to call it sets waits for his approval as a proposal, and it can't make sections.
    */
   untrustedSource: () => Promise<string | null>;
 }
@@ -113,11 +113,12 @@ function outline(lists: TodoList[]): string {
 
 /**
  * The `pa` MCP server: calendar reads, contacts, reminders and to-do lists.
- * Reads are open to every caller. Reminders, items and contacts are Dave's own
- * (nobody else is told of a change), so Dave and trusted tasks write them
- * directly; a task started by outside input gets a proposal instead, which
- * waits for Dave. Calendar writes are always proposals (`calendar.create` etc.
- * through the actions server), never tools here.
+ * Reads are open to every caller. Reminders and to-dos are Dave's own (nobody
+ * else is told of a change), so every task writes them directly, even one started
+ * by outside input; only a number to call from outside input waits for Dave, as a
+ * proposal, so an email can't plant a Call button. Contacts written by a task
+ * started by outside input are proposals too. Calendar writes are always proposals
+ * (`calendar.create` etc. through the actions server), never tools here.
  */
 export function createPaMcpServer(deps: PaMcpDeps): McpServer {
   const { store, calendar, timeZone, caller } = deps;
@@ -128,18 +129,24 @@ export function createPaMcpServer(deps: PaMcpDeps): McpServer {
   const writeVertical = (requested?: string) => caller.vertical ?? requested ?? "personal";
   const vertical = z.string().optional().describe("Only used outside an agent run");
 
-  /** Runs a write directly, or files it as a proposal when the task came from outside input. */
+  /**
+   * Runs a write directly, or files it as a proposal when the task came from outside input and
+   * the write is `guarded` (it sets a number to call, or changes a contact).
+   */
   const write = async (
     proposal: { actionType: string; summary: string; payload: Record<string, unknown>; vertical: string },
     direct: () => Promise<string>,
+    guarded = true,
   ) => {
-    const source = await caller.untrustedSource();
+    const source = guarded ? await caller.untrustedSource() : null;
     if (!source) return text(await direct());
     const p = await deps.propose({ ...proposal, taskId: caller.taskId ?? null });
     return text(
       `This task was triggered by outside (${source}) input, so the change was not made: it is proposal ${p.id} (${p.status === "pending" ? "waiting for Dave's approval" : p.status}).`,
     );
   };
+  /** True when a change sets a number to call (removing one, "", is fine). */
+  const setsPhone = (phone: string | null | undefined) => !!phone?.trim();
 
   // --- Calendar (read-only; writes are calendar.* proposals) ---
 
@@ -301,13 +308,13 @@ export function createPaMcpServer(deps: PaMcpDeps): McpServer {
     "add_reminder",
     {
       description:
-        "Remind Dave at a time (a push to his devices). A reminder is a to-do with a time: it goes on the business's list (at the top, or in section list, e.g. \"Accounting / VAT\"), and ticking it off ends it. To put a time on a to-do that is already on a list, give itemId (from list_items) instead of text. due is UK local time YYYY-MM-DDTHH:MM. recurrence (optional): daily, weekdays, weekly:mon,thu, monthly:15 (or FREQ=... RRULE); due then sets the first occurrence and the time of day. phone (optional): for a reminder to call someone, the number to call (look it up with search_contacts); the notification then opens the phone's dialler with it.",
+        "Remind Dave at a time (a push to his devices). A reminder is a to-do with a time: it goes on the business's list (at the top, or in an existing section list, e.g. \"Accounting / VAT\"), and ticking it off ends it. To put a time on a to-do that is already on a list, give itemId (from list_items) instead of text. due is UK local time YYYY-MM-DDTHH:MM. recurrence (optional): daily, weekdays, weekly:mon,thu, monthly:15 (or FREQ=... RRULE); due then sets the first occurrence and the time of day. phone (optional): for a reminder to call someone, the number to call (look it up with search_contacts); the notification then opens the phone's dialler with it.",
       inputSchema: {
         text: z.string().optional().describe("What to remind (not needed with itemId)"),
         due: z.string().min(1),
         recurrence: z.string().optional(),
         phone: z.string().optional().describe("Number to call, e.g. 07700 900123"),
-        list: z.string().optional().describe("Section to file it in, e.g. \"Accounting\" or \"Accounting / VAT\"; default the top of the list"),
+        list: z.string().optional().describe("An existing section to file it in (see list_lists), e.g. \"Accounting\" or \"Accounting / VAT\"; default the top of the list"),
         itemId: z.string().optional().describe("An existing to-do to set the reminder on"),
         vertical,
       },
@@ -325,6 +332,7 @@ export function createPaMcpServer(deps: PaMcpDeps): McpServer {
               const r = await changeReminder(store, item.id, change, { vertical: caller.vertical, now: now(), timeZone });
               return r ? `Reminder set: ${describeReminder(r)}` : "That to-do is no longer open.";
             },
+            setsPhone(a.phone),
           );
         }
         if (!a.text?.trim()) return fail("Give text (or itemId for an existing to-do).");
@@ -338,10 +346,11 @@ export function createPaMcpServer(deps: PaMcpDeps): McpServer {
             payload: { text: a.text, due: a.due, ...(a.recurrence ? { recurrence: a.recurrence } : {}), ...(a.phone ? { phone: a.phone } : {}), ...(a.list ? { list: a.list } : {}) },
           },
           async () => {
-            const section = a.list?.trim() ? await store.ensureList(v, a.list) : null;
+            const { section, missing } = await findSection(store, v, a.list);
             const r = await addReminder(store, { text: a.text!, due: a.due, recurrence: a.recurrence, phone: a.phone }, { vertical: v, createdBy: caller.createdBy, taskId: caller.taskId, timeZone, now: now(), listId: section?.id ?? null });
-            return `Reminder set: ${describeReminder(r)}`;
+            return `${missingNote(missing)}${missing ? "it went at the top of the list. " : ""}Reminder set: ${describeReminder(r)}`;
           },
+          setsPhone(a.phone),
         );
       } catch (err) {
         return fail((err as Error).message);
@@ -386,7 +395,7 @@ export function createPaMcpServer(deps: PaMcpDeps): McpServer {
         return await write({ actionType: "pa.reminder.update", vertical: existing.vertical, summary, payload: { id, ...change } }, async () => {
           const r = await changeReminder(store, id, change, { vertical: caller.vertical, now: now(), timeZone });
           return r ? `Reminder changed: ${describeReminder(r)}` : "It is no longer open.";
-        });
+        }, setsPhone(change.phone));
       } catch (err) {
         return fail((err as Error).message);
       }
@@ -411,6 +420,7 @@ export function createPaMcpServer(deps: PaMcpDeps): McpServer {
           if (!keepTodo) await store.deleteItem(id, caller.vertical);
           return keepTodo ? `Reminder taken off (still on the list): ${r.text}` : `Cancelled: ${r.text}`;
         },
+        false,
       );
     },
   );
@@ -424,7 +434,7 @@ export function createPaMcpServer(deps: PaMcpDeps): McpServer {
       return write({ actionType: "pa.reminder.complete", vertical: existing.vertical, summary: `Done: ${existing.text}`, payload: { id } }, async () => {
         const r = await store.completeReminder(id, caller.vertical);
         return r ? `Done: ${r.text}` : "It was already done.";
-      });
+      }, false);
     },
   );
 
@@ -441,7 +451,7 @@ export function createPaMcpServer(deps: PaMcpDeps): McpServer {
       const [lists, top] = await Promise.all([store.listLists(caller.vertical), store.allItems({ vertical: caller.vertical })]);
       const loose = top.filter((i) => !i.listId);
       const counts = [...new Set(loose.map((i) => i.vertical))].map((v) => `${v}: ${loose.filter((i) => i.vertical === v).length} open at the top of the list`);
-      if (!lists.length && !counts.length) return text("No to-dos yet. add_items adds some (and creates sections).");
+      if (!lists.length && !counts.length) return text("No to-dos yet, and no sections: add_items puts to-dos at the top of the list.");
       return text([outline(lists), ...counts].filter(Boolean).join("\n"));
     },
   );
@@ -461,7 +471,7 @@ export function createPaMcpServer(deps: PaMcpDeps): McpServer {
     "add_items",
     {
       description:
-        'Add to-dos to the business\'s list, in a section by name or path ("Accounting", "Accounting / VAT", "shopping"…; created if it doesn\'t exist), or at the top of the list when list is left out. Keep each item short. Give an item remind (a time) to make it a reminder too.',
+        'Add to-dos to the business\'s list, in an existing section by name or path ("Accounting", "Accounting / VAT", "shopping"…; see list_lists), or at the top of the list when list is left out or names no section. Never invent sections: only Dave makes them (create_section, when he asks). Keep each item short. Give an item remind (a time) to make it a reminder too.',
       inputSchema: { list: z.string().optional(), items: z.array(NewItem).min(1).max(100), vertical },
     },
     async (a) => {
@@ -477,9 +487,29 @@ export function createPaMcpServer(deps: PaMcpDeps): McpServer {
         { actionType: "pa.items.add", vertical: v, summary: `Add to ${where}: ${items.map((i) => i.text).join(", ")}`.slice(0, 200), payload: { ...(a.list ? { list: a.list } : {}), items } },
         async () => {
           const added = await addTodos(store, { vertical: v, list: a.list, items }, { createdBy: caller.createdBy, taskId: caller.taskId, timeZone, now: now() });
-          return `Added to ${added.section?.path ?? `the top of the ${v} list`}:\n${added.items.map((i) => itemLine(i, false, timeZone)).join("\n")}`;
+          return `${missingNote(added.missing)}Added to ${added.section?.path ?? `the top of the ${v} list`}:\n${added.items.map((i) => itemLine(i, false, timeZone)).join("\n")}`;
         },
+        items.some((i) => setsPhone(i.phone)),
       );
+    },
+  );
+
+  server.registerTool(
+    "create_section",
+    {
+      description:
+        'Make a section on the business\'s list, only when Dave asks for one ("make a Noah section", "add a VAT section under Accounting"). path is the name, or a path from the top ("Accounting / VAT"); the parts that are missing are made. Never make one just to file a to-do: Dave drags to-dos into place himself.',
+      inputSchema: { path: z.string().min(1).max(200), vertical },
+    },
+    async (a) => {
+      const source = await caller.untrustedSource();
+      if (source) return fail(`This task was triggered by outside (${source}) input: only Dave makes sections. File the to-do at the top of the list instead.`);
+      try {
+        const section = await store.ensureList(writeVertical(a.vertical), a.path);
+        return text(`Section ready: ${section.path} (${section.vertical})`);
+      } catch (err) {
+        return fail((err as Error).message);
+      }
     },
   );
 
@@ -523,7 +553,7 @@ export function createPaMcpServer(deps: PaMcpDeps): McpServer {
       return write({ actionType: "pa.item.complete", vertical: item.vertical, summary: `Tick off: ${item.text} (${where})`, payload: { id } }, async () => {
         await store.setItemDone(id, true, caller.vertical);
         return `Done: ${item.text} (${where})`;
-      });
+      }, false);
     },
   );
 

@@ -69,12 +69,13 @@ describe.skipIf(!DB_URL)("revised proposals replace the old ones", () => {
     const taskId = await chat("dms: tell S00042 and S00043 when they ship");
     const [p42, p43] = await proposalsOf(taskId);
 
-    // Without `replaces` it isn't clear which one is revised: both stay.
+    // Without `replaces`, a new message on the same order is a revision of the old one; the other order's stays.
     calls.length = 0;
     calls.push(post(43, "Ships Tuesday."));
     await reply(taskId, "S00043 ships Tuesday now");
     let all = await proposalsOf(taskId);
-    expect(all.filter((p) => p.status === "pending")).toHaveLength(3);
+    expect(all.filter((p) => p.status === "pending").map((p) => p.payload.body)).toEqual(["<p>Ships Friday.</p>", "<p>Ships Tuesday.</p>"]);
+    expect(all.find((p) => p.id === p43.id)).toMatchObject({ status: "rejected", result: { replacedBy: all[2].id } });
 
     calls.length = 0;
     const tuesday = all[2];
@@ -83,7 +84,7 @@ describe.skipIf(!DB_URL)("revised proposals replace the old ones", () => {
     all = await proposalsOf(taskId);
     const revised = all[3];
     expect(all.find((p) => p.id === p42.id)).toMatchObject({ status: "pending" });
-    expect(all.find((p) => p.id === p43.id)).toMatchObject({ status: "rejected", result: { replacedBy: revised.id } });
+    expect(all.find((p) => p.id === p43.id)).toMatchObject({ status: "rejected", result: { replacedBy: tuesday.id } });
     expect(all.find((p) => p.id === tuesday.id)).toMatchObject({ status: "rejected", result: { replacedBy: revised.id } });
   });
 

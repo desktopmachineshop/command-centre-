@@ -6,8 +6,9 @@ import type { Policy } from "@cc/core";
  * a reminder (pa.reminder.*), a to-do (pa.items.add), a nudge to Dave's devices (notify) or an
  * internal note on an Odoo record (odoo.message.post with internal: true). Chasing anyone else
  * (email.*, social.*) keeps the vertical's policy, which is draft, and every other Odoo write always
- * waits for Dave (ODOO_WRITE_POLICY in @cc/core). A task triggered by outside input still gets
- * drafts for all of these (ActionService).
+ * waits for Dave (ODOO_WRITE_POLICY in @cc/core). A task triggered by outside input keeps these
+ * too, except notify, a number to call and archiving other mail, which wait for Dave
+ * (outsideInputHold in apps/server/src/actions.ts).
  */
 export const INTERNAL_AUTO_POLICIES = {
   "pa.reminder.add": "auto",

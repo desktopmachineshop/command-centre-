@@ -71,6 +71,8 @@ export interface TodoItem {
   position: number;
   dueDate: string | null;
   createdBy: CreatedBy;
+  /** The agent task that added it, if one did. */
+  taskId: string | null;
   createdAt: string;
   updatedAt: string;
   /** Its reminder, when it has a time set. */
@@ -132,6 +134,7 @@ const toItem = (r: Row): TodoItem => ({
   position: r.position,
   dueDate: date(r.due_date),
   createdBy: r.created_by,
+  taskId: r.task_id ?? null,
   createdAt: iso(r.created_at)!,
   updatedAt: iso(r.updated_at)!,
   reminder: r.remind_at ? toReminder(r) : null,
@@ -423,7 +426,12 @@ export class PgPaStore {
   // --- Items ---
 
   /** Adds to-dos to section `listId`, or to the top of `vertical`'s list when `listId` is null. */
-  async addItems(where: string | { vertical: string; listId: string | null }, items: { text: string; dueDate?: string | null }[], createdBy: CreatedBy): Promise<TodoItem[]> {
+  async addItems(
+    where: string | { vertical: string; listId: string | null },
+    items: { text: string; dueDate?: string | null }[],
+    createdBy: CreatedBy,
+    taskId: string | null = null,
+  ): Promise<TodoItem[]> {
     if (!items.length) return [];
     let target: { vertical: string; listId: string | null };
     if (typeof where === "string") {
@@ -433,12 +441,12 @@ export class PgPaStore {
     } else target = where;
     const ids = items.map(() => randomUUID());
     await this.db.query(
-      `insert into todo_items (id, list_id, vertical, text, position, due_date, created_by)
+      `insert into todo_items (id, list_id, vertical, text, position, due_date, created_by, task_id)
        select x.id, $2, $6, x.text,
          (select coalesce(max(position), -1) from todo_items where vertical = $6 and list_id is not distinct from $2) + x.ord,
-         x.due::date, $3
+         x.due::date, $3, $7
        from unnest($1::uuid[], $4::text[], $5::text[]) with ordinality as x(id, text, due, ord)`,
-      [ids, target.listId, createdBy, items.map((i) => i.text.trim()), items.map((i) => i.dueDate ?? null), target.vertical],
+      [ids, target.listId, createdBy, items.map((i) => i.text.trim()), items.map((i) => i.dueDate ?? null), target.vertical, taskId],
     );
     const { rows } = await this.db.query(`${ITEM_SELECT} where i.id = any($1) order by i.position`, [ids]);
     return rows.map(toItem);
@@ -513,19 +521,67 @@ export class PgPaStore {
     return rows[0] ? this.getItem(id) : null;
   }
 
-  /** Moves an item to section `listId` of its own vertical (null: the top of the list), at the end. */
-  async moveItem(id: string, listId: string | null, vertical?: string): Promise<TodoItem | null> {
+  /**
+   * Moves an item: to section `listId` (null: the top of the list), of its own business or of
+   * `to.vertical`, at `to.index` among that place's open items (default: the end). A string is
+   * a section of the item's own business. `vertical` scopes the call as elsewhere.
+   */
+  async moveItem(id: string, to: string | null | { listId: string | null; vertical?: string; index?: number }, vertical?: string): Promise<TodoItem | null> {
     const item = await this.getItem(id, vertical);
     if (!item) return null;
-    if (listId && !(await this.getList(listId, item.vertical))) throw new PaNotFound("no such section in that business");
+    const target = to === null || typeof to === "string" ? { listId: to } : to;
+    const targetVertical = ("vertical" in target && target.vertical) || item.vertical;
+    if (vertical && targetVertical !== vertical) throw new PaNotFound("no such section in that business");
+    if (target.listId && !(await this.getList(target.listId, targetVertical))) throw new PaNotFound("no such section in that business");
+    const listId = target.listId ?? null;
+    const { rows } = await this.db.query(
+      `select id from todo_items where vertical = $1 and list_id is not distinct from $2::uuid and not done and id <> $3 order by position, created_at`,
+      [targetVertical, listId, item.id],
+    );
+    const order: string[] = rows.map((r) => r.id);
+    const index = "index" in target && target.index !== undefined ? Math.max(0, Math.min(order.length, Math.trunc(target.index))) : order.length;
+    order.splice(index, 0, item.id);
     await this.db.query(
-      `update todo_items set list_id = $2,
-         position = (select coalesce(max(position), -1) + 1 from todo_items where vertical = $3 and list_id is not distinct from $2::uuid),
-         updated_at = now(), version = version + 1
-       where id = $1`,
-      [item.id, listId, item.vertical],
+      `update todo_items i set position = o.ord - 1,
+         list_id = case when i.id = $2 then $3::uuid else i.list_id end,
+         vertical = case when i.id = $2 then $4 else i.vertical end,
+         updated_at = case when i.id = $2 then now() else i.updated_at end,
+         version = i.version + case when i.id = $2 then 1 else 0 end
+       from unnest($1::uuid[]) with ordinality as o(id, ord) where i.id = o.id`,
+      [order, item.id, listId, targetVertical],
     );
     return this.getItem(id);
+  }
+
+  /**
+   * Moves a section, with everything in it, under `parentId` (null: the top level) of its own
+   * business, at `index` among its new siblings (default: the end). A section can't go inside
+   * itself. Throws PaNotFound for an unknown parent, and Postgres 23505 when a sibling has its name.
+   */
+  async moveSection(id: string, to: { parentId: string | null; index?: number }, vertical?: string): Promise<TodoList | null> {
+    const section = await this.getList(id, vertical);
+    if (!section) return null;
+    const parentId = to.parentId ?? null;
+    if (parentId) {
+      const all = new Map((await this.listLists(section.vertical)).map((l) => [l.id, l]));
+      if (!all.has(parentId)) throw new PaNotFound("no such section in that business");
+      for (let at: string | null = parentId; at; at = all.get(at)?.parentId ?? null) {
+        if (at === section.id) throw new PaNotFound("a section can't go inside itself");
+      }
+    }
+    const { rows } = await this.db.query(
+      `select id from todo_lists where vertical = $1 and parent_id is not distinct from $2::uuid and id <> $3 order by position, created_at`,
+      [section.vertical, parentId, section.id],
+    );
+    const order: string[] = rows.map((r) => r.id);
+    const index = to.index !== undefined ? Math.max(0, Math.min(order.length, Math.trunc(to.index))) : order.length;
+    order.splice(index, 0, section.id);
+    await this.db.query(
+      `update todo_lists l set position = o.ord - 1, parent_id = case when l.id = $2 then $3::uuid else l.parent_id end
+       from unnest($1::uuid[]) with ordinality as o(id, ord) where l.id = o.id`,
+      [order, section.id, parentId],
+    );
+    return this.getList(id);
   }
 
   async deleteItem(id: string, vertical?: string): Promise<boolean> {

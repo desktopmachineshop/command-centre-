@@ -272,6 +272,31 @@ export function paApiRoutes(deps: PaApiDeps) {
     if (body.done !== undefined) await store.setItemDone(id, body.done);
     return c.json(await store.getItem(id));
   });
+  /** Drag-and-drop: a to-do to a place (`index` among the open to-dos there) in a section or at the top of a business's list. */
+  app.post("/pa/items/:id/move", async (c) => {
+    const body = z
+      .object({ listId: z.string().nullable(), vertical: z.string().min(1).optional(), index: z.number().int().min(0).optional() })
+      .parse(await c.req.json());
+    try {
+      const item = await store.moveItem(c.req.param("id"), body);
+      return item ? c.json(item) : c.json(notFound, 404);
+    } catch (err) {
+      if (err instanceof PaNotFound) return c.json({ error: (err as Error).message }, 400);
+      throw err;
+    }
+  });
+  /** Drag-and-drop: a section under another (`parentId`, null for the top level) of its business, at `index`. */
+  app.post("/pa/lists/:id/move", async (c) => {
+    const body = z.object({ parentId: z.string().nullable(), index: z.number().int().min(0).optional() }).parse(await c.req.json());
+    try {
+      const section = await store.moveSection(c.req.param("id"), body);
+      return section ? c.json(section) : c.json(notFound, 404);
+    } catch (err) {
+      if (err instanceof PaNotFound) return c.json({ error: (err as Error).message }, 400);
+      if ((err as { code?: string }).code === "23505") return c.json({ error: "a section with that name is already there" }, 409);
+      throw err;
+    }
+  });
   app.delete("/pa/items/:id", async (c) => ((await store.deleteItem(c.req.param("id"))) ? c.json({ ok: true }) : c.json(notFound, 404)));
 
   return app;

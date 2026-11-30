@@ -1290,6 +1290,10 @@ export function createServer(config: Config, overrides: Overrides = {}) {
         paReminders: deliverReminders,
         recoverStale: () => pipeline.recoverStale(),
         issuesAudit: runIssuesAudit,
+        expireApprovals: async () => {
+          const expired = await actions.expireStale();
+          if (expired.length) console.log(`[approvals] withdrew ${expired.length} left waiting for over a week`);
+        },
         integrationsRefresh: () => refreshExpiringTokens({ service: integrations, notifier, fetch: overrides.integrationsFetch }), // --- integrations oauth ---
         storageHousekeeping: async () => {
           await storageHousekeeping({

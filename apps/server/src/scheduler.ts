@@ -63,6 +63,8 @@ export function startSystemJobs(options: {
   storageHousekeeping?: () => Promise<unknown>;
   /** Moves issue notes written outside the brain's issues/ folder into it, daily. */
   issuesAudit?: () => Promise<unknown>;
+  /** Withdraws approvals that have waited too long to still be right, daily. */
+  expireApprovals?: () => Promise<unknown>;
 }): Cron[] {
   const job = (name: string, cron: string, fn: () => Promise<unknown>) =>
     new Cron(cron, { timezone: options.timezone, protect: true }, async () => {
@@ -77,5 +79,6 @@ export function startSystemJobs(options: {
   if (options.integrationsRefresh) jobs.push(job("integrations-refresh", "17 4 * * *", options.integrationsRefresh));
   if (options.storageHousekeeping) jobs.push(job("storage-housekeeping", "43 3 * * *", options.storageHousekeeping));
   if (options.issuesAudit) jobs.push(job("issues-audit", "23 2 * * *", options.issuesAudit));
+  if (options.expireApprovals) jobs.push(job("expire-approvals", "11 3 * * *", options.expireApprovals));
   return jobs;
 }

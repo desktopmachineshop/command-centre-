@@ -14,13 +14,14 @@
       </image>
     </fig>
     <p>Each card is one proposal: the business, the action type (such as <codeph>email.reply</codeph> or <codeph>social.post</codeph>), a summary, and a preview. A social post shows how it will look on each account, with its character count; a video shows the render. <uicontrol>Details</uicontrol> shows exactly what will be sent. The <uicontrol>task</uicontrol> link opens the task that proposed it.</p>
-    <p>Which actions come here is set per business in the Org page's <xref href="../business/org.dita#policies">policies</xref>.</p>
+    <p>Which actions come here is set per business in the Org page's <xref href="../business/org.dita#policies">policies</xref>. Work that started from outside (an email, a webhook) waits for you more often, so a stranger can't use the agents to reach anyone. Changes to your own to-dos and reminders, labels on your mail and internal Odoo notes still run by themselves even then. Three things from outside always wait: a number to call on a reminder, archiving an email other than the one that started the task, and a notification to your phone.</p>
   </body>
   <topic id="decide">
     <title>Approve or reject</title>
     <prolog><resourceid appname="command-centre" appid="approvals.decide"/></prolog>
     <body>
       <p><uicontrol>Approve</uicontrol> runs the action straight away (a scheduled social campaign is queued for its time). <uicontrol>Reject</uicontrol> drops it. A suggested email reply cancels itself once you have answered that email yourself (from your phone, Gmail or Outlook): every few minutes the server looks in the mailbox's Sent folder, and the card shows <uicontrol>cancelled</uicontrol> with the reason. If an approved action fails, its card shows the error, with <uicontrol>Copy error</uicontrol> and the <uicontrol>Full error</uicontrol>.</p>
+      <p>Some cards go by themselves. When a task drafts the same action on the same thing again (a second reply to one email, a second message on one order), the older draft shows as <uicontrol>replaced</uicontrol>. A draft nobody has decided in a week is cancelled as out of date. In a batch, items that may run by themselves (an internal note, say) run straight away, and only the rest wait for <uicontrol>Approve all</uicontrol>.</p>
     </body>
   </topic>
   <topic id="confirm">

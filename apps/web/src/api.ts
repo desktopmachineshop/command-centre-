@@ -292,6 +292,9 @@ export type TodoItem = {
   done: boolean;
   dueDate: string | null;
   position: number;
+  /** Who added it, and the agent task that did (for a link to it). */
+  createdBy: "dave" | "agent";
+  taskId: string | null;
   /** Set when the to-do has a time (it then also alerts). */
   reminder: Reminder | null;
 };
@@ -307,7 +310,8 @@ export type TodayView = {
   calendarConfigured: boolean;
   events: CalendarEvent[];
   calendarErrors: string[];
-  reminders: Reminder[];
+  /** Open to-dos overdue or due that day, or whose reminder is due by its end: reminders by time, then by due date. */
+  focus: TodoItem[];
   upcoming: Reminder[];
   lists: BusinessList[];
 };
@@ -670,7 +674,12 @@ export function createApi(conn: Connection, onUnauthorized?: () => void) {
     /** A to-do in section `listId`, or at the top of `vertical`'s list when `listId` is null. */
     addItem: (where: { listId: string | null; vertical: string }, text: string) =>
       where.listId ? post<TodoItem[]>(`/pa/lists/${where.listId}/items`, { text }) : post<TodoItem[]>("/pa/items", { text, vertical: where.vertical }),
-    moveItem: (id: string, listId: string | null) => call<TodoItem>(`/pa/items/${id}`, { method: "PATCH", body: JSON.stringify({ listId }) }),
+    /** A to-do to a place: section `listId` (null: the top of `vertical`'s list), at `index` among the open to-dos there (default: the end). */
+    moveItem: (id: string, to: { listId: string | null; vertical: string; index?: number }) => post<TodoItem>(`/pa/items/${id}/move`, to),
+    /** A section under `parentId` (null: the top level) of its business, at `index` among its siblings. */
+    moveSection: (id: string, to: { parentId: string | null; index?: number }) => post<TodoList>(`/pa/lists/${id}/move`, to),
+    /** A to-do's words and/or due date (YYYY-MM-DD, null to clear). */
+    updateItem: (id: string, change: { text?: string; due?: string | null }) => call<TodoItem>(`/pa/items/${id}`, { method: "PATCH", body: JSON.stringify(change) }),
     setItemDone: (id: string, done: boolean) => call<TodoItem>(`/pa/items/${id}`, { method: "PATCH", body: JSON.stringify({ done }) }),
     deleteItem: (id: string) => call(`/pa/items/${id}`, { method: "DELETE" }),
     // --- end pa ---

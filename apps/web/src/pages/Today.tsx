@@ -1,7 +1,8 @@
-import { type FormEvent, useContext, useEffect, useState } from "react";
+import { createContext, type FormEvent, type ReactNode, useContext, useEffect, useRef, useState } from "react";
 import type { Api, BusinessList, CalendarEvent, Contact, Reminder, TodayView, TodoItem, TodoSection } from "../api";
 import { type LiveFeed, useLoad } from "../live";
 import { go, useRouteQuery } from "../router";
+import { type DragSource, type DropAction, dragHandle } from "../sortable";
 import { Dialog, VerticalsContext } from "../ui";
 
 const TZ = "Europe/London";
@@ -16,7 +17,11 @@ export const telHref = (phone: string) => {
   return `tel:${intl ? "+" : ""}${(intl ? phone.replace(/\(0\)/g, "") : phone).replace(/\D/g, "")}`;
 };
 
-/** Today: the agenda, reminders due and to-do lists, with a quick-add box that asks the assistant. */
+/**
+ * Today: the agenda, then Focus (what is due or overdue that day, reminders included), then each
+ * business's list. Everything on the lists can be dragged into place, edited in place, or moved
+ * with "Move to…"; the quick-add box asks the assistant.
+ */
 export function Today({ api, feed }: { api: Api; feed: LiveFeed }) {
   const [day, setDay] = useState<string | undefined>(undefined);
   // Agent runs add reminders and items, so reload when a task finishes.
@@ -26,11 +31,12 @@ export function Today({ api, feed }: { api: Api; feed: LiveFeed }) {
     setErr(null);
     try {
       await fn();
-      await reload();
     } catch (e) {
       setErr((e as Error).message);
     }
+    await reload();
   };
+  useCloseMenus();
 
   return (
     <section className="today-page">
@@ -49,12 +55,12 @@ export function Today({ api, feed }: { api: Api; feed: LiveFeed }) {
       <QuickAdd api={api} />
       {(error || err) && <p className="error">{error ?? err}</p>}
       {data && (
-        <>
+        <ListsProvider api={api} run={run} view={data}>
           <Agenda view={data} />
-          <Reminders reminders={data.reminders} upcoming={data.upcoming} run={run} api={api} />
+          <Focus view={data} />
           <CallPrompt run={run} api={api} />
-          <Lists lists={data.lists} run={run} api={api} />
-        </>
+          <Lists lists={data.lists} />
+        </ListsProvider>
       )}
     </section>
   );
@@ -138,75 +144,6 @@ function EventRow({ event: e, many }: { event: CalendarEvent; many: boolean }) {
       </span>
       {many && <span className="tag">{e.calendarName}</span>}
     </li>
-  );
-}
-
-function Reminders({ reminders, upcoming, run, api }: { reminders: Reminder[]; upcoming: Reminder[]; run: (fn: () => Promise<unknown>) => void; api: Api }) {
-  /** The reminder being edited, or "new". */
-  const [editing, setEditing] = useState<Reminder | "new" | null>(null);
-  return (
-    <section className="card" data-help-pane="today.reminders" aria-labelledby="reminders-h">
-      <div className="row between">
-        <h3 id="reminders-h">Reminders</h3>
-        <button className="ghost" onClick={() => setEditing("new")}>
-          Add
-        </button>
-      </div>
-      {reminders.length === 0 && <p className="muted">None due.</p>}
-      <ul className="list">
-        {reminders.map((r) => (
-          <li key={r.id} className="item row wrap reminder-row">
-            <span className="grow">
-              {r.text}
-              <span className="muted small">
-                {" "}
-                · {when(r.snoozedUntil ?? r.dueAt)}
-                {r.recurrence ? ` · ${repeatLabel(r.recurrence)}` : ""}
-                {r.status === "sent" ? " · sent" : ""}
-                {r.phone ? ` · ${r.phone}` : ""}
-                {r.listName ? ` · ${r.listName}` : ""}
-              </span>
-            </span>
-            <span className="row">
-              {r.phone && (
-                <a className="button-link" href={telHref(r.phone)} aria-label={`Call ${r.phone}`}>
-                  Call
-                </a>
-              )}
-              <button className="ghost" onClick={() => setEditing(r)}>
-                Edit
-              </button>
-              <button onClick={() => run(() => api.snoozeReminder(r.id, 60))}>Snooze 1h</button>
-              <button className="primary" onClick={() => run(() => api.completeReminder(r.id))}>
-                Done
-              </button>
-            </span>
-          </li>
-        ))}
-      </ul>
-      {upcoming.length > 0 && (
-        <details>
-          <summary className="muted small">Coming up ({upcoming.length})</summary>
-          <ul className="list small">
-            {upcoming.map((r) => (
-              <li key={r.id} className="row between">
-                <span>
-                  {r.text}
-                  {r.recurrence ? <span className="muted"> · {repeatLabel(r.recurrence)}</span> : null}
-                </span>
-                <span className="row">
-                  <span className="muted">{when(r.dueAt)}</span>
-                  <button className="link" onClick={() => setEditing(r)} aria-label={`Edit ${r.text}`}>
-                    Edit
-                  </button>
-                </span>
-              </li>
-            ))}
-          </ul>
-        </details>
-      )}
-      {editing && <ReminderDialog api={api} reminder={editing === "new" ? null : editing} close={() => setEditing(null)} saved={() => run(async () => setEditing(null))} />}
-    </section>
   );
 }
 
@@ -536,53 +473,268 @@ function businessOrder(ids: string[], names: Record<string, { name: string }>): 
 const countOpen = (b: { items: TodoItem[]; sections: TodoSection[] }): number => b.items.filter((i) => !i.done).length + b.sections.reduce((n, s) => n + countOpen(s), 0);
 const countDone = (b: { items: TodoItem[]; sections: TodoSection[] }): number => b.items.filter((i) => i.done).length + b.sections.reduce((n, s) => n + countDone(s), 0);
 
-/** One list per business, each split into sections that nest; a to-do with a time is also a reminder. */
-function Lists({ lists, run, api }: { lists: BusinessList[]; run: Run; api: Api }) {
-  const verticals = useContext(VerticalsContext);
-  const [remind, setRemind] = useState<TodoItem | null>(null);
+/** Every place a to-do can go: the top of each business's list and each of its sections, in order. */
+export function placesOf(lists: BusinessList[], order: string[]): { vertical: string; listId: string | null; label: string; depth: number }[] {
   const byVertical = new Map(lists.map((b) => [b.vertical, b]));
-  const order = businessOrder([...Object.keys(verticals), ...lists.map((b) => b.vertical)], verticals);
+  const out: { vertical: string; listId: string | null; label: string; depth: number }[] = [];
+  const walk = (vertical: string, sections: TodoSection[], depth: number) => {
+    for (const s of sections) {
+      out.push({ vertical, listId: s.id, label: s.name, depth });
+      walk(vertical, s.sections, depth + 1);
+    }
+  };
+  for (const v of order) {
+    out.push({ vertical: v, listId: null, label: "Top of the list", depth: 0 });
+    walk(v, byVertical.get(v)?.sections ?? [], 0);
+  }
+  return out;
+}
+
+// --- Shared state for the lists: the API, what's open, and the dialogs ---
+
+type Lists = {
+  api: Api;
+  run: Run;
+  view: TodayView;
+  drop: (a: DropAction) => void;
+  /** Opens the reminder editor for a to-do (or a reminder from Coming up, or a new one). */
+  remind: (target: TodoItem | Reminder | "new") => void;
+  move: (item: TodoItem) => void;
+  due: (item: TodoItem) => void;
+  isOpen: (key: string, fallback: boolean) => boolean;
+  setOpen: (key: string, open: boolean) => void;
+};
+const ListsContext = createContext<Lists | null>(null);
+const useLists = () => useContext(ListsContext)!;
+
+const OPEN_KEY = "cc.today.open";
+const readOpen = (): Record<string, boolean> => {
+  try {
+    const v = JSON.parse(localStorage.getItem(OPEN_KEY) ?? "{}") as unknown;
+    return v && typeof v === "object" ? (v as Record<string, boolean>) : {};
+  } catch {
+    return {};
+  }
+};
+
+function ListsProvider({ api, run, view, children }: { api: Api; run: Run; view: TodayView; children: ReactNode }) {
+  const verticals = useContext(VerticalsContext);
+  const [open, setOpenState] = useState<Record<string, boolean>>(readOpen);
+  const [remind, setRemind] = useState<TodoItem | Reminder | "new" | null>(null);
+  const [moving, setMoving] = useState<TodoItem | null>(null);
+  const [dating, setDating] = useState<TodoItem | null>(null);
+  const setOpen = (key: string, value: boolean) =>
+    setOpenState((o) => {
+      const next = { ...o, [key]: value };
+      try {
+        localStorage.setItem(OPEN_KEY, JSON.stringify(next));
+      } catch {
+        // Private mode: it just isn't remembered.
+      }
+      return next;
+    });
+  const drop = (a: DropAction) =>
+    run(() => (a.type === "item" ? api.moveItem(a.id, a.to) : a.type === "due-today" ? api.updateItem(a.id, { due: view.day }) : api.moveSection(a.id, a.to)));
+  const value: Lists = { api, run, view, drop, remind: setRemind, move: setMoving, due: setDating, isOpen: (k, f) => open[k] ?? f, setOpen };
+  const item = remind && remind !== "new" && "done" in remind ? remind : null;
+  const reminder = remind && remind !== "new" && !("done" in remind) ? remind : null;
+  const order = businessOrder([...Object.keys(verticals), ...view.lists.map((b) => b.vertical)], verticals);
   return (
-    <section aria-labelledby="lists-h" data-help-pane="today.lists">
-      <h3 id="lists-h">Lists</h3>
-      {order.map((v) => (
-        <BusinessCard key={v} name={verticals[v]?.name ?? v} list={byVertical.get(v) ?? { vertical: v, items: [], sections: [] }} run={run} api={api} remind={setRemind} />
-      ))}
+    <ListsContext.Provider value={value}>
+      {children}
       {remind && (
-        <ReminderDialog api={api} reminder={remind.reminder} item={remind} close={() => setRemind(null)} saved={() => run(async () => setRemind(null))} />
+        <ReminderDialog
+          api={api}
+          reminder={item ? item.reminder : reminder}
+          item={item ?? undefined}
+          close={() => setRemind(null)}
+          saved={() => run(async () => setRemind(null))}
+        />
       )}
-    </section>
+      {moving && <MoveDialog item={moving} places={placesOf(view.lists, order)} names={verticals} close={() => setMoving(null)} />}
+      {dating && <DueDialog item={dating} close={() => setDating(null)} />}
+    </ListsContext.Provider>
   );
 }
 
-function BusinessCard({ name, list, run, api, remind }: { name: string; list: BusinessList; run: Run; api: Api; remind: (i: TodoItem) => void }) {
-  const [showDone, setShowDone] = useState(false);
-  const open = countOpen(list);
-  const done = countDone(list);
-  const empty = !list.items.length && !list.sections.length;
+/** Closes an open "⋯" menu when you tap anywhere else. */
+function useCloseMenus() {
+  useEffect(() => {
+    const close = (e: Event) => {
+      for (const m of document.querySelectorAll<HTMLDetailsElement>("details.menu[open]")) if (!m.contains(e.target as Node)) m.open = false;
+    };
+    document.addEventListener("pointerdown", close);
+    return () => document.removeEventListener("pointerdown", close);
+  }, []);
+}
+
+/** A "⋯" menu; choosing an entry closes it. */
+function Menu({ label, children }: { label: string; children: ReactNode }) {
   return (
-    <details className="card todo-list" open={!empty}>
-      <summary className="row between">
-        <strong>{name}</strong>
-        <span className="muted small">{empty ? "empty" : `${open} open`}</span>
+    <details className="menu" onClick={(e) => e.stopPropagation()}>
+      <summary aria-label={label} title={label}>
+        ⋯
       </summary>
-      <Items items={list.items} showDone={showDone} run={run} api={api} remind={remind} />
-      {list.sections.map((s) => (
-        <Section key={s.id} section={s} showDone={showDone} run={run} api={api} remind={remind} />
-      ))}
-      <AddRow label={`Add to ${name}`} button="Add" onAdd={(text) => api.addItem({ listId: null, vertical: list.vertical }, text)} run={run} />
-      <AddRow label={`New section in ${name}`} placeholder="New section" button="Add section" onAdd={(text) => api.createList(text, list.vertical)} run={run} />
-      {done > 0 && (
-        <a className="small" onClick={() => setShowDone(!showDone)}>
-          {showDone ? "Hide done" : `Show done (${done})`}
-        </a>
-      )}
+      <div className="menu-pop" role="menu" onClick={(e) => ((e.currentTarget.parentElement as HTMLDetailsElement).open = false)}>
+        {children}
+      </div>
     </details>
   );
 }
 
-function Section({ section: s, showDone, run, api, remind }: { section: TodoSection; showDone: boolean; run: Run; api: Api; remind: (i: TodoItem) => void }) {
+const MenuItem = ({ onClick, danger, children }: { onClick: () => void; danger?: boolean; children: ReactNode }) => (
+  <button type="button" role="menuitem" className={`menu-item ${danger ? "danger-text" : ""}`} onClick={onClick}>
+    {children}
+  </button>
+);
+
+/** The drag handle (⋮⋮). Pressing it doesn't open or close a section. */
+function Handle({ label, source }: { label: string; source: () => DragSource }) {
+  const { drop } = useLists();
+  return (
+    <span className="drag-handle" aria-hidden="true" title={label} onClick={(e) => e.preventDefault()} {...dragHandle(source, drop)}>
+      ⋮⋮
+    </span>
+  );
+}
+
+// --- Focus: what is due or overdue that day ---
+
+/** "Sat 28 Nov" for a YYYY-MM-DD date. */
+const formatDate = (d: string) => new Intl.DateTimeFormat("en-GB", { timeZone: "UTC", weekday: "short", day: "numeric", month: "short" }).format(new Date(`${d}T12:00:00Z`));
+
+function Focus({ view }: { view: TodayView }) {
+  const { remind } = useLists();
+  return (
+    <section className="card focus-card" data-help-pane="today.focus" data-drop="focus" aria-labelledby="focus-h">
+      <div className="row between">
+        <h3 id="focus-h">Focus</h3>
+        <button className="ghost" onClick={() => remind("new")}>
+          New reminder
+        </button>
+      </div>
+      {view.focus.length === 0 && <p className="muted small">Nothing due. Drag a to-do here to do it {view.day === localToday() ? "today" : "that day"}.</p>}
+      {view.focus.length > 0 && (
+        <ul className="list todo-items">
+          {view.focus.map((i) => (
+            <ItemRow key={i.id} item={i} index={null} focus />
+          ))}
+        </ul>
+      )}
+      {view.upcoming.length > 0 && <ComingUp upcoming={view.upcoming} />}
+    </section>
+  );
+}
+
+const localToday = () => new Intl.DateTimeFormat("en-CA", { timeZone: TZ }).format(new Date());
+
+function ComingUp({ upcoming }: { upcoming: Reminder[] }) {
+  const { remind } = useLists();
+  return (
+    <details className="coming-up">
+      <summary className="muted small">Coming up ({upcoming.length})</summary>
+      <ul className="list small">
+        {upcoming.map((r) => (
+          <li key={r.id} className="row between">
+            <span>
+              {r.text}
+              {r.recurrence ? <span className="muted"> · {repeatLabel(r.recurrence)}</span> : null}
+            </span>
+            <span className="row">
+              <span className="muted">{when(r.dueAt)}</span>
+              <button className="link" onClick={() => remind(r)} aria-label={`Edit ${r.text}`}>
+                Edit
+              </button>
+            </span>
+          </li>
+        ))}
+      </ul>
+    </details>
+  );
+}
+
+// --- The lists: one card per business, sections inside ---
+
+function Lists({ lists }: { lists: BusinessList[] }) {
+  const verticals = useContext(VerticalsContext);
+  const { isOpen, setOpen } = useLists();
+  const byVertical = new Map(lists.map((b) => [b.vertical, b]));
+  const order = businessOrder([...Object.keys(verticals), ...lists.map((b) => b.vertical)], verticals);
+  const listOf = (v: string): BusinessList => byVertical.get(v) ?? { vertical: v, items: [], sections: [] };
+  // A business with nothing on its list stays out of the way until it's asked for.
+  const has = (b: BusinessList) => countOpen(b) > 0 || b.sections.length > 0;
+  const shown = order.filter((v) => has(listOf(v)) || isOpen(`show:${v}`, false));
+  const hidden = order.filter((v) => !shown.includes(v));
+  return (
+    <section aria-labelledby="lists-h" data-help-pane="today.lists">
+      <div className="row between lists-head">
+        <h3 id="lists-h">Lists</h3>
+        {hidden.length > 0 && (
+          <select
+            className="inbox-filter"
+            value=""
+            aria-label="Show a list"
+            onChange={(e) => {
+              if (e.target.value) setOpen(`show:${e.target.value}`, true);
+            }}
+          >
+            <option value="">+ List for…</option>
+            {hidden.map((v) => (
+              <option key={v} value={v}>
+                {verticals[v]?.name ?? v}
+              </option>
+            ))}
+          </select>
+        )}
+      </div>
+      {shown.map((v) => (
+        <BusinessCard key={v} name={verticals[v]?.name ?? v} list={listOf(v)} />
+      ))}
+    </section>
+  );
+}
+
+function BusinessCard({ name, list }: { name: string; list: BusinessList }) {
+  const { api, run, isOpen, setOpen } = useLists();
+  const [showDone, setShowDone] = useState(false);
+  const [adding, setAdding] = useState(false);
+  const open = countOpen(list);
+  const done = countDone(list);
+  const key = `b:${list.vertical}`;
+  const newSection = () => {
+    const section = prompt(`New section in ${name}`);
+    if (section?.trim()) run(() => api.createList(section.trim(), list.vertical));
+  };
+  return (
+    <details className="card todo-list" open={isOpen(key, true)} onToggle={(e) => setOpen(key, e.currentTarget.open)}>
+      <summary className="row between" data-drop="business" data-vertical={list.vertical}>
+        <strong>{name}</strong>
+        <span className="row small">
+          <span className="muted">{open ? `${open} open` : "nothing open"}</span>
+          <Menu label={`${name} options`}>
+            <MenuItem onClick={() => setAdding(true)}>Add a to-do</MenuItem>
+            <MenuItem onClick={newSection}>New section</MenuItem>
+            {done > 0 && <MenuItem onClick={() => setShowDone(!showDone)}>{showDone ? "Hide done" : `Show done (${done})`}</MenuItem>}
+            {open === 0 && !list.sections.length && <MenuItem onClick={() => setOpen(`show:${list.vertical}`, false)}>Hide this list</MenuItem>}
+          </Menu>
+        </span>
+      </summary>
+      <Items items={list.items} showDone={showDone} vertical={list.vertical} listId={null} />
+      {list.sections.map((s, n) => (
+        <Section key={s.id} section={s} index={n} showDone={showDone} />
+      ))}
+      <AddRow label={`Add to ${name}`} button="Add" autoFocus={adding} onAdd={(text) => api.addItem({ listId: null, vertical: list.vertical }, text)} done={() => setAdding(false)} />
+    </details>
+  );
+}
+
+function Section({ section: s, index, showDone }: { section: TodoSection; index: number; showDone: boolean }) {
+  const { api, run, isOpen, setOpen } = useLists();
+  const [adding, setAdding] = useState(false);
   const open = countOpen(s);
+  const key = `s:${s.id}`;
+  // A section with nothing open folds away (and is drawn quieter) unless opened.
+  const expanded = adding || isOpen(key, open > 0);
   const rename = () => {
     const next = prompt("Rename section", s.name);
     if (next?.trim() && next.trim() !== s.name) run(() => api.renameList(s.id, next.trim()));
@@ -597,79 +749,298 @@ function Section({ section: s, showDone, run, api, remind }: { section: TodoSect
     if (confirm(`Delete ${s.path} with${subs} and its ${all} to-do${all === 1 ? "" : "s"}?`)) run(() => api.deleteList(s.id));
   };
   return (
-    <details className="todo-section" open>
-      <summary className="row between">
-        <strong>{s.name}</strong>
+    <details className={`todo-section ${open ? "" : "quiet"}`} open={expanded} onToggle={(e) => setOpen(key, e.currentTarget.open)} data-drag-row>
+      <summary className="row between" data-drop="section" data-id={s.id} data-vertical={s.vertical} data-parent={s.parentId ?? ""} data-index={index}>
+        <span className="row grow">
+          <Handle label={`Drag ${s.name}`} source={() => ({ kind: "section", id: s.id, vertical: s.vertical, parentId: s.parentId, index })} />
+          <strong>{s.name}</strong>
+        </span>
         <span className="row small">
           <span className="muted">{open || ""}</span>
-          <a onClick={(e) => (e.preventDefault(), addSub())}>+ Section</a>
-          <a onClick={(e) => (e.preventDefault(), rename())}>Rename</a>
-          <a onClick={(e) => (e.preventDefault(), remove())}>Delete</a>
+          <button
+            type="button"
+            className="ghost small icon-button"
+            aria-label={`Add to ${s.path}`}
+            title={`Add to ${s.name}`}
+            onClick={(e) => {
+              e.preventDefault();
+              setAdding(true);
+            }}
+          >
+            +
+          </button>
+          <Menu label={`${s.name} options`}>
+            <MenuItem onClick={addSub}>New section inside</MenuItem>
+            <MenuItem onClick={rename}>Rename</MenuItem>
+            {s.parentId && <MenuItem onClick={() => run(() => api.moveSection(s.id, { parentId: null }))}>Move to the top level</MenuItem>}
+            <MenuItem danger onClick={remove}>
+              Delete
+            </MenuItem>
+          </Menu>
         </span>
       </summary>
-      <Items items={s.items} showDone={showDone} run={run} api={api} remind={remind} />
-      {s.sections.map((c) => (
-        <Section key={c.id} section={c} showDone={showDone} run={run} api={api} remind={remind} />
+      <Items items={s.items} showDone={showDone} vertical={s.vertical} listId={s.id} />
+      {s.sections.map((c, n) => (
+        <Section key={c.id} section={c} index={n} showDone={showDone} />
       ))}
-      <AddRow label={`Add to ${s.path}`} button="Add" onAdd={(text) => api.addItem({ listId: s.id, vertical: s.vertical }, text)} run={run} />
+      {adding && <AddRow label={`Add to ${s.path}`} button="Add" autoFocus onAdd={(text) => api.addItem({ listId: s.id, vertical: s.vertical }, text)} done={() => setAdding(false)} />}
     </details>
   );
 }
 
-function Items({ items, showDone, run, api, remind }: { items: TodoItem[]; showDone: boolean; run: Run; api: Api; remind: (i: TodoItem) => void }) {
-  const shown = items.filter((i) => showDone || !i.done);
-  if (!shown.length) return null;
+function Items({ items, showDone, vertical, listId }: { items: TodoItem[]; showDone: boolean; vertical: string; listId: string | null }) {
+  const open = items.filter((i) => !i.done);
+  const done = showDone ? items.filter((i) => i.done) : [];
+  if (!open.length && !done.length) return null;
   return (
-    <ul className="list">
-      {shown.map((i) => {
-        const r = i.reminder;
-        return (
-          <li key={i.id} className="row">
-            <label className="row grow">
-              <input type="checkbox" checked={i.done} onChange={() => run(() => api.setItemDone(i.id, !i.done))} />
-              <span className={i.done ? "muted" : ""}>
-                {i.done ? <s>{i.text}</s> : i.text}
-                {i.dueDate && <span className="muted small"> · due {i.dueDate.split("-").reverse().join("/")}</span>}
-                {r && !i.done && (
-                  <span className="muted small">
-                    {" "}
-                    · ⏰ {when(r.snoozedUntil ?? r.dueAt)}
-                    {r.recurrence ? `, ${repeatLabel(r.recurrence)}` : ""}
-                  </span>
-                )}
-              </span>
-            </label>
-            {r?.phone && !i.done && (
-              <a className="button-link small" href={telHref(r.phone)} aria-label={`Call ${r.phone}`}>
-                Call
-              </a>
-            )}
-            {!i.done && (
-              <button className="small ghost" aria-label={r ? `Edit reminder for ${i.text}` : `Remind me about ${i.text}`} title={r ? "Edit reminder" : "Set a reminder"} onClick={() => remind(i)}>
-                ⏰
-              </button>
-            )}
-            <button className="small" aria-label={`Remove ${i.text}`} onClick={() => run(() => api.deleteItem(i.id))}>
-              ×
-            </button>
-          </li>
-        );
-      })}
+    <ul className="list todo-items" data-vertical={vertical} data-list={listId ?? ""}>
+      {open.map((i, n) => (
+        <ItemRow key={i.id} item={i} index={n} />
+      ))}
+      {done.map((i) => (
+        <ItemRow key={i.id} item={i} index={null} />
+      ))}
     </ul>
   );
 }
 
-function AddRow({ label, placeholder, button, onAdd, run }: { label: string; placeholder?: string; button: string; onAdd: (text: string) => Promise<unknown>; run: Run }) {
+/**
+ * One to-do: a handle to drag it, the box to tick, its words (tap to edit), what's due and a "⋯" menu.
+ * In Focus (`focus`) it also says which list it is on, and a reminder that has gone off offers Snooze.
+ */
+function ItemRow({ item: i, index, focus }: { item: TodoItem; index: number | null; focus?: boolean }) {
+  const { api, run, view, remind, move, due } = useLists();
+  const verticals = useContext(VerticalsContext);
+  const [editing, setEditing] = useState(false);
+  const r = i.reminder;
+  const fired = r && (r.status === "sent" || Date.parse(r.snoozedUntil ?? r.dueAt) <= Date.now());
+  const overdue = !!i.dueDate && i.dueDate < view.day;
+  const drop = !i.done && !focus ? { "data-drop": "item", "data-id": i.id, "data-vertical": i.vertical, "data-list": i.listId ?? "", "data-index": index ?? 0 } : {};
+  const save = (text: string) => {
+    setEditing(false);
+    if (text.trim() && text.trim() !== i.text) run(() => api.updateItem(i.id, { text: text.trim() }));
+  };
+  return (
+    <li className={`todo-row row ${i.done ? "is-done" : ""}`} data-drag-row {...drop}>
+      {!i.done ? <Handle label={`Drag ${i.text}`} source={() => ({ kind: "item", id: i.id, vertical: i.vertical, listId: i.listId, index })} /> : <span className="drag-space" />}
+      <input type="checkbox" checked={i.done} aria-label={i.done ? `Not done: ${i.text}` : `Done: ${i.text}`} onChange={() => run(() => api.setItemDone(i.id, !i.done))} />
+      <span className="grow todo-text">
+        {editing ? (
+          <InlineEdit value={i.text} save={save} cancel={() => setEditing(false)} />
+        ) : (
+          <span className="todo-words" role="button" tabIndex={0} title="Tap to edit" onClick={() => !i.done && setEditing(true)} onKeyDown={(e) => e.key === "Enter" && !i.done && setEditing(true)}>
+            {i.done ? <s>{i.text}</s> : i.text}
+          </span>
+        )}
+        <span className="todo-meta muted small">
+          {focus && <span className="tag">{[verticals[i.vertical]?.name ?? i.vertical, i.listName].filter(Boolean).join(" · ")}</span>}
+          {r && !i.done && (
+            <span className={fired ? "due-now" : ""}>
+              ⏰ {focus && Date.parse(r.snoozedUntil ?? r.dueAt) >= Date.parse(`${view.day}T00:00:00Z`) - 3_600_000 ? time(r.snoozedUntil ?? r.dueAt) : when(r.snoozedUntil ?? r.dueAt)}
+              {r.recurrence ? `, ${repeatLabel(r.recurrence)}` : ""}
+            </span>
+          )}
+          {i.dueDate && !i.done && <span className={overdue ? "overdue" : ""}>{overdue ? `overdue, was due ${formatDate(i.dueDate)}` : i.dueDate === view.day ? "due today" : `due ${formatDate(i.dueDate)}`}</span>}
+          {i.createdBy === "agent" && i.taskId && (
+            <a href={`#/task/${i.taskId}`} title="The task that added it">
+              added by the assistant
+            </a>
+          )}
+        </span>
+      </span>
+      <span className="todo-actions">
+        {r?.phone && !i.done && (
+          <a className="button-link small" href={telHref(r.phone)} aria-label={`Call ${r.phone}`}>
+            Call
+          </a>
+        )}
+        {focus && fired && !i.done && (
+          <button className="small" onClick={() => run(() => api.snoozeReminder(i.id, 60))}>
+            Snooze 1h
+          </button>
+        )}
+        {focus && !r && i.dueDate && (
+          <button className="small ghost" title="Take the due date off" onClick={() => run(() => api.updateItem(i.id, { due: null }))}>
+            Not today
+          </button>
+        )}
+      </span>
+      <Menu label={`${i.text}: options`}>
+        {!i.done && <MenuItem onClick={() => setEditing(true)}>Edit</MenuItem>}
+        <MenuItem onClick={() => move(i)}>Move to…</MenuItem>
+        {!i.done && <MenuItem onClick={() => run(() => api.updateItem(i.id, { due: view.day }))}>Due {view.day === localToday() ? "today" : "this day"}</MenuItem>}
+        {!i.done && <MenuItem onClick={() => due(i)}>Due date…</MenuItem>}
+        {!i.done && <MenuItem onClick={() => remind(i)}>{r ? "Edit reminder" : "Remind me…"}</MenuItem>}
+        <MenuItem danger onClick={() => run(() => api.deleteItem(i.id))}>
+          Delete
+        </MenuItem>
+      </Menu>
+    </li>
+  );
+}
+
+/** Edits a to-do's words where they are: Enter or leaving the box saves, Escape cancels. */
+function InlineEdit({ value, save, cancel }: { value: string; save: (v: string) => void; cancel: () => void }) {
+  const [text, setText] = useState(value);
+  const ref = useRef<HTMLInputElement>(null);
+  const done = useRef(false);
+  useEffect(() => {
+    ref.current?.focus();
+    ref.current?.select();
+  }, []);
+  return (
+    <input
+      ref={ref}
+      className="inline-edit"
+      value={text}
+      maxLength={500}
+      aria-label="Edit to-do"
+      onChange={(e) => setText(e.target.value)}
+      onKeyDown={(e) => {
+        if (e.key === "Enter") {
+          e.preventDefault();
+          done.current = true;
+          save(text);
+        } else if (e.key === "Escape") {
+          e.preventDefault();
+          done.current = true;
+          cancel();
+        }
+      }}
+      onBlur={() => !done.current && save(text)}
+    />
+  );
+}
+
+/** "Move to…": every business and section, for when dragging isn't handy (or possible). */
+function MoveDialog({ item, places, names, close }: { item: TodoItem; places: ReturnType<typeof placesOf>; names: Record<string, { name: string }>; close: () => void }) {
+  const { api, run } = useLists();
+  const here = `${item.vertical}|${item.listId ?? ""}`;
+  const [choice, setChoice] = useState(here);
+  const groups = [...new Set(places.map((p) => p.vertical))];
+  const submit = (e: FormEvent) => {
+    e.preventDefault();
+    if (choice === here) return close();
+    const [vertical, listId] = choice.split("|") as [string, string];
+    close();
+    run(() => api.moveItem(item.id, { vertical, listId: listId || null }));
+  };
+  return (
+    <Dialog
+      title="Move to…"
+      onClose={close}
+      footer={
+        <div className="row between">
+          <span />
+          <span className="row">
+            <button type="button" className="ghost" onClick={close}>
+              Cancel
+            </button>
+            <button type="submit" form="move-form" className="primary">
+              Move
+            </button>
+          </span>
+        </div>
+      }
+    >
+      <form id="move-form" onSubmit={submit}>
+        <p className="muted small">{item.text}</p>
+        <label className="field">
+          <span>Where</span>
+          <select value={choice} onChange={(e) => setChoice(e.target.value)} size={Math.min(12, places.length + groups.length)}>
+            {groups.map((v) => (
+              <optgroup key={v} label={names[v]?.name ?? v}>
+                {places
+                  .filter((p) => p.vertical === v)
+                  .map((p) => (
+                    <option key={`${v}|${p.listId ?? ""}`} value={`${v}|${p.listId ?? ""}`}>
+                      {`${"  ".repeat(p.depth)}${p.label}`}
+                    </option>
+                  ))}
+              </optgroup>
+            ))}
+          </select>
+        </label>
+      </form>
+    </Dialog>
+  );
+}
+
+/** A due date for a to-do: it then shows in Focus that day (no alert; a reminder alerts). */
+function DueDialog({ item, close }: { item: TodoItem; close: () => void }) {
+  const { api, run, view } = useLists();
+  const [date, setDate] = useState(item.dueDate ?? view.day);
+  const set = (due: string | null) => {
+    close();
+    run(() => api.updateItem(item.id, { due }));
+  };
+  return (
+    <Dialog
+      title="Due date"
+      onClose={close}
+      footer={
+        <div className="row between">
+          {item.dueDate ? (
+            <button type="button" className="ghost" onClick={() => set(null)}>
+              No due date
+            </button>
+          ) : (
+            <span />
+          )}
+          <span className="row">
+            <button type="button" className="ghost" onClick={close}>
+              Cancel
+            </button>
+            <button type="submit" form="due-form" className="primary" disabled={!date}>
+              Save
+            </button>
+          </span>
+        </div>
+      }
+    >
+      <form
+        id="due-form"
+        onSubmit={(e) => {
+          e.preventDefault();
+          if (date) set(date);
+        }}
+      >
+        <p className="muted small">{item.text}</p>
+        <label className="field">
+          <span>Due</span>
+          <input type="date" value={date} onChange={(e) => setDate(e.target.value)} required />
+          <span className="muted small">It shows in Focus from that day. For an alert, use Remind me.</span>
+        </label>
+      </form>
+    </Dialog>
+  );
+}
+
+function AddRow({ label, button, onAdd, autoFocus, done }: { label: string; button: string; onAdd: (text: string) => Promise<unknown>; autoFocus?: boolean; done?: () => void }) {
+  const { run } = useLists();
   const [text, setText] = useState("");
+  const ref = useRef<HTMLInputElement>(null);
+  useEffect(() => {
+    if (autoFocus) ref.current?.focus();
+  }, [autoFocus]);
   return (
     <form
-      className="row"
+      className="row add-row"
       onSubmit={(e) => {
         e.preventDefault();
         if (text.trim()) run(() => onAdd(text.trim()).then(() => setText("")));
       }}
     >
-      <input className="grow" value={text} onChange={(e) => setText(e.target.value)} placeholder={placeholder ?? label} aria-label={label} />
+      <input
+        ref={ref}
+        className="grow"
+        value={text}
+        onChange={(e) => setText(e.target.value)}
+        onKeyDown={(e) => e.key === "Escape" && done?.()}
+        onBlur={() => !text.trim() && done?.()}
+        placeholder={label}
+        aria-label={label}
+      />
       <button type="submit" disabled={!text.trim()}>
         {button}
       </button>
