@@ -51,6 +51,8 @@ export async function makeServer(
     AGENT_RUNNER: "echo",
     VOICE_LOCAL: "off",
     GEOCODER_URL: "off",
+    ROAD_ROUTING_URL: "off",
+    RAIL_ROUTING_URL: "off",
     SCHEDULES_ENABLED: "false",
     INTERNAL_BASE_URL: "http://cc.test",
     ...options.env,

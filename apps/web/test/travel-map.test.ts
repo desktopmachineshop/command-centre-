@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { TripItem } from "../src/api";
-import { dayColour, dayRoute, framePoints, greatCircle, mapPoints, unwrap } from "../src/travel-map";
+import { dayColour, dayRoute, flightArc, framePoints, greatCircle, mapPoints, routeSummary, unwrap } from "../src/travel-map";
 
 const item = (over: Partial<TripItem>): TripItem => ({
   id: over.title ?? "i",
@@ -21,6 +21,10 @@ const item = (over: Partial<TripItem>): TripItem => ({
   toLat: null,
   toLng: null,
   toGeo: null,
+  route: null,
+  routeState: null,
+  routeKm: null,
+  routeMinutes: null,
   bookingRef: null,
   provider: null,
   cost: null,
@@ -68,6 +72,7 @@ describe("trip map", () => {
     expect(pts.map((p) => `${p.item.title}:${p.end}:${p.time}`)).toEqual(["Flight:place:07:10", "Flight:to:10:40", "Lunch:place:13:00"]);
     const route = dayRoute(pts);
     expect(route.map((r) => r.flight)).toEqual([true, false]);
+    expect(route.map((r) => r.routed)).toEqual([false, false]);
     expect(route[0]!.line.length).toBeGreaterThan(2);
     expect(route[1]!.line).toEqual([[-9.13, 38.77], [-9.14, 38.71]]);
     expect(dayColour(0)).not.toBe(dayColour(1));
@@ -82,5 +87,28 @@ describe("trip map", () => {
     // A road trip with no cluster keeps everything.
     const tour = [{ lat: 50, lng: 0 }, { lat: 52, lng: 4 }, { lat: 48, lng: 8 }];
     expect(framePoints(tour)).toEqual(tour);
+  });
+
+  it("bows a short flight so it reads as a flight, out and back on opposite sides", () => {
+    const bristol = { lat: 51.38, lng: -2.72 };
+    const lisbon = { lat: 38.77, lng: -9.13 };
+    const out = flightArc(bristol, lisbon);
+    const back = flightArc(lisbon, bristol);
+    expect(out[0]).toEqual([expect.closeTo(-2.72, 6), expect.closeTo(51.38, 6)]);
+    expect(out.at(-1)![1]).toBeCloseTo(38.77, 6);
+    // The straight line's middle is at about -5.9° longitude; the arcs bulge either side of it.
+    const mid = (line: [number, number][]) => line[Math.floor(line.length / 2)]![0];
+    expect(Math.abs(mid(out) - mid(back))).toBeGreaterThan(2);
+  });
+
+  it("draws a drive or train along its route, and says how far and how long", () => {
+    const route: [number, number][] = [[-9.1379, 38.714], [-9.2, 38.75], [-9.3854, 38.7993]];
+    const drive = item({ title: "Drive", kind: "car", startLocal: "2027-04-12T09:00", startsAt: "2027-04-12T08:00:00.000Z", endLocal: "2027-04-12T09:30", placeLat: 38.714, placeLng: -9.1379, toLat: 38.7993, toLng: -9.3854, route, routeState: "found", routeKm: 27.8, routeMinutes: 26 });
+    const [seg] = dayRoute(mapPoints([drive]));
+    expect(seg).toEqual({ line: route, flight: false, routed: true });
+    expect(routeSummary(drive)).toBe("28 km by road, about 26 min");
+    expect(routeSummary({ ...drive, kind: "train", routeKm: 190.4, routeMinutes: 95 })).toBe("190 km by rail, about 1 h 35 min");
+    expect(routeSummary({ ...drive, routeKm: 4.25, routeMinutes: 120 })).toBe("4.3 km by road, about 2 h");
+    expect(routeSummary({ ...drive, routeState: "missing" })).toBeNull();
   });
 });

@@ -69,6 +69,13 @@ export interface TripItem {
   toLat: number | null;
   toLng: number | null;
   toGeo: GeoState | null;
+  /** How a car, bus or train journey goes ([lng, lat] points), once worked out. */
+  route: [number, number][] | null;
+  /** What the route was worked out for (see routeKey); a different key means it's out of date. */
+  routeKey: string | null;
+  routeState: "found" | "missing" | null;
+  routeKm: number | null;
+  routeMinutes: number | null;
   bookingRef: string | null;
   provider: string | null;
   cost: number | null;

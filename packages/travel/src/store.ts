@@ -127,6 +127,11 @@ function itemOf(r: any): TripItem {
     toLat: r.to_lat ?? null,
     toLng: r.to_lng ?? null,
     toGeo: r.to_geo ?? null,
+    route: r.route ?? null,
+    routeKey: r.route_key ?? null,
+    routeState: r.route_state ?? null,
+    routeKm: r.route_km ?? null,
+    routeMinutes: r.route_minutes ?? null,
     bookingRef: r.booking_ref,
     provider: r.provider,
     cost: num(r.cost),
@@ -434,12 +439,33 @@ export class PgTravelStore {
     return (rowCount ?? 0) > 0;
   }
 
+  /** Car, bus and train items with both ends located: the ones that can have a route (callers check routeKey). */
+  async routable(opts: { tripId?: string; limit?: number } = {}): Promise<TripItem[]> {
+    const params: unknown[] = [opts.limit ?? 200];
+    const trip = opts.tripId && isUuid(opts.tripId) ? `and trip_id = $${params.push(opts.tripId)}` : "";
+    const { rows } = await this.db.query(
+      `select * from trip_items where kind in ('car', 'bus', 'train') and place_lat is not null and to_lat is not null ${trip}
+       order by created_at limit $1`,
+      params,
+    );
+    return rows.map(itemOf);
+  }
+
+  /** Records a route (or that there is none) for what `key` describes. */
+  async setRoute(id: string, key: string, route: { line: [number, number][]; km: number; minutes: number | null; source: string } | null): Promise<void> {
+    await this.db.query(
+      `update trip_items set route = $3, route_key = $2, route_state = $4, route_km = $5, route_minutes = $6, route_source = $7 where id = $1`,
+      [id, key, route ? JSON.stringify(route.line) : null, route ? "found" : "missing", route?.km ?? null, route?.minutes ?? null, route?.source ?? null],
+    );
+  }
+
   /** Puts an item's misses back to "not looked up", so they are tried again. */
   async retryMissing(tripId: string): Promise<number> {
     if (!isUuid(tripId)) return 0;
     const a = await this.db.query(`update trip_items set place_geo = null where trip_id = $1 and place_geo = 'missing'`, [tripId]);
     const b = await this.db.query(`update trip_items set to_geo = null where trip_id = $1 and to_geo = 'missing'`, [tripId]);
-    return (a.rowCount ?? 0) + (b.rowCount ?? 0);
+    const c = await this.db.query(`update trip_items set route_key = null, route_state = null where trip_id = $1 and route_state = 'missing'`, [tripId]);
+    return (a.rowCount ?? 0) + (b.rowCount ?? 0) + (c.rowCount ?? 0);
   }
 
   async cachedPlace(query: string): Promise<{ found: boolean; name: string | null; lat: number | null; lng: number | null; cachedAt: string } | null> {

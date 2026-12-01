@@ -137,3 +137,20 @@ export const TRAVEL_PLACES_MIGRATION_SQL = `
     cached_at timestamptz not null default now()
   );
 `;
+
+/**
+ * Routes (maps): how a car, bus or train journey actually goes, along roads or rail lines.
+ * `route_key` is what it was worked out for (mode and both ends), so moving an end re-routes it;
+ * `route_state` is found or missing (no route), null before it is worked out.
+ */
+export const TRAVEL_ROUTES_MIGRATION_ID = "0033_travel_routes";
+
+export const TRAVEL_ROUTES_MIGRATION_SQL = `
+  alter table trip_items
+    add column route jsonb,
+    add column route_key text,
+    add column route_state text,
+    add column route_km double precision,
+    add column route_minutes integer,
+    add column route_source text;
+`;

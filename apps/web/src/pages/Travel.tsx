@@ -3,6 +3,7 @@ import type { Api, ListTemplate, PackingItem, TemplateItem, Trip, TripInput, Tri
 import { Icon } from "../icons";
 import { type LiveFeed, useLoad } from "../live";
 import { go } from "../router";
+import { routeSummary } from "../travel-map";
 import { Dialog, Empty, ErrorBanner, PageHead, Skeleton } from "../ui";
 
 /** The map (and MapLibre) loads only when its tab is opened. */
@@ -464,6 +465,7 @@ function ItemRow({ item, onEdit }: { item: TripItem; onEdit: () => void }) {
           {item.cost != null && <span className="muted">{new Intl.NumberFormat("en-GB", { style: "currency", currency: item.currency || "GBP" }).format(item.cost)}</span>}
         </span>
         {item.notes && <span className="muted small">{item.notes}</span>}
+        {routeSummary(item) && <span className="muted small">{routeSummary(item)}</span>}
         {(item.placeGeo === "missing" || item.toGeo === "missing") && <span className="small overdue">Not found on the map</span>}
       </button>
     </li>

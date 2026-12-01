@@ -1430,6 +1430,16 @@ Each trip's Map tab (Travel page) shows its itinerary on OpenStreetMap. Nothing 
   looked up. Requests identify as `CommandCentre/1.0` and carry nothing about you but the place.
 - `GEOCODER_URL`: a self-hosted Nominatim instead (its base URL), or `off` to not look places
   up (then pin them by hand). Default `https://nominatim.openstreetmap.org`.
+- **Routes**: once both ends of a car, bus or train journey are on the map, the server works out
+  how it actually goes, in the background, and keeps it on the item (with its distance and
+  time): roads from the public [OSRM](https://project-osrm.org/) server, rail lines from
+  [Transitous](https://transitous.org/) (community-run, open public transport routing, which
+  draws trains along the operators' own route shapes). Each service gets at most one request a
+  second; a journey is routed again only when one of its ends moves. Rail timetables only reach
+  a few weeks ahead, so a train further off is routed as if it were next week at the same time.
+  Flights are drawn as curves; ferries and walks between items as straight lines.
+- `ROAD_ROUTING_URL` (default `https://router.project-osrm.org`) and `RAIL_ROUTING_URL` (default
+  `https://api.transitous.org`): another OSRM or MOTIS server, or `off` for straight lines.
 
 ## Notifications
 

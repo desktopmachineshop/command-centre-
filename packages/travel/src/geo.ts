@@ -1,4 +1,5 @@
 import { itemDay, type Trip, type TripItem } from "./model";
+import { ROUTE_MODES, type RouteFinder, routeKey } from "./route";
 import type { PgTravelStore } from "./store";
 
 export interface GeoHit {
@@ -116,9 +117,17 @@ export function placeQueries(text: string, destination: string | null): string[]
   return t.toLowerCase().includes(dest.split(",")[0]!.trim().toLowerCase()) ? [t] : [`${t}, ${dest}`, t];
 }
 
+/** Whether an item's route is still to be worked out (it can have one, and has none for where its ends are now). */
+export function needsRoute(item: TripItem, routes: RouteFinder | null | undefined): boolean {
+  const mode = ROUTE_MODES[item.kind];
+  const key = routeKey(item);
+  return !!(mode && key && routes?.routes(mode) && item.routeKey !== key);
+}
+
 /**
  * Finds coordinates for itinerary items in the background, one trip at a time, so adding items
- * never waits on the lookups. Ends already set, found or missing are left alone.
+ * never waits on the lookups, then works out car, bus and train routes between them. Ends
+ * already set, found or missing are left alone; a route is redone only when an end moves.
  */
 export class TravelLocator {
   private running: Promise<void> = Promise.resolve();
@@ -126,9 +135,13 @@ export class TravelLocator {
 
   constructor(
     private readonly store: PgTravelStore,
-    private readonly geocoder: Geocoder,
-    private readonly opts: { log?: (line: string) => void; onLocated?: (tripId: string) => void } = {},
+    private readonly geocoder: Geocoder | null,
+    private readonly opts: { log?: (line: string) => void; onLocated?: (tripId: string) => void; routes?: RouteFinder | null } = {},
   ) {}
+
+  get routes(): RouteFinder | null {
+    return this.opts.routes ?? null;
+  }
 
   /** Queues a trip (or every trip, with no id); resolves when that run is done. */
   locate(tripId = "*"): Promise<void> {
@@ -136,7 +149,7 @@ export class TravelLocator {
     this.pending.add(tripId);
     this.running = this.running.then(() => {
       this.pending.delete(tripId);
-      return this.run(tripId === "*" ? undefined : tripId).catch((err) => this.opts.log?.(`[travel] finding places failed: ${(err as Error).message}`));
+      return this.run(tripId === "*" ? undefined : tripId).catch((err) => this.opts.log?.(`[travel] finding places and routes failed: ${(err as Error).message}`));
     });
     return this.running;
   }
@@ -145,7 +158,7 @@ export class TravelLocator {
     const trips = new Map<string, Trip | null>();
     const changed = new Set<string>();
     try {
-      for (let round = 0; round < 20; round++) {
+      for (let round = 0; round < 20 && this.geocoder; round++) {
         const items = await this.store.itemsToLocate({ tripId, limit: 25 });
         if (!items.length) break;
         for (const item of items) {
@@ -157,9 +170,21 @@ export class TravelLocator {
           ] as const) {
             if (!text || geo) continue;
             let hit: GeoHit | null = null;
-            for (const q of placeQueries(text, destination)) if ((hit = await this.geocoder.lookup(q))) break;
+            for (const q of placeQueries(text, destination)) if ((hit = await this.geocoder!.lookup(q))) break;
             if (await this.store.setLocated(item.id, end, text, hit)) changed.add(item.tripId);
           }
+        }
+      }
+      // Then how car, bus and train journeys go, now both ends are known.
+      const routes = this.opts.routes;
+      if (routes) {
+        for (const item of await this.store.routable({ tripId })) {
+          if (!needsRoute(item, routes)) continue;
+          const key = routeKey(item)!;
+          const when = item.startsAt ? new Date(item.startsAt) : null;
+          const route = await routes.route(ROUTE_MODES[item.kind]!, { lat: item.placeLat!, lng: item.placeLng! }, { lat: item.toLat!, lng: item.toLng! }, when);
+          await this.store.setRoute(item.id, key, route);
+          changed.add(item.tripId);
         }
       }
     } finally {
@@ -213,6 +238,10 @@ export function tripGpx(trip: Trip, items: TripItem[]): string {
     `  <rte><name>${xml(trip.title)}</name>`,
     ...pts.map((p) => `    <rtept lat="${fixed(p.lat)}" lon="${fixed(p.lng)}"><name>${xml(p.title)}</name></rtept>`),
     `  </rte>`,
+    // Drives and train journeys as they actually go.
+    ...items
+      .filter((i) => i.route?.length)
+      .map((i) => `  <trk><name>${xml(i.title)}</name><trkseg>${i.route!.map(([lng, lat]) => `<trkpt lat="${fixed(lat)}" lon="${fixed(lng)}"/>`).join("")}</trkseg></trk>`),
     `</gpx>`,
     "",
   ].join("\n");
@@ -224,11 +253,13 @@ export function tripKml(trip: Trip, items: TripItem[]): string {
   const days = [...new Set(pts.map((p) => p.day ?? "No date"))];
   const folder = (day: string) => {
     const on = pts.filter((p) => (p.day ?? "No date") === day);
+    const routed = items.filter((i) => i.route?.length && on.some((p) => p.itemId === i.id));
     const line = on.length > 1 ? [`      <Placemark><name>${xml(day)} route</name><LineString><tessellate>1</tessellate><coordinates>${on.map((p) => `${fixed(p.lng)},${fixed(p.lat)}`).join(" ")}</coordinates></LineString></Placemark>`] : [];
     return [
       `    <Folder><name>${xml(day)}</name>`,
       ...on.map((p) => `      <Placemark><name>${xml(p.end === "to" ? `${p.title} (arrive)` : p.title)}</name><description>${xml([p.time, p.label].filter(Boolean).join(" · "))}</description><Point><coordinates>${fixed(p.lng)},${fixed(p.lat)}</coordinates></Point></Placemark>`),
       ...line,
+      ...routed.map((i) => `      <Placemark><name>${xml(i.title)} (${i.kind === "train" ? "rail" : "road"})</name><LineString><tessellate>1</tessellate><coordinates>${i.route!.map(([lng, lat]) => `${fixed(lng)},${fixed(lat)}`).join(" ")}</coordinates></LineString></Placemark>`),
       `    </Folder>`,
     ];
   };

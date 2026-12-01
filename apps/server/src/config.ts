@@ -245,6 +245,10 @@ const Env = z.object({
    * second, each place cached). A self-hosted Nominatim's URL, or "off" to not look places up.
    */
   GEOCODER_URL: z.string().default("https://nominatim.openstreetmap.org"),
+  /** Travel maps: car and bus routes along roads (an OSRM server), or "off" for straight lines. */
+  ROAD_ROUTING_URL: z.string().default("https://router.project-osrm.org"),
+  /** Travel maps: train routes along rail lines (Transitous, or another MOTIS server), or "off". */
+  RAIL_ROUTING_URL: z.string().default("https://api.transitous.org"),
   /**
    * The self-hosted voice engine: "piper" (default: fast British voices) or "kokoro" (more natural,
    * about five times slower on CPU).
@@ -396,6 +400,9 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env) {
     timezone: e.DAY_TIMEZONE,
     /** Travel maps' place lookups; null when off. */
     geocoderUrl: e.GEOCODER_URL === "off" || !e.GEOCODER_URL ? null : e.GEOCODER_URL,
+    /** Travel maps' road and rail routes; null when off. */
+    roadRoutingUrl: e.ROAD_ROUTING_URL === "off" || !e.ROAD_ROUTING_URL ? null : e.ROAD_ROUTING_URL,
+    railRoutingUrl: e.RAIL_ROUTING_URL === "off" || !e.RAIL_ROUTING_URL ? null : e.RAIL_ROUTING_URL,
     digestCron: e.DIGEST_CRON === "off" || !e.DIGEST_CRON ? undefined : e.DIGEST_CRON,
     lowStockCron: e.LOW_STOCK_CRON === "off" || !e.LOW_STOCK_CRON ? undefined : e.LOW_STOCK_CRON,
     vapid:

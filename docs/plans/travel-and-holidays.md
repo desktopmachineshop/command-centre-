@@ -188,8 +188,10 @@ Each step is useful on its own and ships as its own PR:
    `0032_travel_places`), Nominatim lookups in the background (paced, cached, destination first:
    "Rossio station, Lisbon"), a Map tab (MapLibre, OpenFreeMap tiles; pins by day, routes, flights
    as great-circle arcs, Pin on map for what wasn't found), GPX and KML export, and the agent tools
-   `trip_map` and `find_place`. Not done: the small map on each trip card, and OSRM drive and walk
-   times (straight-line distances only, in `trip_map`).
+   `trip_map` and `find_place`. Then routes: car and bus journeys along roads (OSRM) and trains
+   along rail lines (Transitous), with distance and time, worked out in the background (migration
+   `0033_travel_routes`); flights drawn as bowed arcs. Not done: the small map on each trip card,
+   and walking routes between items.
 3. **Documents**: the `documents` storage folder, `travel_documents`, expiry and per-trip checks,
    offline tickets on the phone.
 4. **Booking import**: JSON-LD parsing in `packages/email`, the agent fallback, `travel.*`
