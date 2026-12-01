@@ -48,7 +48,9 @@ async function fieldsOf(c: { req: { header: (n: string) => string | undefined; f
   if ((c.req.header("content-type") ?? "").startsWith("multipart/form-data")) {
     const form = await c.req.formData();
     const fields: Record<string, string> = {};
-    for (const [k, v] of form.entries()) if (typeof v === "string") fields[k] = v;
+    form.forEach((v, k) => {
+      if (typeof v === "string") fields[k] = v;
+    });
     return { fields, file: await fileFrom(form) };
   }
   return { fields: (await c.req.json()) as Record<string, string>, file: null };
