@@ -332,7 +332,7 @@ list is only for what isn't in a dictionary. Your part:
   said letter by letter with spaces ("OPC: O P C"); leave out ones said as a word (NASA, RAM).
 - **Never respell an ordinary dictionary word** ("agent", "schedule", "aluminium", "data"),
   even one the listen-back flagged: the voice says it right, a respelling ("agent: eye-gent")
-  makes it wrong, and the server ignores lower-case entries for plain words anyway. Don't
+  makes it wrong. Don't
   respell names a voice already says well either ("Beckhoff", "Siemens"). When in doubt, leave
   it out. Standards' numbers ("IEC 61131-3") are read correctly without an
   entry; write them as normal.

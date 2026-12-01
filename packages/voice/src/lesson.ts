@@ -36,15 +36,8 @@ const TABLE_SEP = /^\s*\|?\s*:?-{2,}:?\s*(\|\s*:?-{2,}:?\s*)*\|?\s*$/;
 
 /**
  * The pronunciation note's entries: `- Term: how to say it` lines (or `| Term | Say |` table
- * rows), anywhere except under a "To check" heading, which lists terms not yet settled.
- *
- * An ordinary lower-case word of four letters or more ("agent", "schedule") is left out: the voice
- * already says dictionary words right, and a respelling ("eye-gent") only makes them worse. Short
- * units and abbreviations ("mm", "rpm") and anything with a capital, digit or hyphen still count. Pure.
+ * rows), anywhere except under a "To check" heading, which lists terms not yet settled. Pure.
  */
-/** A plain lower-case word: the voice says it right without help. */
-const ORDINARY_WORD = /^[a-z]{4,}$/;
-
 export function parseLexicon(body: string): Lexicon {
   const out: Lexicon = new Map();
   let skip = false;
@@ -59,7 +52,6 @@ export function parseLexicon(body: string): Lexicon {
     const row = /^\s*\|\s*`?([^`|]+?)`?\s*\|\s*([^|]+?)\s*\|\s*$/.exec(line);
     const [term, say] = item ? [item[1]!, item[2]!] : row ? [row[1]!, row[2]!] : [];
     if (!term || !say || /^-+$/.test(say) || /^(term|say|word)$/i.test(term)) continue;
-    if (ORDINARY_WORD.test(term.trim())) continue;
     out.set(term.trim(), say.trim().replace(/^["']|["']$/g, ""));
   }
   return out;
