@@ -50,7 +50,10 @@ const VIEW = {
     },
     {
       vertical: "dms",
-      items: [item("chase", "Chase the spindle supplier for a delivery date", "dms", null, null, { createdBy: "agent", taskId: "t1" })],
+      items: [
+        item("chase", "Chase the spindle supplier for a delivery date", "dms", null, null, { createdBy: "agent", taskId: "t1" }),
+        item("checkin", "Check in online for EI205. Site: https://webcheckin.aerlingus.com/html/checkIn Booking ref 25WJDW", "dms", null, null),
+      ],
       sections: [section("acc", "dms", "Accounting", null, [], [section("vat", "dms", "VAT", "acc", [item("q3", "File the Q3 VAT return", "dms", "vat", "Accounting / VAT")])])],
     },
   ],
@@ -96,6 +99,10 @@ describe.skipIf(!existsSync(CHROMIUM))("Today page (Playwright)", () => {
         return json({ ok: true });
       }
       if (path === "/pa/today") return json(VIEW);
+      if (path === "/link-preview") {
+        const url = new URL(req.url()).searchParams.get("url")!;
+        return json({ url, host: new URL(url).hostname, title: "Online check-in | Aer Lingus", description: null, siteName: "Aer Lingus" });
+      }
       if (path === "/stats") return json({ pendingApprovals: 0, costTodayUsd: 0 });
       if (path === "/verticals") return json([
         { id: "personal", name: "Personal" },
@@ -156,6 +163,34 @@ describe.skipIf(!existsSync(CHROMIUM))("Today page (Playwright)", () => {
       await page.close();
     }
   }, 90_000);
+
+  it("shows a link in a to-do as a card that opens the page, without starting an edit", async () => {
+    for (const viewport of [{ width: 1280, height: 900 }, { width: 390, height: 844 }]) {
+      const page = await browser.newPage({ viewport, deviceScaleFactor: 2 });
+      // The site's icon isn't reachable here: the card falls back to its letter.
+      await page.route("https://webcheckin.aerlingus.com/**", (route) => route.fulfill({ status: 404, body: "" }));
+      const writes = await open(page);
+      const r = row(page, "Check in online");
+      // In the words, the address is a short link named by its host.
+      const inline = r.locator(".todo-words a.inline-link");
+      expect(await inline.textContent()).toBe("webcheckin.aerlingus.com");
+      expect(await inline.getAttribute("href")).toBe("https://webcheckin.aerlingus.com/html/checkIn");
+      // Under them, a card with the page's title that opens it in a new tab.
+      const card = r.locator("a.link-card");
+      await expect.poll(() => card.locator(".link-card-title").textContent()).toBe("Online check-in | Aer Lingus");
+      expect(await card.getAttribute("href")).toBe("https://webcheckin.aerlingus.com/html/checkIn");
+      expect(await card.getAttribute("target")).toBe("_blank");
+      expect(await card.locator(".link-card-url").textContent()).toBe("webcheckin.aerlingus.com/html/checkIn");
+      // Following the link opens a tab, and leaves the to-do as it was (not in edit mode).
+      const [popup] = await Promise.all([page.waitForEvent("popup"), inline.click()]);
+      await popup.close();
+      expect(await r.locator("input.inline-edit").count()).toBe(0);
+      expect(writes).toEqual([]);
+      expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+      if (SHOTS) await r.screenshot({ path: `${SHOTS}/link-card-${viewport.width}.png` });
+      await page.close();
+    }
+  }, 60_000);
 
   it("drags to-dos into place: within a section, into another, onto a business and onto Focus", async () => {
     const page = await browser.newPage({ viewport: { width: 1280, height: 900 } });
