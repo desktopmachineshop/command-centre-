@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { applyLexicon, estimateMarks, lessonScript, narrationPieces, partAt, PAUSES, parseLexicon, pronounce, spokenYears, standardNumbers, yearWords } from "../src/lesson";
+import { applyLexicon, estimateMarks, lessonScript, narrationPieces, partAt, PAUSES, parseLexicon, pronounce, spokenDates, spokenYears, standardNumbers, yearWords } from "../src/lesson";
 
 describe("lessons as speech", () => {
   it("reads the pronunciation note, skipping what's still to check", () => {
@@ -57,6 +57,21 @@ describe("lessons as speech", () => {
     // Amounts, speeds, money and plain counts stay numbers.
     for (const t of ["It runs by 2000 rpm.", "Cut in 1500 mm lengths.", "From 1500 to 1600 rpm.", "It costs £1992.", "We sold 1992 units.", "A 1,992 total.", "Rated 1200 W in 1200 units.", "ISO 9001 applies.", "There were 1992 entries.", "1990 and 95 people"])
       expect(said(t)).toBe(t);
+  });
+
+  it("reads dates in figures as dates, day first", () => {
+    const said = (t: string) => pronounce(t);
+    expect(said("Born 14/03/1992, moved 1/2/2008.")).toBe("Born the fourteenth of March nineteen ninety-two, moved the first of February two thousand and eight.");
+    expect(said("Due 14-03-2026 or 14.03.2026; logged 2026-03-14.")).toBe(
+      "Due the fourteenth of March twenty twenty-six or the fourteenth of March twenty twenty-six; logged the fourteenth of March twenty twenty-six.",
+    );
+    expect(said("Signed 03/14/1992 (month first: no 14th month).")).toBe("Signed the fourteenth of March nineteen ninety-two (month first: no 14th month).");
+    expect(said("On 14/3/92.")).toBe("On the fourteenth of March ninety-two.");
+    expect(said("On 14th March 1992 and 3 May, then March 14, 1992.")).toBe(
+      "On the fourteenth of March nineteen ninety-two and the third of May, then March the fourteenth, nineteen ninety-two.",
+    );
+    // Not dates: impossible days or months, versions, fractions, amounts.
+    for (const t of ["Ratio 32/13/2020 is odd.", "Version 1.2.20 shipped.", "Use 3/4 of it.", "Set 14/03 aside.", "March 5 mm.", "May 2 people come?"]) expect(spokenDates(t)).toBe(t);
   });
 
   it("pronounces in one step for any spoken text, leaving letter names to the voice", () => {

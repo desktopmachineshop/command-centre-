@@ -115,7 +115,7 @@ const plural = (words: string) => words.replace(/(\w+)$/, (w) => (w.endsWith("y"
 const MONTH = "January|February|March|April|May|June|July|August|September|October|November|December|Jan|Feb|Mar|Apr|Jun|Jul|Aug|Sept?|Oct|Nov|Dec";
 /** Words that, just before a four-digit number, say it's a year ("in 1992", "since 2008", "May 1945"). */
 const YEAR_CUE = new RegExp(
-  `(?:\\b(?:${MONTH})\\.?(?: \\d{1,2}(?:st|nd|rd|th)?,?)?|\\b(?:in|since|by|from|until|till|during|before|after|around|circa|c\\.|ca\\.|early|mid|late|year|summer|winter|spring|autumn|of the year)|\\b\\d{1,2}(?:st|nd|rd|th)? (?:${MONTH})\\.?|\\()\\s*$`,
+  `(?:\\b(?:${MONTH})\\.?(?: \\d{1,2}(?:st|nd|rd|th)?,?| the [a-z]+(?:-[a-z]+)?,?)?|\\b(?:in|since|by|from|until|till|during|before|after|around|circa|c\\.|ca\\.|early|mid|late|year|summer|winter|spring|autumn|of the year)|\\b\\d{1,2}(?:st|nd|rd|th)? (?:${MONTH})\\.?|\\()\\s*$`,
   "i",
 );
 /** What, just after a number, makes it a quantity, not a year ("by 2000 rpm", "in 1500 mm"). */
@@ -157,14 +157,52 @@ export function spokenYears(text: string): string {
   });
 }
 
+const MONTHS = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
+const ORDINALS = ["", "first", "second", "third", "fourth", "fifth", "sixth", "seventh", "eighth", "ninth", "tenth", "eleventh", "twelfth", "thirteenth", "fourteenth", "fifteenth", "sixteenth", "seventeenth", "eighteenth", "nineteenth", "twentieth", "twenty-first", "twenty-second", "twenty-third", "twenty-fourth", "twenty-fifth", "twenty-sixth", "twenty-seventh", "twenty-eighth", "twenty-ninth", "thirtieth", "thirty-first"];
+const FULL_MONTH = "January|February|March|April|May|June|July|August|September|October|November|December";
+const monthIndex = (name: string) => MONTHS.findIndex((m) => m.slice(0, 3).toLowerCase() === name.slice(0, 3).toLowerCase());
+
+/** A date as it's said: "the fourteenth of March nineteen ninety-two". */
+const sayDate = (day: number, month: number, year?: string) =>
+  `the ${ORDINALS[day]} of ${MONTHS[month - 1]}${year ? ` ${year.length === 2 ? pair(year) : yearWords(Number(year))}` : ""}`;
+
+/**
+ * Dates written in figures read as dates: "14/03/1992" (also 14-03-1992, 14.03.1992, 14/3/92) is
+ * "the fourteenth of March nineteen ninety-two", day first the UK way unless only month-first makes
+ * sense (03/14/1992); "1992-03-14" likewise. Day-and-month names are said the same way: "14 March"
+ * and "14th March" as "the fourteenth of March", "March 14" as "March the fourteenth". Anything that
+ * isn't a real day and month is left alone. Pure.
+ */
+export function spokenDates(text: string): string {
+  let out = text.replace(/(?<![\d/.-])(\d{4})-(\d{2})-(\d{2})(?![\d/-]|\.\d)/g, (m, y: string, mo: string, d: string) => {
+    const [day, month] = [Number(d), Number(mo)];
+    return day >= 1 && day <= 31 && month >= 1 && month <= 12 && /^(1[1-9]|20)/.test(y) ? sayDate(day, month, y) : m;
+  });
+  out = out.replace(/(?<![\d/.-])(\d{1,2})([/.-])(\d{1,2})\2(\d{4}|\d{2})(?![\d/-]|\.\d)/g, (m, a: string, sep: string, b: string, y: string) => {
+    // Two-digit years only with slashes: "1.2.20" is more likely a version than a date.
+    if (y.length === 2 && sep !== "/") return m;
+    let [day, month] = [Number(a), Number(b)];
+    if (month > 12 && day <= 12) [day, month] = [month, day];
+    return day >= 1 && day <= 31 && month >= 1 && month <= 12 ? sayDate(day, month, y) : m;
+  });
+  out = out.replace(new RegExp(`(?<![\\d/.-])\\b(?:the )?(\\d{1,2})(?:st|nd|rd|th)?(?: of)? (${FULL_MONTH}|Jan|Feb|Mar|Apr|Jun|Jul|Aug|Sept?|Oct|Nov|Dec)\\b\\.?`, "g"), (m, d: string, mo: string) => {
+    const day = Number(d);
+    return day >= 1 && day <= 31 ? sayDate(day, monthIndex(mo) + 1) : m;
+  });
+  return out.replace(new RegExp(`\\b(${FULL_MONTH}|Jan|Feb|Mar|Apr|Jun|Jul|Aug|Sept?|Oct|Nov|Dec)\\.? (?:the )?(\\d{1,2})(?:st|nd|rd|th)?\\b(?![\\d:.]\\d| ?(?:%|[a-zA-Zµ]))`, "g"), (m, mo: string, d: string) => {
+    const day = Number(d);
+    return day >= 1 && day <= 31 ? `${MONTHS[monthIndex(mo)]} the ${ORDINALS[day]}` : m;
+  });
+}
+
 /**
  * Everything the voice should say differently from how it's written, in one step: the
- * pronunciation list (Learning's learning/pronunciation.md), standards' numbers, then years.
+ * pronunciation list (Learning's learning/pronunciation.md), standards' numbers, dates, then years.
  * Accent and letter names ("zed" or "zee") are the voice's own. Used for lessons, Converse replies
  * and anything else read aloud. Pure.
  */
 export function pronounce(text: string, lexicon?: Lexicon): string {
-  return spokenYears(standardNumbers(applyLexicon(text, lexicon)));
+  return spokenYears(spokenDates(standardNumbers(applyLexicon(text, lexicon))));
 }
 
 /**
