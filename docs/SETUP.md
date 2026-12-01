@@ -1417,6 +1417,20 @@ claude mcp add --transport http pa https://<your-domain>/mcp/pa \
 
 With the admin token, writes are yours (`created_by` "dave") and you see every vertical.
 
+## Travel maps
+
+Each trip's Map tab (Travel page) shows its itinerary on OpenStreetMap. Nothing to set up:
+
+- **Tiles** come from [OpenFreeMap](https://openfreemap.org/) (free, no key), loaded by the browser.
+  If they can't be reached, the pins and routes still show on a plain background.
+- **Places** typed on itinerary items are looked up by the server on
+  [Nominatim](https://nominatim.org/) (OpenStreetMap's search), in the background, at most one
+  request a second (its usage policy), and each answer is kept in the `places` table so a place is
+  looked up once. Places typed as coordinates (`38.7139, -9.1394`) or pinned on the map aren't
+  looked up. Requests identify as `CommandCentre/1.0` and carry nothing about you but the place.
+- `GEOCODER_URL`: a self-hosted Nominatim instead (its base URL), or `off` to not look places
+  up (then pin them by hand). Default `https://nominatim.openstreetmap.org`.
+
 ## Notifications
 
 Every notification is saved in the app's **notification centre** (the bell in the header, with

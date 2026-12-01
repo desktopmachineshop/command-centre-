@@ -269,6 +269,13 @@ export type TripItem = {
   day: string | null;
   place: string | null;
   toPlace: string | null;
+  /** On the map once known. Geo: set (pinned), found (looked up), missing (not found), null (being looked up). */
+  placeLat: number | null;
+  placeLng: number | null;
+  placeGeo: "set" | "found" | "missing" | null;
+  toLat: number | null;
+  toLng: number | null;
+  toGeo: "set" | "found" | "missing" | null;
   bookingRef: string | null;
   provider: string | null;
   cost: number | null;
@@ -278,7 +285,7 @@ export type TripItem = {
   createdBy: "dave" | "agent";
 };
 /** What the item forms send: times as "YYYY-MM-DDTHH:MM" (or a bare date) local to their zone. */
-export type TripItemInput = Partial<Omit<TripItem, "id" | "tripId" | "startLocal" | "endLocal" | "startsAt" | "day" | "createdBy">> & {
+export type TripItemInput = Partial<Omit<TripItem, "id" | "tripId" | "startLocal" | "endLocal" | "startsAt" | "day" | "createdBy" | "placeGeo" | "toGeo">> & {
   start?: string | null;
   end?: string | null;
 };
@@ -303,6 +310,8 @@ export type TripView = {
   itinerary: { days: { day: string; items: TripItem[]; staying: TripItem | null }[]; undated: TripItem[] };
   packing: PackingItem[];
   jobs: TodoItem[];
+  /** on: places are looked up for the map; locating: how many are still being looked up. */
+  maps: { on: boolean; locating: number };
 };
 export type TripInput = Partial<Pick<Trip, "title" | "status" | "destination" | "startDate" | "endDate" | "travellers" | "tags" | "notes">>;
 // --- end travel ---
@@ -709,6 +718,14 @@ export function createApi(conn: Connection, onUnauthorized?: () => void) {
     addTripItem: (tripId: string, item: TripItemInput & { kind: TripItemKind; title: string }) => post<TripItem[]>(`/travel/trips/${tripId}/items`, item),
     updateTripItem: (id: string, item: TripItemInput) => call<TripItem>(`/travel/items/${id}`, { method: "PATCH", body: JSON.stringify(item) }),
     deleteTripItem: (id: string) => call(`/travel/items/${id}`, { method: "DELETE" }),
+    /** Looks the places that weren't found up again. */
+    locateTrip: (tripId: string) => post<{ retried: number }>(`/travel/trips/${tripId}/locate`),
+    /** The trip's located places as a GPX or KML file. */
+    tripExport: async (tripId: string, format: "gpx" | "kml") => {
+      const res = await fetch(`${base}/api/travel/trips/${tripId}/export/${format}`, authed({}));
+      if (!res.ok) throw await failed(res);
+      return res.blob();
+    },
     addPacking: (tripId: string, item: { text: string; section?: string; traveller?: string | null; qty?: number | null }) => post<PackingItem[]>(`/travel/trips/${tripId}/packing`, item),
     updatePacking: (id: string, change: { packed?: boolean; text?: string; section?: string; qty?: number | null }) =>
       call<PackingItem>(`/travel/packing/${id}`, { method: "PATCH", body: JSON.stringify(change) }),

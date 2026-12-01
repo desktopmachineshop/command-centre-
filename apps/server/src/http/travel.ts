@@ -1,5 +1,7 @@
 import {
   ItemFields,
+  tripGpx,
+  tripKml,
   itineraryDays,
   PackingFields,
   TemplateItemFields,
@@ -13,10 +15,12 @@ import { z } from "zod";
 
 export interface TravelApiDeps {
   ops: TravelOps;
+  /** Whether places are looked up for the map (GEOCODER_URL isn't off). */
+  mapsOn?: boolean;
 }
 
 /** Admin API for the Travel page (mounted under /api after the admin check). A TravelInputError is a 400 (api.ts). */
-export function travelApiRoutes({ ops }: TravelApiDeps) {
+export function travelApiRoutes({ ops, mapsOn = false }: TravelApiDeps) {
   const { store } = ops;
   const app = new Hono();
   const notFound = { error: "not found" };
@@ -29,7 +33,10 @@ export function travelApiRoutes({ ops }: TravelApiDeps) {
     const trip = await store.getTrip(c.req.param("id"));
     if (!trip) return c.json(notFound, 404);
     const [items, packing, jobs] = await Promise.all([store.listItems(trip.id), store.listPacking(trip.id), ops.jobs(trip)]);
-    return c.json({ trip, nights: tripNights(trip), items, itinerary: itineraryDays(trip, items), packing, jobs });
+    // Places not looked up yet (null) are on their way: the page checks back while there are some.
+    const locating = mapsOn ? items.filter((i) => (i.place && !i.placeGeo) || (i.toPlace && !i.toGeo)).length : 0;
+    if (locating) ops.locate(trip.id);
+    return c.json({ trip, nights: tripNights(trip), items, itinerary: itineraryDays(trip, items), packing, jobs, maps: { on: mapsOn, locating } });
   });
   app.patch("/travel/trips/:id", async (c) => {
     const trip = await ops.updateTrip(c.req.param("id"), TripFields.partial().parse(await c.req.json()));
@@ -41,13 +48,37 @@ export function travelApiRoutes({ ops }: TravelApiDeps) {
   app.post("/travel/trips/:id/items", async (c) => {
     const raw = await c.req.json();
     const items = z.array(ItemFields).min(1).max(50).parse(Array.isArray(raw?.items) ? raw.items : [raw]);
-    return c.json(await store.addItems(c.req.param("id"), items, "dave"), 201);
+    const added = await store.addItems(c.req.param("id"), items, "dave");
+    ops.locate(c.req.param("id"));
+    return c.json(added, 201);
   });
   app.patch("/travel/items/:id", async (c) => {
     const item = await store.updateItem(c.req.param("id"), ItemFields.partial().parse(await c.req.json()));
+    if (item) ops.locate(item.tripId);
     return item ? c.json(item) : c.json(notFound, 404);
   });
   app.delete("/travel/items/:id", async (c) => ((await store.deleteItem(c.req.param("id"))) ? c.json({ ok: true }) : c.json(notFound, 404)));
+
+  // --- Map ---
+  /** Tries the places that weren't found again (after editing them, or if the lookup service was down). */
+  app.post("/travel/trips/:id/locate", async (c) => {
+    if (!(await store.getTrip(c.req.param("id")))) return c.json(notFound, 404);
+    const retried = await store.retryMissing(c.req.param("id"));
+    ops.locate(c.req.param("id"));
+    return c.json({ retried });
+  });
+  /** The located places as GPX (waypoints and a route) or KML (a folder per day), for map and navigation apps. */
+  app.get("/travel/trips/:id/export/:format{gpx|kml}", async (c) => {
+    const trip = await store.getTrip(c.req.param("id"));
+    if (!trip) return c.json(notFound, 404);
+    const items = await store.listItems(trip.id);
+    const gpx = c.req.param("format") === "gpx";
+    const name = `${trip.title.replace(/[^\w\- ]+/g, "").trim().replace(/\s+/g, "-") || "trip"}.${gpx ? "gpx" : "kml"}`;
+    return c.body(gpx ? tripGpx(trip, items) : tripKml(trip, items), 200, {
+      "content-type": gpx ? "application/gpx+xml" : "application/vnd.google-earth.kml+xml",
+      "content-disposition": `attachment; filename="${name}"`,
+    });
+  });
 
   // --- Packing and jobs ---
   app.post("/travel/trips/:id/packing", async (c) => {

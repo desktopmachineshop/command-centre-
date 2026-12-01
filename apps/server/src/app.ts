@@ -56,7 +56,7 @@ import type { OdooLateNow, OdooStockNow } from "./odoo-digest";
 import { ShippingNotes } from "./shipping-notes";
 import { createSendcloudMcpServer, ShippingService } from "@cc/sendcloud";
 import { createOpenGymMcpServer, GymService, isPairingCode } from "@cc/opengym";
-import { createTravelExecutors, createTravelMcpServer, PgTravelStore, TravelOps } from "@cc/travel";
+import { createTravelExecutors, createTravelMcpServer, Geocoder, PgTravelStore, TravelLocator, TravelOps } from "@cc/travel";
 import { apiRoutes } from "./http/api";
 import { mediaRoutes } from "./http/social";
 import { storagePublicRoutes } from "./http/storage";
@@ -169,6 +169,9 @@ export interface Overrides {
   githubOidc?: GithubOidcVerifier;
   /** DMSid's token and key endpoints (tests use a fake provider). */
   dmsidFetch?: typeof fetch;
+  /** Travel maps' place lookups (tests use a fake Nominatim, without the one-a-second pace). */
+  geocoderFetch?: typeof fetch;
+  geocoderIntervalMs?: number;
 }
 
 /** What the claude child process may see of the server's environment: enough to run, reach the network and find its own settings. */
@@ -698,6 +701,9 @@ export function createServer(config: Config, overrides: Overrides = {}) {
   // --- end pa ---
   // travel: trips, itineraries, packing lists and templates; a trip's jobs are a section of the personal to-do list.
   const travelOps = new TravelOps(new PgTravelStore(pool, config.timezone), paStore, { timeZone: config.timezone });
+  // Maps: itinerary places are looked up in the background (Nominatim, paced and cached in Postgres).
+  const geocoder = config.geocoderUrl ? new Geocoder(travelOps.store, { baseUrl: config.geocoderUrl, fetch: overrides.geocoderFetch, minIntervalMs: overrides.geocoderIntervalMs }) : null;
+  if (geocoder) travelOps.locator = new TravelLocator(travelOps.store, geocoder, { log: (line) => console.warn(line) });
 
   // --- Voice keys: server speech providers (optional) and the video narration keys ---
   const buildVoice = (c: Config) => ({
@@ -899,6 +905,7 @@ export function createServer(config: Config, overrides: Overrides = {}) {
       travel: (caller: Caller) =>
         createTravelMcpServer({
           ops: travelOps,
+          geocoder,
           caller:
             caller.kind === "admin"
               ? { createdBy: "dave", untrustedSource: async () => null }
@@ -1124,7 +1131,7 @@ export function createServer(config: Config, overrides: Overrides = {}) {
     lexicon: () => pronunciation.lexicon(),
   };
   // --- end learning ---
-  app.route("/api", apiRoutes({ store, pipeline, actions, workers, brain, verticals, notifier, budget, digests, adminToken: config.adminToken, webhookSecret: config.webhookSecret, social: socialDeps, storage: storageDeps, auth: { service: auth, options: authHttp }, voice: { service: voiceService, conversations: voiceConversations, front: () => (overrides.voiceFront !== undefined || agentConfig.agent.runner === "claude-code" ? voiceFront : null) }, notifications, pa, travel: { ops: travelOps }, integrations, claudeSetup, codexSetup, agentModels: new AgentModelCatalog(() => agentConfig, overrides.integrationsFetch), org, desktop: desktopDeps, chatFiles, help: config.help, davinci, cards, learning: { timeZone: config.timezone, narration: learningNarration, progress: new LessonProgress(pool), listening, prep: lessonPrep } }));
+  app.route("/api", apiRoutes({ store, pipeline, actions, workers, brain, verticals, notifier, budget, digests, adminToken: config.adminToken, webhookSecret: config.webhookSecret, social: socialDeps, storage: storageDeps, auth: { service: auth, options: authHttp }, voice: { service: voiceService, conversations: voiceConversations, front: () => (overrides.voiceFront !== undefined || agentConfig.agent.runner === "claude-code" ? voiceFront : null) }, notifications, pa, travel: { ops: travelOps, mapsOn: !!geocoder }, integrations, claudeSetup, codexSetup, agentModels: new AgentModelCatalog(() => agentConfig, overrides.integrationsFetch), org, desktop: desktopDeps, chatFiles, help: config.help, davinci, cards, learning: { timeZone: config.timezone, narration: learningNarration, progress: new LessonProgress(pool), listening, prep: lessonPrep } }));
   app.route(
     "/mcp",
     mcpRoutes({
@@ -1284,6 +1291,7 @@ export function createServer(config: Config, overrides: Overrides = {}) {
       await storage.init(); // storage: index media from before the index, load the cache
       void tidyStorageOnce().catch((err) => console.error("[storage] reorganising by vertical failed (retried at the next start):", err)); // storage: by vertical
       storageServing = true; // storage: from here a backend switch waits for a restart
+      void travelOps.locator?.locate(); // travel: places added while lookups were off or failing
       if (queue instanceof PgBossTaskQueue) await queue.start();
       await queue.work((taskId) => pipeline.runTask(taskId));
       // Tasks committed just before a crash but never enqueued.

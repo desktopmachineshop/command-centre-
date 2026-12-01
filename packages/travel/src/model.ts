@@ -16,6 +16,8 @@ export type TemplateKind = (typeof TEMPLATE_KINDS)[number];
 
 export type CreatedBy = "dave" | "agent";
 
+export type GeoState = "set" | "found" | "missing";
+
 export interface Trip {
   id: string;
   title: string;
@@ -59,6 +61,14 @@ export interface TripItem {
   day: string | null;
   place: string | null;
   toPlace: string | null;
+  /** Where `place` is on the map, once known. */
+  placeLat: number | null;
+  placeLng: number | null;
+  /** set (given), found (geocoded), missing (looked up, not found), or null (not looked up yet). */
+  placeGeo: GeoState | null;
+  toLat: number | null;
+  toLng: number | null;
+  toGeo: GeoState | null;
   bookingRef: string | null;
   provider: string | null;
   cost: number | null;

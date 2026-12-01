@@ -62,7 +62,9 @@ The repo (`desktopmachineshop/command-centre-`, branch `ccr-fa6f7f74-51z3o9`) is
   lists and the re-usable packing and task templates, in Postgres, exposed as the `travel` MCP
   server (Personal area). A trip's jobs are a section of the personal to-do list (`@cc/pa`), so
   they get reminders and show on Today. Writes from a task started by outside input become
-  `travel.*` proposals. See docs/plans/travel-and-holidays.md.
+  `travel.*` proposals. Places on itinerary items are geocoded in the background on Nominatim
+  (paced, cached in `places`) for the trip map (MapLibre with OpenFreeMap tiles, in the browser).
+  See docs/plans/travel-and-holidays.md.
 - `mcp/odoo`: Odoo JSON-RPC MCP server.
   - Read tools: products, stock, orders, customers, helpdesk/chatter, website/blog posts for both the DMS and 3dpandme sites.
   - Draft-write tools: draft replies, notes, quotes.

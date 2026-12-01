@@ -4103,6 +4103,96 @@ a.card.trip-card:hover {
 .travel-form textarea {
   width: 100%;
 }
+/* Trip map (pages/TripMap.tsx) */
+.trip-map-tab {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-3);
+}
+.trip-map-days {
+  gap: var(--sp-1);
+}
+.trip-map-days button {
+  border-radius: var(--r-full);
+  gap: 6px;
+}
+.trip-map-days button.is-on {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+  color: var(--text);
+}
+.day-dot {
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  flex: none;
+}
+.trip-map {
+  position: relative;
+  border: 1px solid var(--border);
+  border-radius: var(--r-lg);
+  overflow: hidden;
+  box-shadow: var(--shadow-1);
+}
+.trip-map-canvas {
+  height: min(62vh, 560px);
+  min-height: 320px;
+}
+.trip-map.pinning {
+  outline: 2px solid var(--accent);
+}
+.trip-map-hint {
+  position: absolute;
+  left: var(--sp-3);
+  right: var(--sp-3);
+  top: var(--sp-3);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--sp-3);
+  padding: var(--sp-2) var(--sp-3);
+  border-radius: var(--r-md);
+  background: var(--surface);
+  box-shadow: var(--shadow-2, var(--shadow-1));
+  font-size: var(--fs-sm);
+  font-weight: 600;
+}
+button.map-pin {
+  width: 26px;
+  height: 26px;
+  min-height: 0;
+  padding: 0;
+  border-radius: 50%;
+  border: 2px solid #fff;
+  color: #fff;
+  font-size: 12px;
+  font-weight: 700;
+  box-shadow: 0 1px 4px rgb(0 0 0 / 35%);
+  cursor: pointer;
+}
+button.map-pin.arrive {
+  border-radius: 6px;
+}
+button.map-pin:hover:not(:disabled) {
+  filter: brightness(1.1);
+}
+.map-popup {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  color: #1a1d24;
+}
+.map-popup .muted {
+  color: #586174;
+}
+.maplibregl-popup-content {
+  border-radius: var(--r-md);
+  padding: 10px 12px;
+}
+.trip-map-actions {
+  gap: var(--sp-2);
+  align-items: center;
+}
 /* --- end travel --- */
 
 /* Pages that build their own title row (Today, Notifications, settings) look like PageHead. */

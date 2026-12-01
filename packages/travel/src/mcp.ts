@@ -2,6 +2,7 @@ import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { formatUkDate } from "@cc/pa";
 import { z } from "zod";
 import { runTravelAction, TRAVEL_ACTIONS, type TravelActionType } from "./actions";
+import { distanceKm, type Geocoder, mapPoints } from "./geo";
 import { itineraryText, type PackingItem, tripLine, tripNights } from "./model";
 import type { TravelOps } from "./ops";
 import { TravelInputError } from "./store";
@@ -17,6 +18,8 @@ export interface TravelCaller {
 export interface TravelMcpDeps {
   ops: TravelOps;
   caller: TravelCaller;
+  /** Place lookups (OpenStreetMap), for find_place; null when maps are off. */
+  geocoder?: Geocoder | null;
   /** Files a proposal (the server's ActionService). */
   propose: (p: { vertical: string; taskId: string | null; actionType: string; summary: string; payload: Record<string, unknown> }) => Promise<{ id: string; status: string }>;
 }
@@ -142,6 +145,56 @@ export function createTravelMcpServer(deps: TravelMcpDeps): McpServer {
         }
       }
       return text(out.join("\n"));
+    },
+  );
+
+  server.registerTool(
+    "trip_map",
+    {
+      description:
+        "Where a trip's itinerary is on the map: located places by day in order, with straight-line distances between them, and the places not found yet (fix those by giving coordinates with update_trip_item).",
+      inputSchema: { tripId: z.string() },
+    },
+    async ({ tripId }) => {
+      const trip = await store.getTrip(tripId);
+      if (!trip) return fail("No trip with that id (list_trips).");
+      const items = await store.listItems(tripId);
+      const pts = mapPoints(items);
+      const out: string[] = [];
+      let day: string | null | undefined;
+      let prev: (typeof pts)[number] | null = null;
+      for (const p of pts) {
+        if (p.day !== day) {
+          day = p.day;
+          prev = null;
+          out.push(`${day ?? "No date"}:`);
+        }
+        const km = prev ? ` (${distanceKm(prev, p).toFixed(1)} km from the last)` : "";
+        out.push(`- ${p.time ? `${p.time} ` : ""}${p.end === "to" ? "arrive " : ""}${p.title}: ${p.label} [${p.lat.toFixed(5)}, ${p.lng.toFixed(5)}]${km}`);
+        prev = p;
+      }
+      const waiting = items.filter((i) => (i.place && !i.placeGeo) || (i.toPlace && !i.toGeo));
+      const missing = items.flatMap((i) => [i.placeGeo === "missing" ? `${i.title}: "${i.place}"` : null, i.toGeo === "missing" ? `${i.title}: "${i.toPlace}"` : null]).filter(Boolean);
+      if (waiting.length) out.push(`Still being looked up: ${waiting.map((i) => i.title).join(", ")}.`);
+      if (missing.length) out.push(`Not found on the map (give a fuller address, or coordinates): ${missing.join("; ")} (ids: ${items.filter((i) => i.placeGeo === "missing" || i.toGeo === "missing").map((i) => i.id).join(", ")}).`);
+      return text(out.join("\n") || "Nothing on this trip has a place yet.");
+    },
+  );
+
+  server.registerTool(
+    "find_place",
+    {
+      description: "Look a place up on OpenStreetMap: its full name and coordinates. Results are cached; lookups are slow (one a second), so don't loop over many.",
+      inputSchema: { query: z.string().trim().min(2).max(300).describe('An address, a venue with its town ("Rossio station, Lisbon"), or an airport code') },
+    },
+    async ({ query }) => {
+      if (!deps.geocoder) return fail("Place lookups are off on this server.");
+      try {
+        const hit = await deps.geocoder.lookup(query);
+        return text(hit ? `${hit.name} [${hit.lat.toFixed(5)}, ${hit.lng.toFixed(5)}]` : `Nothing found for "${query}".`);
+      } catch (err) {
+        return fail((err as Error).message);
+      }
     },
   );
 
