@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { applyLexicon, estimateMarks, lessonScript, narrationPieces, partAt, PAUSES, parseLexicon, pronounce, standardNumbers, ukLetters } from "../src/lesson";
+import { applyLexicon, estimateMarks, lessonScript, narrationPieces, partAt, PAUSES, parseLexicon, pronounce, spokenDates, spokenYears, standardNumbers, yearWords } from "../src/lesson";
 
 describe("lessons as speech", () => {
   it("reads the pronunciation note, skipping what's still to check", () => {
@@ -32,11 +32,51 @@ describe("lessons as speech", () => {
     expect(standardNumbers("It cost 61131 pounds; ISO 9001 stays.")).toBe("It cost 61131 pounds; ISO 9001 stays.");
   });
 
-  it("says a lone Z the UK way, and pronounces in one step for any spoken text", () => {
-    expect(ukLetters("Home the Z axis, then X, Y and Z. Gen Z and XYZ stay.")).toBe("Home the zed axis, then X, Y and zed. Gen zed and XYZ stay.");
-    expect(ukLetters("Z-axis")).toBe("zed-axis");
+  it("says a year the way people do", () => {
+    expect([1992, 1905, 1900, 1066, 2000, 2008, 2010, 2026].map(yearWords)).toEqual([
+      "nineteen ninety-two",
+      "nineteen oh five",
+      "nineteen hundred",
+      "ten sixty-six",
+      "two thousand",
+      "two thousand and eight",
+      "twenty ten",
+      "twenty twenty-six",
+    ]);
+  });
+
+  it("reads numbers as years where the text says it's a date, and leaves amounts alone", () => {
+    const said = (t: string) => spokenYears(t);
+    expect(said("Founded in 1992, it was sold on 23 November 2008 and again in March 2019.")).toBe(
+      "Founded in nineteen ninety-two, it was sold on 23 November two thousand and eight and again in March twenty nineteen.",
+    );
+    expect(said("Published November 23, 1992. See Smith (1987).")).toBe("Published November 23, nineteen ninety-two. See Smith (nineteen eighty-seven).");
+    expect(said("Since 2015, and by the early 1960s, from 1939–1945, the 1990–95 boom, between 1914 and 1918.")).toBe(
+      "Since twenty fifteen, and by the early nineteen sixties, from nineteen thirty-nine to nineteen forty-five, the nineteen ninety to ninety-five boom, between nineteen fourteen and nineteen eighteen.",
+    );
+    // Amounts, speeds, money and plain counts stay numbers.
+    for (const t of ["It runs by 2000 rpm.", "Cut in 1500 mm lengths.", "From 1500 to 1600 rpm.", "It costs £1992.", "We sold 1992 units.", "A 1,992 total.", "Rated 1200 W in 1200 units.", "ISO 9001 applies.", "There were 1992 entries.", "1990 and 95 people"])
+      expect(said(t)).toBe(t);
+  });
+
+  it("reads dates in figures as dates, day first", () => {
+    const said = (t: string) => pronounce(t);
+    expect(said("Born 14/03/1992, moved 1/2/2008.")).toBe("Born the fourteenth of March nineteen ninety-two, moved the first of February two thousand and eight.");
+    expect(said("Due 14-03-2026 or 14.03.2026; logged 2026-03-14.")).toBe(
+      "Due the fourteenth of March twenty twenty-six or the fourteenth of March twenty twenty-six; logged the fourteenth of March twenty twenty-six.",
+    );
+    expect(said("Signed 03/14/1992 (month first: no 14th month).")).toBe("Signed the fourteenth of March nineteen ninety-two (month first: no 14th month).");
+    expect(said("On 14/3/92.")).toBe("On the fourteenth of March ninety-two.");
+    expect(said("On 14th March 1992 and 3 May, then March 14, 1992.")).toBe(
+      "On the fourteenth of March nineteen ninety-two and the third of May, then March the fourteenth, nineteen ninety-two.",
+    );
+    // Not dates: impossible days or months, versions, fractions, amounts.
+    for (const t of ["Ratio 32/13/2020 is odd.", "Version 1.2.20 shipped.", "Use 3/4 of it.", "Set 14/03 aside.", "March 5 mm.", "May 2 people come?"]) expect(spokenDates(t)).toBe(t);
+  });
+
+  it("pronounces in one step for any spoken text, leaving letter names to the voice", () => {
     expect(pronounce("The EtherCAT drive on the Z axis meets IEC 61508.", new Map([["EtherCAT", "Ether-cat"]]))).toBe(
-      "The Ether-cat drive on the zed axis meets IEC sixty-one five oh eight.",
+      "The Ether-cat drive on the Z axis meets IEC sixty-one five oh eight.",
     );
     expect(pronounce("Nothing to change here.")).toBe("Nothing to change here.");
   });

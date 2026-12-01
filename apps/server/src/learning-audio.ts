@@ -31,7 +31,7 @@ export const DEFAULT_NARRATOR = "kokoro:bf_emma";
 export const NARRATION_SPEED = 0.95;
 /** How keyed voices that take a style (OpenAI gpt-4o-mini-tts) should read. */
 export const NARRATOR_STYLE =
-  "You are a university lecturer delivering a lecture to an experienced British engineer. Speak with a natural Southern British English accent and British pronunciations (zed, not zee). Measured, assured and engaging, like a good Royal Institution lecturer: clear rises and falls, emphasis on the key term of each sentence, a pause after each new idea, and a slightly slower, deliberate pace for definitions. Never rushed, never sing-song, never chatty.";
+  "You are a university lecturer delivering a lecture to an experienced engineer. Measured, assured and engaging, like a good Royal Institution lecturer: clear rises and falls, emphasis on the key term of each sentence, a pause after each new idea, and a slightly slower, deliberate pace for definitions. Never rushed, never sing-song, never chatty.";
 
 export const PRONUNCIATION_TEMPLATE = `# Pronunciation
 
@@ -39,9 +39,9 @@ How the lesson narrator says words it would otherwise get wrong. One per line,
 \`- Term: how to say it\` (spell it the way it sounds; spaces between letters spell an acronym
 out). Terms with capitals match exactly; all-lower-case ones match any case. Standards' numbers
 are read the way engineers say them ("IEC 61131-3" as "sixty-one one thirty-one, part 3") without
-an entry, and a Z on its own is "zed" (the Z axis). Respell the British way: this list is used for
-everything the app says aloud, lessons and Converse alike. Only add what the voice gets wrong: a respelling can make a word it already says well
-worse ("Beckhoff" is fine as it is). The coach adds new
+an entry. Accent and letter names are the voice's own. This list is used for everything the app says
+aloud, lessons and Converse alike. Only names, acronyms and jargon the voice gets wrong: never an
+ordinary dictionary word ("agent" is fine as it is), and not a name it already says well ("Beckhoff"). The coach adds new
 terms as it writes lessons. "To check" lists what the narrator's listen-back flagged: fix the
 spelling here (or move it up) and the next recording uses it. "Heard fine" lists words the
 listen-back flagged that the voice says perfectly well (the recogniser misheard them): they
@@ -82,8 +82,6 @@ aren't flagged again.
 - MCP: M C P
 - GPU: G P U
 - AI: A I
-- XYZ: X Y zed
-- ZDR: zed D R
 - NdFeB: neodymium iron boron
 - WC-Co: tungsten carbide cobalt
 - µm: micrometres
@@ -207,11 +205,11 @@ export function unknownAcronyms(text: string, lexicon: Lexicon): string[] {
   return [...new Set([...text.matchAll(/(?<![\w-])([A-Z][A-Z0-9]{1,5})s?(?![\w-])/g)].map((m) => m[1]!))].filter((a) => !lexicon.has(a) && /[A-Z].*[A-Z]|[A-Z]\d/.test(a));
 }
 
-/** The acronyms spelled out letter by letter, the British way ("OPC" → "O P C", "ZDR" → "zed D R"). Pure. */
+/** The acronyms spelled out letter by letter ("OPC" → "O P C"). Pure. */
 export function spellOut(text: string, acronyms: string[]): string {
   let out = text;
   for (const a of acronyms)
-    out = out.replace(new RegExp(`(?<![\\w-])${a}(s?)(?![\\w-])`, "g"), (_m, s: string) => `${a.replace(/[A-Z]/g, "$& ").trim().replace(/\bZ\b/g, "zed")}${s}`);
+    out = out.replace(new RegExp(`(?<![\\w-])${a}(s?)(?![\\w-])`, "g"), (_m, s: string) => `${a.replace(/[A-Z]/g, "$& ").trim()}${s}`);
   return out;
 }
 
@@ -345,9 +343,12 @@ export interface LessonAudio {
    */
   marks?: number[];
   recorded: string;
-  /** Sentences checked by ear, and those that still sounded off. */
+  /**
+   * Sentences checked by ear, and those that still sounded off: `missing` is every word not heard,
+   * `terms` the names, acronyms and jargon among them (the only ones a respelling can help).
+   */
   checked: number;
-  flagged: { text: string; missing: string[]; heard: string }[];
+  flagged: { text: string; missing: string[]; terms?: string[]; heard: string }[];
 }
 
 export interface NarrationDeps {
@@ -446,7 +447,7 @@ export async function recordLesson(deps: NarrationDeps, path: string, onProgress
       // Words the coach has confirmed the voice says well aren't flagged again.
       const missing = result.missing.filter((w) => !heardFine.has(w));
       const terms = result.terms.filter((w) => !heardFine.has(w));
-      if (missing.length && (terms.length || result.score < HEARD_THRESHOLD)) flagged.push({ text: piece.text, missing, heard });
+      if (missing.length && (terms.length || result.score < HEARD_THRESHOLD)) flagged.push({ text: piece.text, missing, terms, heard });
     }
     if (!seen.has(piece.part)) {
       seen.add(piece.part);
@@ -479,7 +480,9 @@ export async function recordLesson(deps: NarrationDeps, path: string, onProgress
   if (previous && previous.id !== audio.id) await deps.storage.delete(previous.id).catch(() => {});
 
   if (flagged.length) {
-    const terms = [...new Set(flagged.flatMap((f) => f.missing))].slice(0, 20).map((term) => ({ term, where: `sounded off in "${title}" (${slug.slice(0, 10)})` }));
+    // Only names, acronyms and jargon: an ordinary word the recogniser missed is said fine, and
+    // respelling it ("agent" as "eye-gent") only makes it worse.
+    const terms = [...new Set(flagged.flatMap((f) => f.terms ?? []))].slice(0, 20).map((term) => ({ term, where: `sounded off in "${title}" (${slug.slice(0, 10)})` }));
     const lex: { frontmatter: Frontmatter; body: string } = (await deps.brain.read(PRONUNCIATION_PATH).catch(() => null)) ?? { frontmatter: { type: "playbook", vertical: "personal" }, body: PRONUNCIATION_TEMPLATE };
     const { updated: _lu, ...lfm } = lex.frontmatter;
     await deps.brain.write(PRONUNCIATION_PATH, { frontmatter: lfm, body: addToCheck(lex.body, terms) }, { author: "system", message: "learning: words to check" }).catch(() => {});

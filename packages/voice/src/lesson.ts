@@ -100,21 +100,109 @@ export function standardNumbers(text: string): string {
   });
 }
 
+/** A year the way people say it: "nineteen ninety-two", "nineteen oh five", "two thousand and eight", "twenty twenty-six". */
+export function yearWords(y: number): string {
+  if (y === 2000) return "two thousand";
+  if (y > 2000 && y < 2010) return `two thousand and ${ONES[y - 2000]}`;
+  const hi = pair(String(Math.floor(y / 100)));
+  const lo = y % 100;
+  return lo === 0 ? `${hi} hundred` : `${hi} ${pair(String(lo).padStart(2, "0"))}`;
+}
+
+/** "nineteen ninety" → "nineteen nineties", "nineteen hundred" → "nineteen hundreds". */
+const plural = (words: string) => words.replace(/(\w+)$/, (w) => (w.endsWith("y") ? `${w.slice(0, -1)}ies` : `${w}s`));
+
+const MONTH = "January|February|March|April|May|June|July|August|September|October|November|December|Jan|Feb|Mar|Apr|Jun|Jul|Aug|Sept?|Oct|Nov|Dec";
+/** Words that, just before a four-digit number, say it's a year ("in 1992", "since 2008", "May 1945"). */
+const YEAR_CUE = new RegExp(
+  `(?:\\b(?:${MONTH})\\.?(?: \\d{1,2}(?:st|nd|rd|th)?,?| the [a-z]+(?:-[a-z]+)?,?)?|\\b(?:in|since|by|from|until|till|during|before|after|around|circa|c\\.|ca\\.|early|mid|late|year|summer|winter|spring|autumn|of the year)|\\b\\d{1,2}(?:st|nd|rd|th)? (?:${MONTH})\\.?|\\()\\s*$`,
+  "i",
+);
+/** What, just after a number, makes it a quantity, not a year ("by 2000 rpm", "in 1500 mm"). */
+const QUANTITY_AFTER = /^\s*(?:%|°|(?:mm|cm|km|m|kg|g|mg|t|rpm|kW|MW|W|kV|V|mA|A|Hz|kHz|MHz|GHz|ms|µs|µm|nm|Nm|N|bar|psi|lb|lbs|ft|kWh|MWh|GB|MB|TB|px)\b|(?:units?|people|staff|employees|words|hours?|minutes?|seconds?|days?|metres?|meters?|pounds?|dollars?|euros?|times|pieces|parts|rows|lines|steps|items|users|customers|tonnes?|tons?|miles?|feet|cycles|revolutions)\b)/;
+const CENTURY_DECADE = "(?:1[1-9]|20)\\d";
+const YEAR = `${CENTURY_DECADE}\\d`;
+const NUM_EDGE_BEFORE = "(?<![\\d,.£$€#/-])";
+const NUM_EDGE_AFTER = "(?![\\d]|[.,]\\d)";
+
 /**
- * UK English for anything spoken: the letter Z on its own is "zed" ("the Z axis", "X, Y and Z").
- * Acronyms that contain it go in the pronunciation list ("XYZ: X Y zed"). Pure.
+ * Years read as years when the text says it's a date: "in 1992" is "in nineteen ninety-two", not
+ * "one thousand nine hundred and ninety-two". A year counts when a date word comes before it (a
+ * month, "in", "since", "by", "until", "early", a bracket as in "Smith (1992)"), when it is one end
+ * of a span ("1990–1995", "1990–95", "between 1990 and 1995"), or as a decade ("the 1990s").
+ * A number followed by a unit or count ("by 2000 rpm", "in 1500 units") is left alone. Pure.
  */
-export function ukLetters(text: string): string {
-  return text.replace(/\bZ\b/g, "zed");
+export function spokenYears(text: string): string {
+  let out = text.replace(new RegExp(`${NUM_EDGE_BEFORE}\\b(${CENTURY_DECADE})0'?s\\b`, "g"), (_m, d: string) => plural(yearWords(Number(`${d}0`))));
+  // Spans: both ends are years when the second follows the first within two centuries.
+  out = out.replace(
+    new RegExp(`${NUM_EDGE_BEFORE}\\b(${YEAR})(\\s*[–—-]\\s*|\\s+(?:to|and|until|till)\\s+)(${YEAR}|\\d\\d)${NUM_EDGE_AFTER}\\b`, "g"),
+    (m, a: string, sep: string, b: string, at: number, all: string) => {
+      // "1990-95" is a span; "1990 and 95 people" isn't. Nor is "1500 to 1600 rpm".
+      if (b.length === 2 && !/[–—-]/.test(sep)) return m;
+      if (QUANTITY_AFTER.test(all.slice(at + m.length, at + m.length + 20))) return m;
+      const from = Number(a);
+      const to = b.length === 2 ? Math.floor(from / 100) * 100 + Number(b) : Number(b);
+      if (to <= from || to - from > 200) return m;
+      const joint = /[–—-]/.test(sep) ? " to " : sep;
+      return `${yearWords(from)}${joint}${b.length === 2 ? pair(b) : yearWords(to)}`;
+    },
+  );
+  return out.replace(new RegExp(`${NUM_EDGE_BEFORE}\\b(${YEAR})${NUM_EDGE_AFTER}\\b`, "g"), (m, y: string, at: number, all: string) => {
+    if (!YEAR_CUE.test(all.slice(Math.max(0, at - 40), at))) return m;
+    // The unit may come after the other end of a range ("from 1500 to 1600 rpm").
+    const after = all.slice(at + m.length, at + m.length + 30).replace(/^\s*(?:[–—-]|to|and|until|till)\s*\d[\d,.]*/, "");
+    if (QUANTITY_AFTER.test(after)) return m;
+    return yearWords(Number(y));
+  });
+}
+
+const MONTHS = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
+const ORDINALS = ["", "first", "second", "third", "fourth", "fifth", "sixth", "seventh", "eighth", "ninth", "tenth", "eleventh", "twelfth", "thirteenth", "fourteenth", "fifteenth", "sixteenth", "seventeenth", "eighteenth", "nineteenth", "twentieth", "twenty-first", "twenty-second", "twenty-third", "twenty-fourth", "twenty-fifth", "twenty-sixth", "twenty-seventh", "twenty-eighth", "twenty-ninth", "thirtieth", "thirty-first"];
+const FULL_MONTH = "January|February|March|April|May|June|July|August|September|October|November|December";
+const monthIndex = (name: string) => MONTHS.findIndex((m) => m.slice(0, 3).toLowerCase() === name.slice(0, 3).toLowerCase());
+
+/** A date as it's said: "the fourteenth of March nineteen ninety-two". */
+const sayDate = (day: number, month: number, year?: string) =>
+  `the ${ORDINALS[day]} of ${MONTHS[month - 1]}${year ? ` ${year.length === 2 ? pair(year) : yearWords(Number(year))}` : ""}`;
+
+/**
+ * Dates written in figures read as dates: "14/03/1992" (also 14-03-1992, 14.03.1992, 14/3/92) is
+ * "the fourteenth of March nineteen ninety-two", day first the UK way unless only month-first makes
+ * sense (03/14/1992); "1992-03-14" likewise. Day-and-month names are said the same way: "14 March"
+ * and "14th March" as "the fourteenth of March", "March 14" as "March the fourteenth". Anything that
+ * isn't a real day and month is left alone. Pure.
+ */
+export function spokenDates(text: string): string {
+  let out = text.replace(/(?<![\d/.-])(\d{4})-(\d{2})-(\d{2})(?![\d/-]|\.\d)/g, (m, y: string, mo: string, d: string) => {
+    const [day, month] = [Number(d), Number(mo)];
+    return day >= 1 && day <= 31 && month >= 1 && month <= 12 && /^(1[1-9]|20)/.test(y) ? sayDate(day, month, y) : m;
+  });
+  out = out.replace(/(?<![\d/.-])(\d{1,2})([/.-])(\d{1,2})\2(\d{4}|\d{2})(?![\d/-]|\.\d)/g, (m, a: string, sep: string, b: string, y: string) => {
+    // Two-digit years only with slashes: "1.2.20" is more likely a version than a date.
+    if (y.length === 2 && sep !== "/") return m;
+    let [day, month] = [Number(a), Number(b)];
+    if (month > 12 && day <= 12) [day, month] = [month, day];
+    return day >= 1 && day <= 31 && month >= 1 && month <= 12 ? sayDate(day, month, y) : m;
+  });
+  out = out.replace(new RegExp(`(?<![\\d/.-])\\b(?:the )?(\\d{1,2})(?:st|nd|rd|th)?(?: of)? (${FULL_MONTH}|Jan|Feb|Mar|Apr|Jun|Jul|Aug|Sept?|Oct|Nov|Dec)\\b\\.?`, "g"), (m, d: string, mo: string) => {
+    const day = Number(d);
+    return day >= 1 && day <= 31 ? sayDate(day, monthIndex(mo) + 1) : m;
+  });
+  return out.replace(new RegExp(`\\b(${FULL_MONTH}|Jan|Feb|Mar|Apr|Jun|Jul|Aug|Sept?|Oct|Nov|Dec)\\.? (?:the )?(\\d{1,2})(?:st|nd|rd|th)?\\b(?![\\d:.]\\d| ?(?:%|[a-zA-Zµ]))`, "g"), (m, mo: string, d: string) => {
+    const day = Number(d);
+    return day >= 1 && day <= 31 ? `${MONTHS[monthIndex(mo)]} the ${ORDINALS[day]}` : m;
+  });
 }
 
 /**
  * Everything the voice should say differently from how it's written, in one step: the
- * pronunciation list (Learning's learning/pronunciation.md), standards' numbers, then UK letter
- * names. Used for lessons, Converse replies and anything else read aloud. Pure.
+ * pronunciation list (Learning's learning/pronunciation.md), standards' numbers, dates, then years.
+ * Accent and letter names ("zed" or "zee") are the voice's own. Used for lessons, Converse replies
+ * and anything else read aloud. Pure.
  */
 export function pronounce(text: string, lexicon?: Lexicon): string {
-  return ukLetters(standardNumbers(applyLexicon(text, lexicon)));
+  return spokenYears(spokenDates(standardNumbers(applyLexicon(text, lexicon))));
 }
 
 /**
