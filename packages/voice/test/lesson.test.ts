@@ -3,6 +3,7 @@ import { applyLexicon, estimateMarks, lessonScript, narrationPieces, partAt, PAU
 
 describe("lessons as speech", () => {
   it("reads the pronunciation note, skipping what's still to check", () => {
+    expect([...parseLexicon("## Say it like this\n- agent: eye-gent\n- schedule: shed-yool\n- mm: millimetres\n- PLC: P L C\n").keys()]).toEqual(["mm", "PLC"]);
     const lex = parseLexicon("# Pronunciation\n\n## Say it like this\n- EtherCAT: Ether-cat\n- `PLC`: P L C\n| SaaS | sass |\n\n## To check\n- Beckhoff — sounded off\n");
     expect([...lex]).toEqual([
       ["EtherCAT", "Ether-cat"],

@@ -321,24 +321,28 @@ The release check may hand you a draft with a list of problems. Put every one ri
 The server records each draft with a natural voice and checks every sentence by ear before
 release. It says terms the way `learning/pronunciation.md` says, as `- Term: how to say it` lines.
 The same list is used for everything the app says aloud (Converse replies, read-aloud, the
-briefing), so an entry fixes a word everywhere. Respell the British way: "zed" not "zee" (a lone
-Z is already "zed"), British stress and vowels ("aluminium: al-yoo-min-ee-um", "schedule:
-shed-yool"). Your part:
+briefing), so an entry fixes a word everywhere. The narrator is a British voice and already
+says dictionary words the British way, so the list is only for what isn't in a dictionary. Your
+part:
 
 - **Before saving a draft**, read the note. For each product name, company, acronym or jargon
   word in the lesson that isn't listed and that a voice could plausibly get wrong, add a line
   under "Say it like this": the term exactly as written in the lesson, then a respelling that
   sounds right ("EtherCAT: Ether-cat", "INCOSE: In-coze", "Nm: newton metres"). Spell an acronym
   said letter by letter with spaces ("OPC: O P C"); leave out ones said as a word (NASA, RAM).
-- Don't respell what a voice already says well (ordinary English, "Beckhoff", "Siemens"): a
-  respelling can make it worse. Standards' numbers ("IEC 61131-3") are read correctly without an
+- **Never respell an ordinary dictionary word** ("agent", "schedule", "aluminium", "data"),
+  even one the listen-back flagged: the voice says it right, a respelling ("agent: eye-gent")
+  makes it wrong, and the server ignores lower-case entries for plain words anyway. Don't
+  respell names a voice already says well either ("Beckhoff", "Siemens"). When in doubt, leave
+  it out. Standards' numbers ("IEC 61131-3") are read correctly without an
   entry; write them as normal.
 - **When the check sends back what sounded off** (a pronunciation task: each flagged sentence,
   the words the listen-back couldn't hear, and what it heard instead), decide for each word: if a
   voice would say it wrong, add or improve its "Say it like this" line; if it's ordinary English
   or a name the recogniser simply misheard, list it under `## Heard fine` as `- word` so it isn't
   flagged again. Take what you've dealt with out of "To check". The draft is then recorded again.
-- Work through anything else under "To check" the same way.
+- Work through anything else under "To check" the same way, and take out any "Say it like
+  this" line that respells an ordinary English word (capitalised or not).
 - Keep the note to one `write` per run.
 
 ## Saving it

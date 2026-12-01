@@ -253,10 +253,10 @@ describe("the release desk", () => {
     expect((await t.store.get(PATH))!.stage).toBe("recording");
 
     t.tick(60_000);
-    t.recorded(PATH, [{ text: "TwinCAT keeps time.", missing: ["twincat"], heard: "twin cut keeps time" }]);
+    t.recorded(PATH, [{ text: "TwinCAT keeps time.", missing: ["twincat"], terms: ["twincat"], heard: "twin cut keeps time" }]);
     await t.desk.sweep();
     expect((await t.store.get(PATH))!.stage).toBe("proofing");
-    expect(t.prompts.at(-1)).toContain('"TwinCAT keeps time." → heard "twin cut keeps time" (words: twincat)');
+    expect(t.prompts.at(-1)).toContain('"TwinCAT keeps time." → heard "twin cut keeps time" (terms: twincat)');
     expect(t.brain.notes.get(PATH)!.frontmatter.status).toBe("draft");
 
     // Waits for the coach, then records again.
@@ -300,7 +300,7 @@ describe("the release desk", () => {
     await t.desk.sweep();
     for (let round = 1; round <= MAX_PROOFS; round++) {
       t.tick(60_000);
-      t.recorded(PATH, [{ text: "x", missing: ["x"], heard: "y" }]);
+      t.recorded(PATH, [{ text: "X", missing: ["x"], terms: ["x"], heard: "y" }]);
       await t.desk.sweep();
       expect((await t.store.get(PATH))!).toMatchObject({ stage: "proofing", proofs: round });
       t.tasks.set(`task-${round}`, "done");
@@ -308,10 +308,22 @@ describe("the release desk", () => {
       await t.desk.sweep();
     }
     t.tick(60_000);
-    t.recorded(PATH, [{ text: "x", missing: ["x"], heard: "y" }]);
+    t.recorded(PATH, [{ text: "X", missing: ["x"], terms: ["x"], heard: "y" }]);
     await t.desk.sweep();
     expect(t.brain.notes.get(PATH)!.frontmatter.status).toBe("ready");
     expect(String(t.brain.notes.get(PATH)!.frontmatter.open_issues)).toContain("1 sentence may still sound off");
+  });
+
+  it("doesn't send ordinary words to be respelled: a draft whose only misses are plain English is released", async () => {
+    const t = setup();
+    t.brain.notes.set(PATH, lecture({ figures: FIGURES.replace("![Four drives on one cable](https://upload.wikimedia.org/four.png)", "| A | B |\n| --- | --- |\n| 1 | 2 |") }));
+    t.brain.notes.set("learning/research/x.md", { frontmatter: {}, body: research().body });
+    await t.desk.sweep();
+    t.tick(60_000);
+    t.recorded(PATH, [{ text: "An agent plans the job.", missing: ["agent"], terms: [], heard: "an aged plans the job" }]);
+    await t.desk.sweep();
+    expect(t.prompts.some((p) => p.includes("Pronunciation check"))).toBe(false);
+    expect(t.brain.notes.get(PATH)!.frontmatter.status).toBe("ready");
   });
 
   it("takes a new lesson saved as ready, without the checks, back to draft; leaves older ones be", async () => {

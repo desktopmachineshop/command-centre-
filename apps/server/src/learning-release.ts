@@ -402,7 +402,7 @@ export interface Prep {
   /** When the current recording was asked for (a recording made after it is the one to check). */
   requestedAt: string | null;
   problems: string[];
-  flagged: { text: string; missing: string[]; heard: string }[];
+  flagged: { text: string; missing: string[]; terms?: string[]; heard: string }[];
   createdAt: string;
   updatedAt: string;
 }
@@ -486,9 +486,12 @@ export function revisePrompt(path: string, problems: string[]): string {
 export function proofPrompt(path: string, title: string, flagged: Prep["flagged"]): string {
   return [
     `Pronunciation check for the draft lecture "${title}" (${path}), before it is released. Follow the career-coach skill ("Pronunciation").`,
-    "The narrator recorded it and listened back; in these sentences it couldn't hear the words marked (what the voice was given → what was heard):",
-    ...flagged.slice(0, 25).map((f) => `- "${f.text}" → heard "${f.heard}" (words: ${f.missing.join(", ")})`),
-    `For each marked word, in "${PRONUNCIATION_PATH}": if a voice would say it wrong (a name, an acronym, jargon, a unit), add or improve its line under "## Say it like this" (\`- Term: how to say it\`, the British way); if it is ordinary English the recogniser simply misheard, list it under "## Heard fine" as \`- word\`. Take what you've dealt with out of "## To check". Write the note once. Don't change the lesson: it is recorded again from the same text.`,
+    "The narrator recorded it and listened back; in these sentences it couldn't hear the terms marked (what the voice was given → what was heard):",
+    ...flagged
+      .filter((f) => f.terms?.length)
+      .slice(0, 25)
+      .map((f) => `- "${f.text}" → heard "${f.heard}" (terms: ${f.terms!.join(", ")})`),
+    `For each marked term, in "${PRONUNCIATION_PATH}": if a voice would say it wrong (a product or company name, an acronym, jargon, a unit), add or improve its line under "## Say it like this" (\`- Term: how to say it\`); otherwise list it under "## Heard fine" as \`- word\`. Never respell an ordinary dictionary word: the narrator is British and already says them right, and the recogniser mishearing one isn't the voice's fault. Take what you've dealt with out of "## To check". Write the note once. Don't change the lesson: it is recorded again from the same text.`,
     "Don't propose any action. Reply in one line: the terms you added.",
   ].join("\n");
 }
@@ -653,7 +656,9 @@ export class ReleaseDesk {
 
   /** The recording is back: release it, or have the coach fix what sounded off and record again. */
   private async listened(path: string, prep: Prep, audio: LessonAudio): Promise<void> {
-    if (audio.flagged.length && prep.proofs < MAX_PROOFS) {
+    // Only names, acronyms and jargon go back to the coach: an ordinary word the recogniser missed
+    // is said fine, and a respelling would make it worse.
+    if (audio.flagged.some((f) => f.terms?.length) && prep.proofs < MAX_PROOFS) {
       const note = await this.deps.brain.read(path);
       const title = String(note?.frontmatter.title ?? path);
       const result = await this.deps.pipeline.ingest({ source: "chat", vertical: "personal", kind: "message", title: `Lesson pronunciation: ${title}`.slice(0, 120), payload: { text: proofPrompt(path, title, audio.flagged), quiet: true } });

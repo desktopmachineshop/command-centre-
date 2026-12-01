@@ -136,17 +136,17 @@ describe.skipIf(!ffmpeg)("recording a lesson (ffmpeg)", () => {
     expect(await hasFfmpeg()).toBe(true);
     const path = "learning/lessons/2026-11-23-opc.md";
     const brain = memoryBrain({
-      [path]: "---\ntype: lesson\ntrack: robotics\nstatus: ready\n---\n\n# OPC and friends\n\n## Why this matters now\nThe PLC speaks OPC to the cloud.\n\nBeckhoff makes the controller.\n\n## Try it\nNot spoken.\n\n## Quiz\n1. What is OPC?\n   **Answer:** A standard.\n",
+      [path]: "---\ntype: lesson\ntrack: robotics\nstatus: ready\n---\n\n# OPC and friends\n\n## Why this matters now\nThe PLC speaks OPC to the cloud.\n\nThe controller is made by Beckhoff.\n\nAn agent plans the job.\n\n## Try it\nNot spoken.\n\n## Quiz\n1. What is OPC?\n   **Answer:** A standard.\n",
       [PRONUNCIATION_PATH]: `---\ntype: playbook\n---\n\n${PRONUNCIATION_TEMPLATE}`,
     });
     const said: string[] = [];
     const stored: { name: string; bytes: number; folder?: string }[] = [];
     const deleted: string[] = [];
-    // The listener hears acronyms only when spelled out, and never hears "Beckhoff" right.
+    // The listener hears acronyms only when spelled out, and never hears "Beckhoff" or "agent" right.
     const transcribe = async (samples: Float32Array) => {
       expect(samples.length).toBeGreaterThan(0);
       const text = said[said.length - 1]!;
-      return text.replace(/\bOPC\b/g, "opposite").replace(/Beckhoff/g, "back off");
+      return text.replace(/\bOPC\b/g, "opposite").replace(/Beckhoff/g, "back off").replace(/agent/g, "aged");
     };
     const deps = {
       brain,
@@ -174,7 +174,7 @@ describe.skipIf(!ffmpeg)("recording a lesson (ffmpeg)", () => {
 
     expect(said).toContain("The P L C speaks OPC to the cloud.");
     expect(said).toContain("The P L C speaks O P C to the cloud."); // the retake, spelled out
-    expect(said).toContain("Beckhoff makes the controller.");
+    expect(said).toContain("The controller is made by Beckhoff.");
     expect(said.join(" ")).not.toContain("Not spoken");
     expect(audio.chapters.map((c) => c.title)).toEqual(["OPC and friends", "Why this matters now", "Quiz"]);
     expect(audio.chapters[0]!.at).toBe(0);
@@ -183,7 +183,11 @@ describe.skipIf(!ffmpeg)("recording a lesson (ffmpeg)", () => {
     expect(audio.marks![0]).toBe(0);
     expect(audio.marks).toEqual([...audio.marks!].sort((a, b) => a - b));
     for (const c of audio.chapters) expect(audio.marks).toContain(c.at);
-    expect(audio.flagged.map((f) => f.missing)).toEqual([["beckhoff"]]);
+    // Both sentences are noted on the lesson, but only the name is a term worth respelling.
+    expect(audio.flagged.map((f) => [f.missing, f.terms])).toEqual([
+      [["beckhoff"], ["beckhoff"]],
+      [["agent"], []],
+    ]);
     expect(audio.seconds).toBeGreaterThan(5);
     expect(stored).toEqual([{ name: "2026-11-23-opc.mp3", bytes: expect.any(Number), folder: "audio" }]);
     // 64 kbit/s: about 8 KB a second.
@@ -192,7 +196,10 @@ describe.skipIf(!ffmpeg)("recording a lesson (ffmpeg)", () => {
 
     const saved = brain.store.get(path)!;
     expect(saved.frontmatter.audio).toMatchObject({ url: `/media/${"a".repeat(32)}.mp3`, voice: "kokoro:bf_emma", checked: progress.length });
-    expect(brain.store.get(PRONUNCIATION_PATH)!.body).toMatch(/## To check\n- beckhoff — sounded off in "OPC and friends"/);
+    const lexBody = brain.store.get(PRONUNCIATION_PATH)!.body;
+    expect(lexBody).toMatch(/## To check\n- beckhoff — sounded off in "OPC and friends"/);
+    // An ordinary word the recogniser missed isn't sent to be respelled.
+    expect(lexBody).not.toMatch(/- agent/);
 
     // Recording again replaces the earlier file.
     await recordLesson({ ...deps, storage: { ...deps.storage, put: async () => ({ id: `${"b".repeat(32)}.mp3` }) as never } } as never, path);
