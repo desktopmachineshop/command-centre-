@@ -13,7 +13,8 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 const CHROMIUM = process.env.PW_CHROMIUM ?? "/opt/pw-browsers/chromium";
 const SHOTS = process.env.TODAY_SHOTS; // a folder for screenshots, when set
 
-const DAY = "2026-11-30";
+/** The page's day is today in London, so "Due today" reads as it would for Dave. */
+const DAY = new Intl.DateTimeFormat("en-CA", { timeZone: "Europe/London" }).format(new Date());
 const now = new Date().toISOString();
 const item = (id: string, text: string, vertical: string, listId: string | null, listName: string | null, extra: Record<string, unknown> = {}) => ({
   id, text, vertical, listId, listName, done: false, doneAt: null, position: 0, dueDate: null, createdBy: "dave", taskId: null, createdAt: now, updatedAt: now, reminder: null, ...extra,
@@ -217,6 +218,41 @@ describe.skipIf(!existsSync(CHROMIUM))("Today page (Playwright)", () => {
     await row(page, "Paint the shed").locator("details.menu > summary").click();
     await page.getByRole("menuitem", { name: "Due today" }).click();
     expect(await last(writes, 3)).toBe(`PATCH /pa/items/shed {"due":"${DAY}"}`);
+    await page.close();
+  }, 60_000);
+
+  it("opens a menu near the bottom of a phone screen upwards, above the tab bar", async () => {
+    const page = await browser.newPage({ viewport: { width: 390, height: 844 } });
+    await open(page);
+    const prompts: string[] = [];
+    page.on("dialog", (d) => {
+      prompts.push(d.message());
+      void d.dismiss();
+    });
+    // VAT's header just above the tab bar.
+    const head = sectionHead(page, "VAT");
+    await head.evaluate((el) => {
+      const bar = document.querySelector(".tabbar")!.getBoundingClientRect().top;
+      window.scrollBy(0, el.getBoundingClientRect().bottom - bar + 12);
+    });
+    await head.locator("details.menu > summary").click();
+    const box = await head.evaluate((el) => {
+      const pop = el.querySelector(".menu-pop")!.getBoundingClientRect();
+      return { up: el.querySelector("details.menu")!.classList.contains("up"), top: pop.top, bottom: pop.bottom, bar: document.querySelector(".tabbar")!.getBoundingClientRect().top };
+    });
+    expect(box.up).toBe(true);
+    expect(box.bottom).toBeLessThanOrEqual(box.bar);
+    expect(box.top).toBeGreaterThan(0);
+    if (SHOTS) await page.screenshot({ path: `${SHOTS}/today-menu-up-390.png` });
+    // Every entry can be reached: the last one, Delete, is above the bar too.
+    await page.getByRole("menuitem", { name: "Rename" }).click();
+    expect(prompts).toEqual(["Rename section"]);
+
+    // A menu high on the screen still opens downwards.
+    await page.evaluate(() => window.scrollTo(0, 0));
+    const first = page.locator(".todo-list > summary", { hasText: "Personal" });
+    await first.locator("details.menu > summary").click();
+    expect(await first.locator("details.menu").evaluate((el) => el.classList.contains("up"))).toBe(false);
     await page.close();
   }, 60_000);
 });

@@ -568,10 +568,48 @@ function useCloseMenus() {
   }, []);
 }
 
-/** A "⋯" menu; choosing an entry closes it. */
+/**
+ * Where a "⋯" menu opens: down when it fits between the button and the bars at the bottom of the
+ * screen, else up when there is more room above, capped to the room on that side (it then scrolls).
+ * `band` is the part of the window no fixed bar covers. Pure.
+ */
+export function menuDirection(button: { top: number; bottom: number }, popHeight: number, band: { top: number; bottom: number }): { dir: "down" | "up"; maxHeight: number } {
+  const GAP = 8;
+  const below = band.bottom - button.bottom - GAP;
+  const above = button.top - band.top - GAP;
+  if (popHeight <= below || below >= above) return { dir: "down", maxHeight: Math.max(below, 0) };
+  return { dir: "up", maxHeight: Math.max(above, 0) };
+}
+
+/** The part of the window the top bar, tab bar and lesson player leave uncovered. */
+function visibleBand(): { top: number; bottom: number } {
+  let top = 0;
+  let bottom = window.innerHeight;
+  for (const el of document.querySelectorAll<HTMLElement>(".topbar")) {
+    const r = el.getBoundingClientRect();
+    if (r.height && getComputedStyle(el).position !== "static") top = Math.max(top, r.bottom);
+  }
+  for (const el of document.querySelectorAll<HTMLElement>(".tabbar, .mini-player")) {
+    const r = el.getBoundingClientRect();
+    if (r.height && r.top < bottom && r.bottom > window.innerHeight / 2) bottom = r.top;
+  }
+  return { top, bottom };
+}
+
+/** A "⋯" menu; choosing an entry closes it. Near the bottom of the screen it opens upwards. */
 function Menu({ label, children }: { label: string; children: ReactNode }) {
+  const place = (menu: HTMLDetailsElement) => {
+    const pop = menu.querySelector<HTMLElement>(".menu-pop");
+    if (!pop) return;
+    menu.classList.remove("up");
+    pop.style.maxHeight = "";
+    if (!menu.open) return;
+    const { dir, maxHeight } = menuDirection(menu.querySelector("summary")!.getBoundingClientRect(), pop.scrollHeight, visibleBand());
+    menu.classList.toggle("up", dir === "up");
+    if (pop.scrollHeight > maxHeight) pop.style.maxHeight = `${maxHeight}px`;
+  };
   return (
-    <details className="menu" onClick={(e) => e.stopPropagation()}>
+    <details className="menu" onClick={(e) => e.stopPropagation()} onToggle={(e) => place(e.currentTarget)}>
       <summary aria-label={label} title={label}>
         ⋯
       </summary>

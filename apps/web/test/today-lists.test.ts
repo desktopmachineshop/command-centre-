@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { BusinessList, TodoSection } from "../src/api";
-import { placesOf } from "../src/pages/Today";
+import { menuDirection, placesOf } from "../src/pages/Today";
 import { type DragSource, resolveDrop } from "../src/sortable";
 
 const item = (over: Partial<Extract<DragSource, { kind: "item" }>> = {}): DragSource => ({ kind: "item", id: "a", vertical: "personal", listId: "home", index: 0, ...over });
@@ -70,5 +70,20 @@ describe("placesOf", () => {
       ["dms", "v", "VAT", 1],
       ["dms", "s", "Sales", 0],
     ]);
+  });
+});
+
+describe("menuDirection", () => {
+  // A phone: top bar to 56, tab bar and lesson player from 680.
+  const band = { top: 56, bottom: 680 };
+  it("opens down when the menu fits above the bars at the bottom", () => {
+    expect(menuDirection({ top: 200, bottom: 232 }, 180, band)).toEqual({ dir: "down", maxHeight: 440 });
+  });
+  it("opens up when the bars at the bottom would cover it", () => {
+    expect(menuDirection({ top: 600, bottom: 632 }, 180, band)).toEqual({ dir: "up", maxHeight: 536 });
+  });
+  it("takes the roomier side, capped, when it fits on neither", () => {
+    expect(menuDirection({ top: 300, bottom: 332 }, 400, { top: 56, bottom: 600 })).toEqual({ dir: "down", maxHeight: 260 });
+    expect(menuDirection({ top: 400, bottom: 432 }, 400, { top: 56, bottom: 600 })).toEqual({ dir: "up", maxHeight: 336 });
   });
 });
