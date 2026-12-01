@@ -91,7 +91,7 @@ export function Notifications({ api, feed }: { api: Api; feed: LiveFeed }) {
     <section className="notifications">
       <div className="row between">
         <h2>Notifications</h2>
-        <a href="#/notification-settings" className="small">
+        <a href="#/settings/notifications" className="small">
           Notification settings
         </a>
       </div>

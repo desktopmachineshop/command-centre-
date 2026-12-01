@@ -39,7 +39,7 @@ export function Learning({ api, feed, path }: { api: Api; feed: LiveFeed; path?:
           <Library view={view.data} />
           {view.data.narration && (
             <p className="muted small narrator-link">
-              Lessons are read by {prettyNarrator(view.data.narration.narrator)}. <a href="#/settings">Change the narrator in Settings, Voice</a>.
+              Lessons are read by {prettyNarrator(view.data.narration.narrator)}. <a href="#/settings/voice">Change the narrator in Settings, Voice</a>.
             </p>
           )}
         </>

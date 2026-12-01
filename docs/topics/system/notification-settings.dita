@@ -7,6 +7,7 @@
     <resourceid appname="command-centre" appid="notification-settings"/>
   </prolog>
   <body>
+    <p>These are in Settings, on the <uicontrol>Notifications</uicontrol> tab.</p>
     <fig id="fig-notification-settings">
       <title>Notification settings on a phone</title>
       <image href="../../screenshots/notification-settings-phone-light.png" placement="break" width="300">

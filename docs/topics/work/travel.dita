@@ -63,7 +63,7 @@
     <prolog><resourceid appname="command-centre" appid="travel.trip-documents"/></prolog>
     <body>
       <p>The trip's <uicontrol>Documents</uicontrol> tab checks everyone going against the documents on file: a passport that runs out before you're back, or under 6 months after (many countries want that much left), no driving licence on a trip with driving, a GHIC or insurance that ends mid-trip. Entry rules differ by country, so check anything flagged against the destination's official requirements.</p>
-      <p>Under <uicontrol>Bookings and tickets</uicontrol>, <uicontrol>Add files</uicontrol> keeps confirmations, tickets and boarding passes in the trip's own folder on Google Drive (made the first time, inside the trip folders location in <xref href="#settings">Travel settings</xref>). <uicontrol>Open folder in Drive</uicontrol> opens it there.</p>
+      <p>Under <uicontrol>Bookings and tickets</uicontrol>, <uicontrol>Add files</uicontrol> keeps confirmations, tickets and boarding passes in the trip's own folder on Google Drive (made the first time, inside the trip folders location set in Settings, <xref href="#settings">Travel</xref>). <uicontrol>Open folder in Drive</uicontrol> opens it there.</p>
     </body>
   </topic>
   <topic id="documents">
@@ -83,7 +83,7 @@
     <title>Travel settings</title>
     <prolog><resourceid appname="command-centre" appid="travel.settings"/></prolog>
     <body>
-      <p>The gear button on the Travel page sets where things are kept on Google Drive: <uicontrol>Documents</uicontrol> (one central folder for permanent documents) and <uicontrol>Trip folders</uicontrol> (each trip gets its own folder in here). Each can use a different Google account connected on the <xref href="../system/accounts.dita">Accounts</xref> page.</p>
+      <p>In Settings, the <uicontrol>Travel</uicontrol> tab (or the gear button on the Travel page) sets where things are kept on Google Drive: <uicontrol>Documents</uicontrol> (one central folder for permanent documents) and <uicontrol>Trip folders</uicontrol> (each trip gets its own folder in here). Each can use a different Google account connected on the <xref href="../system/accounts.dita">Accounts</xref> page.</p>
       <ul>
         <li><uicontrol>Choose a folder in Google Drive…</uicontrol> opens Google's own picker, to use a folder you already have. It's there once the Google OAuth client on the Accounts page has a Picker API key.</li>
         <li>Or type a path in My Drive, such as <userinput>Travel/Documents</userinput>, and choose <uicontrol>Use this path</uicontrol>: the folders are made if they don't exist.</li>

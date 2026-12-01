@@ -2,12 +2,27 @@ import { useEffect, useState } from "react";
 import { useInstall } from "../install";
 import { useUpdate } from "../update";
 import type { Api, Narration, VoiceConfig } from "../api";
+import type { LiveFeed } from "../live";
+import { go } from "../router";
 import { VoicePicker } from "../voice/VoicePicker";
 import { NarratorPicker } from "../learning/NarratorPicker";
 import { DriveSettings } from "../voice/drivePrefs";
 import { Icon } from "../icons";
 import { PageHead } from "../ui";
 import { Account } from "./Account";
+import { NotificationSettings } from "./NotificationSettings";
+import { TravelSettings } from "./TravelDocs";
+
+/** Settings' tabs: #/settings/<key>. The first is the default. */
+export const SETTINGS_TABS = [
+  { key: "general", label: "General" },
+  { key: "notifications", label: "Notifications" },
+  { key: "voice", label: "Voice" },
+  { key: "travel", label: "Travel" },
+  { key: "account", label: "Account" },
+] as const;
+export type SettingsTab = (typeof SETTINGS_TABS)[number]["key"];
+const isTab = (t: string | undefined): t is SettingsTab => SETTINGS_TABS.some((x) => x.key === t);
 
 function urlBase64ToUint8Array(base64: string): Uint8Array<ArrayBuffer> {
   const padded = (base64 + "=".repeat((4 - (base64.length % 4)) % 4)).replace(/-/g, "+").replace(/_/g, "/");
@@ -17,7 +32,9 @@ function urlBase64ToUint8Array(base64: string): Uint8Array<ArrayBuffer> {
   return out;
 }
 
-export function Settings({ api, onSignOut }: { api: Api; onSignOut: () => void }) {
+/** Settings, in tabs (#/settings/general, …/notifications, …/voice, …/travel, …/account). */
+export function Settings({ api, feed, onSignOut, tab }: { api: Api; feed: LiveFeed; onSignOut: () => void; tab?: string }) {
+  const current: SettingsTab = isTab(tab) ? tab : "general";
   const install = useInstall();
   const update = useUpdate();
   const [checking, setChecking] = useState<string | null>(null);
@@ -46,8 +63,17 @@ export function Settings({ api, onSignOut }: { api: Api; onSignOut: () => void }
   };
 
   return (
-    <section className="settings-grid">
+    <section className="settings-page">
       <PageHead title="Settings" />
+      <div className="row settings-tabs" role="tablist" aria-label="Settings">
+        {SETTINGS_TABS.map((t) => (
+          <button key={t.key} role="tab" aria-selected={current === t.key} className={current === t.key ? "small is-on" : "small"} onClick={() => go(`settings/${t.key}`)}>
+            {t.label}
+          </button>
+        ))}
+      </div>
+      {current === "general" && (
+        <div className="settings-grid">
       <div className="card">
         <div className="card-head">
           <Icon name="install" />
@@ -98,6 +124,37 @@ export function Settings({ api, onSignOut }: { api: Api; onSignOut: () => void }
       </div>
       <div className="card">
         <div className="card-head">
+          <Icon name="link" />
+          <h3>Accounts</h3>
+        </div>
+        <p className="muted small">AI, Odoo, email, Google and social sign-ins, managed here instead of in Railway's variables.</p>
+        <a className="button-link" href="#/accounts">
+          Manage accounts <Icon name="chevron" size={16} />
+        </a>
+      </div>
+        </div>
+      )}
+      {current === "notifications" && (
+        <>
+          <div className="settings-grid">
+      <div className="card">
+        <div className="card-head">
+          <Icon name="bell" />
+          <h3>Notifications</h3>
+        </div>
+        <p className="muted small">Get a push notification when an action needs your approval.</p>
+        <button className="primary" onClick={enablePush}>
+          Enable on this device
+        </button>
+        {status && <p className="small">{status}</p>}
+      </div>
+          </div>
+          <NotificationSettings api={api} embedded />
+        </>
+      )}
+      {current === "voice" && <div className="settings-grid">
+      <div className="card">
+        <div className="card-head">
           <Icon name="mic" />
           <h3>Voice</h3>
         </div>
@@ -117,28 +174,11 @@ export function Settings({ api, onSignOut }: { api: Api; onSignOut: () => void }
         </div>
         <DriveSettings />
       </div>
-      <div className="card">
-        <div className="card-head">
-          <Icon name="link" />
-          <h3>Accounts</h3>
-        </div>
-        <p className="muted small">AI, Odoo, email, Google and social sign-ins, managed here instead of in Railway's variables.</p>
-        <a className="button-link" href="#/accounts">
-          Manage accounts <Icon name="chevron" size={16} />
-        </a>
-      </div>
-      <div className="card">
-        <div className="card-head">
-          <Icon name="bell" />
-          <h3>Notifications</h3>
-        </div>
-        <p className="muted small">Get a push notification when an action needs your approval.</p>
-        <button className="primary" onClick={enablePush}>
-          Enable on this device
-        </button>
-        {status && <p className="small">{status}</p>}
-      </div>
-      <Account api={api} />
+</div>}
+      {current === "travel" && <TravelSettings api={api} feed={feed} embedded />}
+      {current === "account" && (
+        <div className="settings-grid">
+          <Account api={api} />
       <div className="card">
         <div className="card-head">
           <Icon name="logout" />
@@ -149,6 +189,8 @@ export function Settings({ api, onSignOut }: { api: Api; onSignOut: () => void }
           Sign out
         </button>
       </div>
+        </div>
+      )}
     </section>
   );
 }

@@ -42,7 +42,7 @@ describe.skipIf(!ready)("auth in the browser (Playwright)", () => {
   };
 
   const signOut = async (page: Page) => {
-    await page.goto(`${net.url}/#/settings`);
+    await page.goto(`${net.url}/#/settings/account`);
     await page.getByRole("button", { name: "Sign out", exact: true }).click();
     await page.getByRole("button", { name: "Sign in" }).waitFor();
   };
@@ -86,7 +86,7 @@ describe.skipIf(!ready)("auth in the browser (Playwright)", () => {
     await signedIn(page);
 
     // Settings shows this device.
-    await page.goto(`${net.url}/#/settings`);
+    await page.goto(`${net.url}/#/settings/account`);
     await page.getByText("this device", { exact: true }).waitFor();
     await context.close();
   });
@@ -100,7 +100,7 @@ describe.skipIf(!ready)("auth in the browser (Playwright)", () => {
     await page.getByRole("button", { name: "Sign in" }).click();
     await signedIn(page);
 
-    await page.goto(`${net.url}/#/settings`);
+    await page.goto(`${net.url}/#/settings/account`);
     await page.getByRole("button", { name: "Set up two-factor" }).click();
     await page.getByRole("img", { name: /QR code/ }).waitFor();
     const secret = (await page.locator("code").filter({ hasText: /^[A-Z2-7]{32}$/ }).textContent())!;
@@ -129,7 +129,7 @@ describe.skipIf(!ready)("auth in the browser (Playwright)", () => {
     await page.getByLabel("Admin token").fill(ADMIN);
     await page.getByRole("button", { name: "Connect" }).click();
     await signedIn(page);
-    await page.goto(`${net.url}/#/settings`);
+    await page.goto(`${net.url}/#/settings/account`);
     await page.getByText("signed in with the admin token").waitFor();
     await context.close();
   });

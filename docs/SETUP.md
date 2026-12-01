@@ -1448,13 +1448,13 @@ Google Drive. The app keeps only what it needs to list and check them (whose, wh
 the last 4 characters of a number) and reads files from Drive when you open one.
 
 1. Connect a Google account on the Accounts page (Google section), if there isn't one.
-2. On the Travel page, the gear button opens **Travel settings**. For **Documents** (one central
+2. In **Settings → Travel** (the gear button on the Travel page goes there too): For **Documents** (one central
    folder) and **Trip folders** (each trip gets a folder in it), choose the Google account and
    the folder. They can be different accounts.
 3. To use folders you already have, give the **Google OAuth client** on the Accounts page a
    **Picker API key**: in Google Cloud Console (same project as the OAuth client) enable the
    **Google Picker API**, then Credentials → Create credentials → API key, restricted to that API
-   and to your app's address (HTTP referrer). Travel settings then shows **Choose a folder in
+   and to your app's address (HTTP referrer). Settings → Travel then shows **Choose a folder in
    Google Drive…**. `GOOGLE_PICKER_API_KEY` sets it from Railway instead.
    Without a key, type a path in My Drive (such as `Travel/Documents`) and the app makes it.
 

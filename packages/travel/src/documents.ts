@@ -254,7 +254,7 @@ export class TravelDocuments {
 
   private client(accountId: string): DriveClient {
     const c = this.deps.drive(accountId);
-    if (!c) throw new DriveSetupError("That Google account isn't connected any more: connect it on the Accounts page, or pick another in Travel settings");
+    if (!c) throw new DriveSetupError("That Google account isn't connected any more: connect it on the Accounts page, or pick another in Settings, Travel");
     return c;
   }
 
@@ -312,7 +312,7 @@ export class TravelDocuments {
 
   private async documentsFolder(): Promise<{ location: DriveLocation; drive: DriveClient }> {
     const location = (await this.settings()).documents;
-    if (!location) throw new DriveSetupError("Choose where documents go on Google Drive first (Travel settings)");
+    if (!location) throw new DriveSetupError("Choose where documents go on Google Drive first (Settings, Travel)");
     return { location, drive: this.client(location.accountId) };
   }
 
@@ -457,7 +457,7 @@ export class TravelDocuments {
       if (still && !still.trashed) return { accountId: r.drive_account, folderId: r.drive_folder_id, link: r.drive_folder_link };
     }
     const location = (await this.settings()).trips;
-    if (!location) throw new DriveSetupError("Choose where trip folders go on Google Drive first (Travel settings)");
+    if (!location) throw new DriveSetupError("Choose where trip folders go on Google Drive first (Settings, Travel)");
     const drive = this.client(location.accountId);
     const name = `${trip.title}${trip.startDate ? ` (${trip.startDate.slice(0, 7)})` : ""}`;
     const folder = await drive.ensureFolder(location.folderId, name);

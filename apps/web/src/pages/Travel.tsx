@@ -5,7 +5,16 @@ import { Icon } from "../icons";
 import { type LiveFeed, useLoad } from "../live";
 import { go } from "../router";
 import { routeSummary } from "../travel-map";
-import { TravelDocuments, TravelSettings, TripDocuments } from "./TravelDocs";
+import { TravelDocuments, TripDocuments } from "./TravelDocs";
+
+/** An old address that now lives elsewhere (#/travel/settings → Settings, Travel). */
+function Redirect({ to }: { to: string }) {
+  useEffect(() => {
+    history.replaceState(null, "", `#/${to}`);
+    dispatchEvent(new HashChangeEvent("hashchange"));
+  }, [to]);
+  return null;
+}
 import { Dialog, Empty, ErrorBanner, PageHead, Skeleton } from "../ui";
 
 /** The map (and MapLibre) loads only when its tab is opened. */
@@ -95,7 +104,7 @@ function countdown(t: Pick<Trip, "startDate" | "endDate" | "status">): string | 
 export function Travel({ api, feed, id }: { api: Api; feed: LiveFeed; id?: string }) {
   if (id === "templates") return <Templates api={api} feed={feed} />;
   if (id === "documents") return <TravelDocuments api={api} feed={feed} />;
-  if (id === "settings") return <TravelSettings api={api} feed={feed} />;
+  if (id === "settings") return <Redirect to="settings/travel" />;
   if (id) return <TripPage api={api} feed={feed} id={id} />;
   return <Trips api={api} feed={feed} />;
 }
@@ -129,7 +138,7 @@ function Trips({ api, feed }: { api: Api; feed: LiveFeed }) {
         <button className="ghost" onClick={() => go("travel/templates")}>
           Templates
         </button>
-        <button className="ghost icon-btn" aria-label="Travel settings" title="Travel settings" onClick={() => go("travel/settings")}>
+        <button className="ghost icon-btn" aria-label="Travel settings" title="Travel settings" onClick={() => go("settings/travel")}>
           <Icon name="settings" />
         </button>
         <button className="primary" onClick={() => setCreating(true)}>

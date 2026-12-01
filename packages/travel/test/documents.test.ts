@@ -90,7 +90,7 @@ describe.skipIf(!DB_URL)("travel documents", () => {
   });
 
   it("needs a location before keeping documents, and checks a picked folder", async () => {
-    await expect(docs.create({ kind: "passport", holder: "Dave" }, pdf("x"), "dave")).rejects.toThrow(/Travel settings/);
+    await expect(docs.create({ kind: "passport", holder: "Dave" }, pdf("x"), "dave")).rejects.toThrow(/Settings, Travel/);
     await expect(docs.setLocation("documents", { accountId: "gone", path: "Travel" })).rejects.toThrow(/isn't connected/);
     await expect(docs.setLocation("documents", { accountId: "home", folderId: "nope" })).rejects.toThrow(/pick it again/);
     const picked = fake.addFolder("Family papers");

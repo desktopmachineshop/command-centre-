@@ -2,14 +2,17 @@
 <!DOCTYPE topic PUBLIC "-//OASIS//DTD DITA Topic//EN" "topic.dtd">
 <topic id="settings">
   <title>Settings and your account</title>
-  <shortdesc>Install and update the app, change your password, turn on two-factor sign-in, and see and sign out the devices you are signed in on.</shortdesc>
+  <shortdesc>Settings is in tabs: General (the app and accounts), Notifications, Voice, Travel, and Account (your password, two-factor sign-in and signed-in devices).</shortdesc>
   <prolog>
     <resourceid appname="command-centre" appid="settings"/>
   </prolog>
   <body>
-    <p><wintitle>App</wintitle> shows whether the app is installed, how to install it on this device, and the version with <uicontrol>Check for updates</uicontrol>. See <xref href="../start/install.dita">Install the app</xref>. <uicontrol>Manage accounts</uicontrol> goes to <xref href="accounts.dita">Accounts</xref>; <uicontrol>Sign out</uicontrol> signs out this device only.</p>
-    <p>For push notifications, use <xref href="notification-settings.dita#devices">Notification settings</xref>, which also names the device and sets what it gets.</p>
-    <p><wintitle>Voice</wintitle> chooses the voice this device speaks with. <wintitle>Converse</wintitle> sets how <xref href="../work/converse.dita">Converse</xref> behaves on this device: <uicontrol>Listen for a follow-up after each answer</uicontrol> (on unless you switch it off: with <uicontrol>Push to talk</uicontrol> off, it listens again after every answer), and whether the orb shows the live trace (<uicontrol>Show</uicontrol>). Set these before setting off; they aren't in Converse itself.</p>
+    <p>Choose a tab at the top: <uicontrol>General</uicontrol>, <uicontrol>Notifications</uicontrol>, <uicontrol>Voice</uicontrol>, <uicontrol>Travel</uicontrol> or <uicontrol>Account</uicontrol>.</p>
+    <p><uicontrol>General</uicontrol>: <wintitle>App</wintitle> shows whether the app is installed, how to install it on this device, and the version with <uicontrol>Check for updates</uicontrol>. See <xref href="../start/install.dita">Install the app</xref>. <uicontrol>Manage accounts</uicontrol> goes to <xref href="accounts.dita">Accounts</xref>.</p>
+    <p><uicontrol>Notifications</uicontrol>: turn on push for this device, and everything in <xref href="notification-settings.dita">Notification settings</xref> (what each kind of notification does, quiet hours, devices).</p>
+    <p><uicontrol>Travel</uicontrol>: where travel documents and trip folders are kept on Google Drive (see <xref href="../work/travel.dita#settings">Travel settings</xref>).</p>
+    <p><uicontrol>Account</uicontrol>: your password, two-factor sign-in, signed-in devices, and <uicontrol>Sign out</uicontrol> (this device only).</p>
+    <p><uicontrol>Voice</uicontrol>: <wintitle>Voice</wintitle> chooses the voice this device speaks with. <wintitle>Converse</wintitle> sets how <xref href="../work/converse.dita">Converse</xref> behaves on this device: <uicontrol>Listen for a follow-up after each answer</uicontrol> (on unless you switch it off: with <uicontrol>Push to talk</uicontrol> off, it listens again after every answer), and whether the orb shows the live trace (<uicontrol>Show</uicontrol>). Set these before setting off; they aren't in Converse itself.</p>
   </body>
   <topic id="password">
     <title>Change your password</title>
