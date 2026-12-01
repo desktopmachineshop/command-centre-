@@ -1,5 +1,6 @@
 import { createContext, type FormEvent, type ReactNode, useContext, useEffect, useRef, useState } from "react";
 import type { Api, BusinessList, CalendarEvent, Contact, Reminder, TodayView, TodoItem, TodoSection } from "../api";
+import { LinkCards, LinkedText } from "../links";
 import { type LiveFeed, useLoad } from "../live";
 import { go, useRouteQuery } from "../router";
 import { type DragSource, type DropAction, dragHandle } from "../sortable";
@@ -675,7 +676,7 @@ function ComingUp({ upcoming }: { upcoming: Reminder[] }) {
         {upcoming.map((r) => (
           <li key={r.id} className="row between">
             <span>
-              {r.text}
+              <LinkedText text={r.text} />
               {r.recurrence ? <span className="muted"> · {repeatLabel(r.recurrence)}</span> : null}
             </span>
             <span className="row">
@@ -867,9 +868,16 @@ function ItemRow({ item: i, index, focus }: { item: TodoItem; index: number | nu
           <InlineEdit value={i.text} save={save} cancel={() => setEditing(false)} />
         ) : (
           <span className="todo-words" role="button" tabIndex={0} title="Tap to edit" onClick={() => !i.done && setEditing(true)} onKeyDown={(e) => e.key === "Enter" && !i.done && setEditing(true)}>
-            {i.done ? <s>{i.text}</s> : i.text}
+            {i.done ? (
+              <s>
+                <LinkedText text={i.text} />
+              </s>
+            ) : (
+              <LinkedText text={i.text} />
+            )}
           </span>
         )}
+        {!editing && !i.done && <LinkCards api={api} text={i.text} />}
         <span className="todo-meta muted small">
           {focus && <span className="tag">{[verticals[i.vertical]?.name ?? i.vertical, i.listName].filter(Boolean).join(" · ")}</span>}
           {r && !i.done && (

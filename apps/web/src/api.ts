@@ -323,6 +323,15 @@ export type TripView = {
 export type TripInput = Partial<Pick<Trip, "title" | "status" | "destination" | "startDate" | "endDate" | "travellers" | "tags" | "notes">>;
 // --- end travel ---
 
+/** What GET /api/link-preview says about a web address (the server's link-preview.ts). */
+export interface LinkPreview {
+  url: string;
+  host: string;
+  title: string | null;
+  description: string | null;
+  siteName: string | null;
+}
+
 // --- pa: the Today page (GET /api/pa/today etc.) ---
 export type CalendarEvent = {
   accountId: string;
@@ -751,6 +760,8 @@ export function createApi(conn: Connection, onUnauthorized?: () => void) {
     // --- end travel ---
     // --- pa ---
     today: (day?: string) => call<TodayView>(`/pa/today${day ? `?day=${day}` : ""}`),
+    /** A linked page's title, for the link cards on to-dos. */
+    linkPreview: (url: string) => call<LinkPreview>(`/link-preview?url=${encodeURIComponent(url)}`),
     // --- learning ---
     learning: () => call<LearningView>("/learning"),
     lesson: (path: string) => call<{ lesson: Lesson; body: string }>(`/learning/lesson?path=${encodeURIComponent(path)}`),

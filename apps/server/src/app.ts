@@ -106,6 +106,7 @@ import { LessonProgress, ListeningPresence, refileRetiredThemes, seedLearning, w
 import { LessonRecorder, narratorOf, PronunciationList, setNarrator } from "./learning-audio";
 import { imageKeeper, PrepStore, ReleaseDesk } from "./learning-release";
 import { PgSnapshotStore } from "./research";
+import { LinkPreviews } from "./link-preview";
 import { credentialTests } from "./integrations/tests"; // --- integrations oauth ---
 import { redditPcRead, WorkerBrowserJobs } from "./reddit-browser";
 
@@ -1139,7 +1140,7 @@ export function createServer(config: Config, overrides: Overrides = {}) {
     lexicon: () => pronunciation.lexicon(),
   };
   // --- end learning ---
-  app.route("/api", apiRoutes({ store, pipeline, actions, workers, brain, verticals, notifier, budget, digests, adminToken: config.adminToken, webhookSecret: config.webhookSecret, social: socialDeps, storage: storageDeps, auth: { service: auth, options: authHttp }, voice: { service: voiceService, conversations: voiceConversations, front: () => (overrides.voiceFront !== undefined || agentConfig.agent.runner === "claude-code" ? voiceFront : null) }, notifications, pa, travel: { ops: travelOps, mapsOn: !!geocoder }, integrations, claudeSetup, codexSetup, agentModels: new AgentModelCatalog(() => agentConfig, overrides.integrationsFetch), org, desktop: desktopDeps, chatFiles, help: config.help, davinci, cards, learning: { timeZone: config.timezone, narration: learningNarration, progress: new LessonProgress(pool), listening, prep: lessonPrep } }));
+  app.route("/api", apiRoutes({ store, pipeline, actions, workers, brain, verticals, notifier, budget, digests, adminToken: config.adminToken, webhookSecret: config.webhookSecret, social: socialDeps, storage: storageDeps, auth: { service: auth, options: authHttp }, voice: { service: voiceService, conversations: voiceConversations, front: () => (overrides.voiceFront !== undefined || agentConfig.agent.runner === "claude-code" ? voiceFront : null) }, notifications, pa, travel: { ops: travelOps, mapsOn: !!geocoder }, integrations, claudeSetup, codexSetup, agentModels: new AgentModelCatalog(() => agentConfig, overrides.integrationsFetch), org, desktop: desktopDeps, chatFiles, help: config.help, linkPreviews: new LinkPreviews(overrides.researchFetch), davinci, cards, learning: { timeZone: config.timezone, narration: learningNarration, progress: new LessonProgress(pool), listening, prep: lessonPrep } }));
   app.route(
     "/mcp",
     mcpRoutes({

@@ -1,4 +1,5 @@
 import { type FormEvent, lazy, type ReactNode, Suspense, useEffect, useRef, useState } from "react";
+import { LinkCards, LinkedText } from "../links";
 import type { Api, ListTemplate, PackingItem, TemplateItem, Trip, TripInput, TripItem, TripItemInput, TripItemKind, TripStatus, TripSummary, TripView } from "../api";
 import { Icon } from "../icons";
 import { type LiveFeed, useLoad } from "../live";
@@ -930,8 +931,9 @@ function Jobs({ api, view, templates, run }: { api: Api; view: TripView; templat
                 <label className="row grow">
                   <input type="checkbox" checked={j.done} onChange={() => void run(() => api.setItemDone(j.id, !j.done))} />
                   <span className={j.done ? "muted packed" : ""}>
-                    {j.text}
+                    <LinkedText text={j.text} />
                     {j.dueDate && <span className={`muted small ${!j.done && j.dueDate < todayUk() ? "overdue" : ""}`}> · by {fmtDay(j.dueDate)}</span>}
+                    {!j.done && <LinkCards api={api} text={j.text} />}
                   </span>
                 </label>
                 <button className="ghost icon-btn" aria-label={`Delete ${j.text}`} onClick={() => void run(() => api.deleteItem(j.id))}>
