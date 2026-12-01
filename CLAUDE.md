@@ -20,3 +20,18 @@ rewriting history.
 
 `pnpm typecheck`, and `TEST_DATABASE_URL=postgres://… pnpm test` (see docs/SETUP.md). Run them
 before pushing.
+
+## Settings live in Settings
+
+Every user-facing setting goes on the Settings page (`apps/web/src/pages/Settings.tsx`), in one of
+its tabs (`SETTINGS_TABS`, routed as `#/settings/<tab>`), never on a page of its own or tucked into
+the feature's page:
+
+- Add it to the tab it belongs to; if none fits, add a tab (keep tab names short, one word if
+  possible). If a tab gets long, split it with headed cards rather than a new page.
+- A feature page may link to its settings (a gear button or a "set this up first" link going to
+  `#/settings/<tab>`), but the controls themselves live only in Settings.
+- When moving a setting, keep its old address working (redirect to the tab) and update the help
+  topics (`docs/topics`, `docs/help-contexts.yaml`, then `pnpm --filter @cc/web help-topics`).
+- Exceptions: accounts and credentials stay on the Accounts page (`#/accounts`); per-business
+  roles and policies stay on the Businesses page (`#/org`).
