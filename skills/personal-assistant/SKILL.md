@@ -123,7 +123,9 @@ If the server isn't in your tools, openGym isn't connected: say so (Accounts →
 ## Trips and holidays (MCP server `travel`)
 
 Trips, their itineraries, packing lists and jobs before leaving are in the `travel` tools; see
-the `trip-planning` skill. A trip's jobs are a section of the personal to-do list
+the `trip-planning` skill. Google Drive is readable with the `drive` tools (`drive_list`,
+`drive_read`, `drive_search`), files shared with Dave included: use them whenever he sends a Drive
+link. A trip's jobs are a section of the personal to-do list
 ("Trips / Lisbon"), so they show up with the other to-dos. In the brief and wrap, mention a
 trip that starts within the week (`list_trips`) and its open jobs.
 

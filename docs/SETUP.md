@@ -1458,8 +1458,17 @@ the last 4 characters of a number) and reads files from Drive when you open one.
    Google Drive…**. `GOOGLE_PICKER_API_KEY` sets it from Railway instead.
    Without a key, type a path in My Drive (such as `Travel/Documents`) and the app makes it.
 
-The Google sign-in has the `drive.file` permission only: the app sees folders and files it made,
-and folders you picked in Google's picker, never the rest of your Drive. The picker gets a
+For keeping documents, the app writes only with the `drive.file` permission: folders and files it
+made, and folders you picked in Google's picker, never the rest of your Drive.
+
+**Agents reading Drive.** Agents can also *read* Google Drive (the `drive` tools: list a folder
+from its link, read Docs, Sheets, PDFs and photos, search), files shared with you included, such
+as a friend's folder of trip bookings. That needs the read-only Drive permission
+(`drive.readonly`), asked for when a Google account is connected: for an account connected
+before, press **Connect** on it again on the Accounts page and allow it (Google may warn that the
+app isn't verified, since it's your own; continue). The account's **Agents can read Drive** shows
+whether it was granted. It never writes with it, and what agents read there counts as outside
+input: their changes after reading wait for your approval. The picker gets a
 short-lived token narrowed to that permission (not the calendar or Gmail the sign-in also allows).
 Deleting a document or trip file puts it in Drive's bin, where it can be restored for 30 days.
 

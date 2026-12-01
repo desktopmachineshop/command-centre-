@@ -27,6 +27,36 @@ const TOKEN_URL = "https://oauth2.googleapis.com/token";
 export const FOLDER_MIME = "application/vnd.google-apps.folder";
 const FIELDS = "id,name,mimeType,webViewLink,size,trashed";
 
+/** A file or folder as listed for reading. */
+export interface DriveEntry extends DriveFile {
+  modifiedTime: string | null;
+  owner: string | null;
+  sharedWithMe: boolean;
+}
+
+const ENTRY_FIELDS = "id,name,mimeType,webViewLink,size,trashed,modifiedTime,sharedWithMeTime,owners(displayName,emailAddress)";
+
+const entryOf = (f: any): DriveEntry => ({
+  ...fileOf(f),
+  modifiedTime: f.modifiedTime ?? null,
+  owner: f.owners?.[0]?.displayName ?? f.owners?.[0]?.emailAddress ?? null,
+  sharedWithMe: !!f.sharedWithMeTime,
+});
+
+/** Read-only access to all of Drive, "Shared with me" included (asked for when a Google account is connected). */
+export const DRIVE_READONLY_SCOPE = "https://www.googleapis.com/auth/drive.readonly";
+
+/**
+ * The file or folder id in a Drive link (…/folders/ID, …/file/d/ID, …/document/d/ID, …?id=ID), or
+ * the text itself when it already looks like an id; null otherwise.
+ */
+export function driveIdOf(linkOrId: string): string | null {
+  const t = linkOrId.trim();
+  const m = /\/(?:folders|file\/d|document\/d|spreadsheets\/d|presentation\/d|drive\/u\/\d+\/folders)\/([A-Za-z0-9_-]{10,})/.exec(t) ?? /[?&]id=([A-Za-z0-9_-]{10,})/.exec(t);
+  if (m) return m[1]!;
+  return /^[A-Za-z0-9_-]{10,}$/.test(t) ? t : null;
+}
+
 /** A Drive request that failed; `status` 404 means the file is gone or the app can't see it. */
 export class DriveError extends Error {
   constructor(
@@ -146,6 +176,48 @@ export class DriveClient {
       body,
     });
     return fileOf(await res.json());
+  }
+
+  /** A file's details for reading: who owns it, when it changed, and whether it's in "Shared with me". */
+  async describe(id: string): Promise<DriveEntry | null> {
+    try {
+      return entryOf(await (await this.call(`${API}/files/${encodeURIComponent(id)}?fields=${ENTRY_FIELDS}&supportsAllDrives=true`)).json());
+    } catch (err) {
+      if (err instanceof DriveError && err.status === 404) return null;
+      throw err;
+    }
+  }
+
+  /** What's in a folder (needs read access to it: the drive.readonly permission, or a folder the app can see). */
+  async list(folderId: string, limit = 200): Promise<DriveEntry[]> {
+    const q = `${lit(folderId)} in parents and trashed = false`;
+    return this.query(q, limit, "folder,name");
+  }
+
+  /**
+   * Files whose name or contents match `text`, anywhere the account can read, "Shared with me"
+   * included (needs drive.readonly).
+   */
+  async search(text: string, limit = 25): Promise<DriveEntry[]> {
+    const t = text.replace(/\\/g, "\\\\").replace(/'/g, "\\'");
+    return this.query(`(name contains '${t}' or fullText contains '${t}') and trashed = false`, limit, "modifiedTime desc");
+  }
+
+  private async query(q: string, limit: number, orderBy: string): Promise<DriveEntry[]> {
+    const out: DriveEntry[] = [];
+    let page: string | undefined;
+    do {
+      const url = `${API}/files?q=${encodeURIComponent(q)}&fields=nextPageToken,files(${ENTRY_FIELDS})&pageSize=${Math.min(100, limit)}&orderBy=${encodeURIComponent(orderBy)}&supportsAllDrives=true&includeItemsFromAllDrives=true&corpora=allDrives${page ? `&pageToken=${page}` : ""}`;
+      const body = (await (await this.call(url)).json()) as { files?: unknown[]; nextPageToken?: string };
+      out.push(...(body.files ?? []).map(entryOf));
+      page = body.nextPageToken;
+    } while (page && out.length < limit);
+    return out.slice(0, limit);
+  }
+
+  /** A Google Doc, Sheet or Slides as text, CSV or text (Drive's export). */
+  async exportAs(id: string, mimeType: string): Promise<string> {
+    return (await this.call(`${API}/files/${encodeURIComponent(id)}/export?mimeType=${encodeURIComponent(mimeType)}`)).text();
   }
 
   /** The file's bytes, as Drive's response (stream it on). */

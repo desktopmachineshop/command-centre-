@@ -434,7 +434,9 @@ export function applyEntries(base: Config, all: EntryInput[]): { config: Config;
     googleEntries.flatMap((e) => {
       const { clientId, clientSecret } = googleApp(base, entries);
       const refreshToken = str(e.secrets.refreshToken);
-      return clientId && clientSecret && refreshToken ? [{ id: e.id, email: str(e.data.email) ?? null, credentials: { clientId, clientSecret, refreshToken } }] : [];
+      return clientId && clientSecret && refreshToken
+        ? [{ id: e.id, email: str(e.data.email) ?? null, readDrive: typeof e.data.readDrive === "boolean" ? e.data.readDrive : null, credentials: { clientId, clientSecret, refreshToken } }]
+        : [];
     }),
   );
 

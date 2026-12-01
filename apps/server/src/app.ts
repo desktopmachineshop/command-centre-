@@ -90,6 +90,7 @@ import { voiceListenHandler } from "./http/voice-listen";
 import { type VoiceCalendar, VoiceService } from "./voice/service";
 import { type VideoMediaStore, VideoProductions, videoTtsFromConfig } from "./video";
 import { createVideoMcpServer } from "./video-mcp";
+import { createDriveMcpServer } from "./drive-mcp";
 import { PgVideoProjectStore } from "./video-projects";
 import { DavinciRenders } from "./davinci";
 import { WorkerService } from "./workers";
@@ -924,6 +925,19 @@ export function createServer(config: Config, overrides: Overrides = {}) {
         : {}),
       ...(gym.current ? { opengym: () => createOpenGymMcpServer(gym.current!, config.timezone) } : {}),
       pa: paMcpServer,
+      // drive: read-only Google Drive for agents ("Shared with me" included), through whichever connected
+      // Google account can see the file. What it returns is outside content, so later proposals wait for Dave.
+      drive: (caller: Caller) => {
+        const scope = caller.kind === "run" ? caller.scope : null;
+        return createDriveMcpServer({
+          accounts: () =>
+            integrations
+              .current()
+              .pa.googleAccounts.map((a) => ({ id: a.id, email: a.email, readDrive: a.readDrive, client: travelDrive(a.id)! }))
+              .filter((a) => a.client),
+          onRead: scope ? () => actions.markOutsideInput(scope.taskId, "drive") : undefined,
+        });
+      },
       // travel: Dave's trips; writes are direct for Dave and trusted runs, travel.* proposals after outside input.
       travel: (caller: Caller) =>
         createTravelMcpServer({
