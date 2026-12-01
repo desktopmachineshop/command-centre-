@@ -106,6 +106,7 @@ import { LessonProgress, ListeningPresence, refileRetiredThemes, seedLearning, w
 import { LessonRecorder, narratorOf, PronunciationList, setNarrator } from "./learning-audio";
 import { imageKeeper, PrepStore, ReleaseDesk } from "./learning-release";
 import { PgSnapshotStore } from "./research";
+import { LinkPreviews } from "./link-preview";
 import { credentialTests } from "./integrations/tests"; // --- integrations oauth ---
 import { redditPcRead, WorkerBrowserJobs } from "./reddit-browser";
 
@@ -1166,7 +1167,7 @@ export function createServer(config: Config, overrides: Overrides = {}) {
         const clientId = c.pa.googleAccounts[0]?.credentials.clientId;
         return { accounts, pickerApiKey: c.pa.googlePickerApiKey ?? null, appId: clientId ? (/^(\d+)-/.exec(clientId)?.[1] ?? null) : null };
       },
-    }, integrations, claudeSetup, codexSetup, agentModels: new AgentModelCatalog(() => agentConfig, overrides.integrationsFetch), org, desktop: desktopDeps, chatFiles, help: config.help, davinci, cards, learning: { timeZone: config.timezone, narration: learningNarration, progress: new LessonProgress(pool), listening, prep: lessonPrep } }));
+    }, integrations, claudeSetup, codexSetup, agentModels: new AgentModelCatalog(() => agentConfig, overrides.integrationsFetch), org, desktop: desktopDeps, chatFiles, help: config.help, linkPreviews: new LinkPreviews(overrides.researchFetch), davinci, cards, learning: { timeZone: config.timezone, narration: learningNarration, progress: new LessonProgress(pool), listening, prep: lessonPrep } }));
   app.route(
     "/mcp",
     mcpRoutes({

@@ -35,6 +35,7 @@ import { type VoiceApiDeps, voiceApiRoutes } from "./voice";
 import { type DesktopApiDeps, desktopApiRoutes } from "./desktop";
 import { type HelpConfig, helpRoutes } from "./help";
 import { type LearningDeps, learningRoutes } from "../learning";
+import { type LinkPreviews, linkPreviewRoutes } from "../link-preview";
 
 export interface ApiDeps {
   store: Store;
@@ -76,6 +77,8 @@ export interface ApiDeps {
   desktop?: DesktopApiDeps;
   /** In-app help: the OpenD docs site and embed tokens for its help panel (see ./help.ts). */
   help?: HelpConfig;
+  /** Link cards on to-dos: a linked page's title (see ../link-preview.ts). */
+  linkPreviews?: LinkPreviews;
   /** Files pasted, dropped or attached in the chat box (see ../chat-files.ts). */
   chatFiles?: ChatFiles;
   /** DaVinci Resolve renders on a desktop worker (see ../davinci.ts). */
@@ -490,6 +493,7 @@ export function apiRoutes(deps: ApiDeps) {
   if (deps.learning) app.route("/", learningRoutes({ ...deps.learning, brain, pipeline })); // learning
   if (deps.integrations) app.route("/", integrationRoutes(deps.integrations, deps.claudeSetup, deps.codexSetup));
   if (deps.help) app.route("/", helpRoutes(deps.help));
+  if (deps.linkPreviews) app.route("/", linkPreviewRoutes(deps.linkPreviews));
 
   return app;
 }
