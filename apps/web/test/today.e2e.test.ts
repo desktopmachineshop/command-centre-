@@ -77,6 +77,8 @@ describe.skipIf(!existsSync(CHROMIUM))("Today page (Playwright)", () => {
   /** Opens Today; every write the page sends is recorded as "METHOD path body". */
   async function open(page: Page): Promise<string[]> {
     const writes: string[] = [];
+    // The page's "today" is the fixture's day, whatever the real date is ("Due today" vs "Due this day").
+    await page.clock.setFixedTime(new Date(`${DAY}T10:00:00Z`));
     await page.addInitScript(() => {
       (window as unknown as { WebSocket: unknown }).WebSocket = class {
         send() {}
