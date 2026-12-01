@@ -321,9 +321,9 @@ The release check may hand you a draft with a list of problems. Put every one ri
 The server records each draft with a natural voice and checks every sentence by ear before
 release. It says terms the way `learning/pronunciation.md` says, as `- Term: how to say it` lines.
 The same list is used for everything the app says aloud (Converse replies, read-aloud, the
-briefing), so an entry fixes a word everywhere. The narrator is a British voice and already
-says dictionary words the British way, so the list is only for what isn't in a dictionary. Your
-part:
+briefing), so an entry fixes a word everywhere. Accent and letter names ("zed" or "zee") are
+the voice's own: whichever voice Dave picks defines them, so don't respell for an accent. The
+list is only for what isn't in a dictionary. Your part:
 
 - **Before saving a draft**, read the note. For each product name, company, acronym or jargon
   word in the lesson that isn't listed and that a voice could plausibly get wrong, add a line

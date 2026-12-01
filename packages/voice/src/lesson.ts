@@ -109,20 +109,12 @@ export function standardNumbers(text: string): string {
 }
 
 /**
- * UK English for anything spoken: the letter Z on its own is "zed" ("the Z axis", "X, Y and Z").
- * Acronyms that contain it go in the pronunciation list ("XYZ: X Y zed"). Pure.
- */
-export function ukLetters(text: string): string {
-  return text.replace(/\bZ\b/g, "zed");
-}
-
-/**
  * Everything the voice should say differently from how it's written, in one step: the
- * pronunciation list (Learning's learning/pronunciation.md), standards' numbers, then UK letter
- * names. Used for lessons, Converse replies and anything else read aloud. Pure.
+ * pronunciation list (Learning's learning/pronunciation.md), then standards' numbers. Accent and
+ * letter names ("zed" or "zee") are the voice's own. Used for lessons, Converse replies and anything else read aloud. Pure.
  */
 export function pronounce(text: string, lexicon?: Lexicon): string {
-  return ukLetters(standardNumbers(applyLexicon(text, lexicon)));
+  return standardNumbers(applyLexicon(text, lexicon));
 }
 
 /**

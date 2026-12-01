@@ -78,7 +78,7 @@ export function createVoiceProviders(config: VoiceProviderConfig, fetch?: Fetch)
           apiKey: need("VOICE_TTS_PROVIDER=openai", openai, "OPENAI_API_KEY"),
           model: config.openaiTtsModel,
           voice: config.openaiVoice,
-          instructions: "Speak in a calm, clear British English voice, at a steady pace suitable for listening while driving.",
+          instructions: "Speak in a calm, clear voice, at a steady pace suitable for listening while driving.",
           fetch,
         })
       : ttsName === "elevenlabs"

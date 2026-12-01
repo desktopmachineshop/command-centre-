@@ -828,7 +828,7 @@ let speechLexicon: Lexicon = new Map();
 export function setSpeechLexicon(entries: [string, string][]) {
   speechLexicon = new Map(entries);
 }
-/** `text` as the device's voice should say it (the lexicon, standards' numbers, "zed"). */
+/** `text` as the device's voice should say it (the lexicon, standards' numbers). */
 export const pronounceForDevice = (text: string) => pronounce(text, speechLexicon);
 
 export class BrowserSpeaker implements Speaker {

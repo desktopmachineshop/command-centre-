@@ -75,9 +75,9 @@ describe("narrator names", () => {
 describe("this device's voice uses the pronunciation list", () => {
   it("pronounces with the list once the app has loaded it", async () => {
     const { pronounceForDevice, setSpeechLexicon } = await import("../src/voice/speech");
-    expect(pronounceForDevice("TwinCAT on the Z axis")).toBe("TwinCAT on the zed axis");
+    expect(pronounceForDevice("TwinCAT on the Z axis")).toBe("TwinCAT on the Z axis");
     setSpeechLexicon([["TwinCAT", "Twin-cat"]]);
-    expect(pronounceForDevice("TwinCAT on the Z axis")).toBe("Twin-cat on the zed axis");
+    expect(pronounceForDevice("TwinCAT on the Z axis")).toBe("Twin-cat on the Z axis");
     setSpeechLexicon([]);
   });
 });

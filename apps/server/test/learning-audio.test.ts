@@ -73,7 +73,7 @@ describe("the pronunciation list for everything spoken", () => {
     };
     let now = 0;
     const list = new PronunciationList(brain, 60_000, () => now);
-    expect(await list.pronounce("EtherCAT on the Z axis")).toBe("Ether-cat on the zed axis");
+    expect(await list.pronounce("EtherCAT on the Z axis")).toBe("Ether-cat on the Z axis");
     body = "## Say it like this\n- EtherCAT: Ether cat\n";
     expect(await list.pronounce("EtherCAT")).toBe("Ether-cat"); // still cached
     expect(reads).toBe(1);
@@ -103,8 +103,8 @@ describe("the pronunciation list for everything spoken", () => {
     expect(tts.calls.at(-1)!.text).toBe("Still speaks.");
   });
 
-  it("spells acronyms the British way when it retries one", () => {
-    expect(spellOut("The ZDR rules.", ["ZDR"])).toBe("The zed D R rules.");
+  it("spells acronyms out letter by letter when it retries one, letter names left to the voice", () => {
+    expect(spellOut("The ZDR rules.", ["ZDR"])).toBe("The Z D R rules.");
   });
 });
 

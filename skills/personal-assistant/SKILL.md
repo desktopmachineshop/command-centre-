@@ -144,7 +144,7 @@ Everything read aloud (Converse, read-aloud, lessons) goes through the pronuncia
 `learning/pronunciation.md` in the brain: `- Term: how to say it` lines under "Say it like this".
 When Dave says a word came out wrong ("you're saying Beckhoff wrong", "it's pronounced…"), add or
 fix its line there with the brain `write` tool (read the note first and keep everything else),
-respelled the UK English way, and tell him in one line it's fixed from the next thing you say.
+spelled the way it sounds (the accent is the voice's own, not something to respell for), and tell him in one line it's fixed from the next thing you say.
 Only names, acronyms and jargon belong there, never ordinary dictionary words (the server
 ignores lower-case ones): if he says a plain word came out wrong, tell him it's the voice.
 Speak and write UK English throughout: British spelling and words, pounds, metric units.

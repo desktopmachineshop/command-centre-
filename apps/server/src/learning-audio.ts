@@ -31,7 +31,7 @@ export const DEFAULT_NARRATOR = "kokoro:bf_emma";
 export const NARRATION_SPEED = 0.95;
 /** How keyed voices that take a style (OpenAI gpt-4o-mini-tts) should read. */
 export const NARRATOR_STYLE =
-  "You are a university lecturer delivering a lecture to an experienced British engineer. Speak with a natural Southern British English accent and British pronunciations (zed, not zee). Measured, assured and engaging, like a good Royal Institution lecturer: clear rises and falls, emphasis on the key term of each sentence, a pause after each new idea, and a slightly slower, deliberate pace for definitions. Never rushed, never sing-song, never chatty.";
+  "You are a university lecturer delivering a lecture to an experienced engineer. Measured, assured and engaging, like a good Royal Institution lecturer: clear rises and falls, emphasis on the key term of each sentence, a pause after each new idea, and a slightly slower, deliberate pace for definitions. Never rushed, never sing-song, never chatty.";
 
 export const PRONUNCIATION_TEMPLATE = `# Pronunciation
 
@@ -39,7 +39,7 @@ How the lesson narrator says words it would otherwise get wrong. One per line,
 \`- Term: how to say it\` (spell it the way it sounds; spaces between letters spell an acronym
 out). Terms with capitals match exactly; all-lower-case ones match any case. Standards' numbers
 are read the way engineers say them ("IEC 61131-3" as "sixty-one one thirty-one, part 3") without
-an entry, and a Z on its own is "zed" (the Z axis). This list is used for everything the app says
+an entry. Accent and letter names are the voice's own. This list is used for everything the app says
 aloud, lessons and Converse alike. Only names, acronyms and jargon the voice gets wrong: never an
 ordinary dictionary word ("agent" is fine as it is, and lower-case plain words are ignored), and
 not a name it already says well ("Beckhoff"). The coach adds new
@@ -83,8 +83,6 @@ aren't flagged again.
 - MCP: M C P
 - GPU: G P U
 - AI: A I
-- XYZ: X Y zed
-- ZDR: zed D R
 - NdFeB: neodymium iron boron
 - WC-Co: tungsten carbide cobalt
 - µm: micrometres
@@ -208,11 +206,11 @@ export function unknownAcronyms(text: string, lexicon: Lexicon): string[] {
   return [...new Set([...text.matchAll(/(?<![\w-])([A-Z][A-Z0-9]{1,5})s?(?![\w-])/g)].map((m) => m[1]!))].filter((a) => !lexicon.has(a) && /[A-Z].*[A-Z]|[A-Z]\d/.test(a));
 }
 
-/** The acronyms spelled out letter by letter, the British way ("OPC" → "O P C", "ZDR" → "zed D R"). Pure. */
+/** The acronyms spelled out letter by letter ("OPC" → "O P C"). Pure. */
 export function spellOut(text: string, acronyms: string[]): string {
   let out = text;
   for (const a of acronyms)
-    out = out.replace(new RegExp(`(?<![\\w-])${a}(s?)(?![\\w-])`, "g"), (_m, s: string) => `${a.replace(/[A-Z]/g, "$& ").trim().replace(/\bZ\b/g, "zed")}${s}`);
+    out = out.replace(new RegExp(`(?<![\\w-])${a}(s?)(?![\\w-])`, "g"), (_m, s: string) => `${a.replace(/[A-Z]/g, "$& ").trim()}${s}`);
   return out;
 }
 

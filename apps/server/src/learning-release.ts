@@ -491,7 +491,7 @@ export function proofPrompt(path: string, title: string, flagged: Prep["flagged"
       .filter((f) => f.terms?.length)
       .slice(0, 25)
       .map((f) => `- "${f.text}" → heard "${f.heard}" (terms: ${f.terms!.join(", ")})`),
-    `For each marked term, in "${PRONUNCIATION_PATH}": if a voice would say it wrong (a product or company name, an acronym, jargon, a unit), add or improve its line under "## Say it like this" (\`- Term: how to say it\`); otherwise list it under "## Heard fine" as \`- word\`. Never respell an ordinary dictionary word: the narrator is British and already says them right, and the recogniser mishearing one isn't the voice's fault. Take what you've dealt with out of "## To check". Write the note once. Don't change the lesson: it is recorded again from the same text.`,
+    `For each marked term, in "${PRONUNCIATION_PATH}": if a voice would say it wrong (a product or company name, an acronym, jargon, a unit), add or improve its line under "## Say it like this" (\`- Term: how to say it\`); otherwise list it under "## Heard fine" as \`- word\`. Never respell an ordinary dictionary word: the voice already says them its own way, and the recogniser mishearing one isn't the voice's fault. Take what you've dealt with out of "## To check". Write the note once. Don't change the lesson: it is recorded again from the same text.`,
     "Don't propose any action. Reply in one line: the terms you added.",
   ].join("\n");
 }
