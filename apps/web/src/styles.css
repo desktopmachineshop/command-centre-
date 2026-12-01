@@ -3759,6 +3759,8 @@ a.stat:hover {
   right: 0;
   top: calc(100% + 4px);
   z-index: 30;
+  overflow-y: auto;
+  overscroll-behavior: contain;
   min-width: 12rem;
   display: flex;
   flex-direction: column;
@@ -3767,6 +3769,11 @@ a.stat:hover {
   border: 1px solid var(--border-strong);
   border-radius: var(--r-md);
   box-shadow: 0 8px 24px rgb(0 0 0 / 0.16);
+}
+/* Near the bottom of the screen a menu opens upwards (Menu in pages/Today.tsx decides). */
+.today-page details.menu.up .menu-pop {
+  top: auto;
+  bottom: calc(100% + 4px);
 }
 .today-page .menu-item {
   justify-content: flex-start;
