@@ -980,6 +980,11 @@ button.icon-link.help-btn:hover:not(:disabled) {
   flex-wrap: wrap;
   margin: 0 0 var(--sp-4);
 }
+/* A real basis, so on narrow screens the actions wrap under the title instead of
+   squeezing the subtitle down to one word per line. */
+.page-head > .grow {
+  flex: 1 1 16rem;
+}
 .page-head h2 {
   margin: 0;
   font-size: var(--fs-2xl);
@@ -1008,6 +1013,20 @@ button.icon-link.help-btn:hover:not(:disabled) {
 }
 .shell.is-phone .page-sub {
   margin: 0;
+}
+/* Phones: actions get their own full-width row, with the main action on the right. */
+.shell.is-phone .page-head {
+  row-gap: var(--sp-2);
+}
+.shell.is-phone .page-actions {
+  flex: 1 1 100%;
+}
+/* No subtitle and the title is hidden: don't leave an empty row above the actions. */
+.shell.is-phone .page-head > .grow:not(:has(.page-sub)) {
+  display: contents;
+}
+.shell.is-phone .page-actions > .primary:last-child {
+  margin-left: auto;
 }
 .section-title {
   display: flex;
