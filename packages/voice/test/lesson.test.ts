@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { applyLexicon, estimateMarks, lessonScript, narrationPieces, partAt, PAUSES, parseLexicon, pronounce, standardNumbers } from "../src/lesson";
+import { applyLexicon, estimateMarks, lessonScript, narrationPieces, partAt, PAUSES, parseLexicon, pronounce, spokenYears, standardNumbers, yearWords } from "../src/lesson";
 
 describe("lessons as speech", () => {
   it("reads the pronunciation note, skipping what's still to check", () => {
@@ -30,6 +30,33 @@ describe("lessons as speech", () => {
       "IEC sixty-one one thirty-one, part 3 and IEC sixty-one five oh eight, ISO twenty-six two sixty-two, EN fifty one twenty-eight, ISO/IEC/IEEE twenty-nine one forty-eight.",
     );
     expect(standardNumbers("It cost 61131 pounds; ISO 9001 stays.")).toBe("It cost 61131 pounds; ISO 9001 stays.");
+  });
+
+  it("says a year the way people do", () => {
+    expect([1992, 1905, 1900, 1066, 2000, 2008, 2010, 2026].map(yearWords)).toEqual([
+      "nineteen ninety-two",
+      "nineteen oh five",
+      "nineteen hundred",
+      "ten sixty-six",
+      "two thousand",
+      "two thousand and eight",
+      "twenty ten",
+      "twenty twenty-six",
+    ]);
+  });
+
+  it("reads numbers as years where the text says it's a date, and leaves amounts alone", () => {
+    const said = (t: string) => spokenYears(t);
+    expect(said("Founded in 1992, it was sold on 23 November 2008 and again in March 2019.")).toBe(
+      "Founded in nineteen ninety-two, it was sold on 23 November two thousand and eight and again in March twenty nineteen.",
+    );
+    expect(said("Published November 23, 1992. See Smith (1987).")).toBe("Published November 23, nineteen ninety-two. See Smith (nineteen eighty-seven).");
+    expect(said("Since 2015, and by the early 1960s, from 1939–1945, the 1990–95 boom, between 1914 and 1918.")).toBe(
+      "Since twenty fifteen, and by the early nineteen sixties, from nineteen thirty-nine to nineteen forty-five, the nineteen ninety to ninety-five boom, between nineteen fourteen and nineteen eighteen.",
+    );
+    // Amounts, speeds, money and plain counts stay numbers.
+    for (const t of ["It runs by 2000 rpm.", "Cut in 1500 mm lengths.", "From 1500 to 1600 rpm.", "It costs £1992.", "We sold 1992 units.", "A 1,992 total.", "Rated 1200 W in 1200 units.", "ISO 9001 applies.", "There were 1992 entries.", "1990 and 95 people"])
+      expect(said(t)).toBe(t);
   });
 
   it("pronounces in one step for any spoken text, leaving letter names to the voice", () => {

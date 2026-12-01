@@ -100,13 +100,71 @@ export function standardNumbers(text: string): string {
   });
 }
 
+/** A year the way people say it: "nineteen ninety-two", "nineteen oh five", "two thousand and eight", "twenty twenty-six". */
+export function yearWords(y: number): string {
+  if (y === 2000) return "two thousand";
+  if (y > 2000 && y < 2010) return `two thousand and ${ONES[y - 2000]}`;
+  const hi = pair(String(Math.floor(y / 100)));
+  const lo = y % 100;
+  return lo === 0 ? `${hi} hundred` : `${hi} ${pair(String(lo).padStart(2, "0"))}`;
+}
+
+/** "nineteen ninety" → "nineteen nineties", "nineteen hundred" → "nineteen hundreds". */
+const plural = (words: string) => words.replace(/(\w+)$/, (w) => (w.endsWith("y") ? `${w.slice(0, -1)}ies` : `${w}s`));
+
+const MONTH = "January|February|March|April|May|June|July|August|September|October|November|December|Jan|Feb|Mar|Apr|Jun|Jul|Aug|Sept?|Oct|Nov|Dec";
+/** Words that, just before a four-digit number, say it's a year ("in 1992", "since 2008", "May 1945"). */
+const YEAR_CUE = new RegExp(
+  `(?:\\b(?:${MONTH})\\.?(?: \\d{1,2}(?:st|nd|rd|th)?,?)?|\\b(?:in|since|by|from|until|till|during|before|after|around|circa|c\\.|ca\\.|early|mid|late|year|summer|winter|spring|autumn|of the year)|\\b\\d{1,2}(?:st|nd|rd|th)? (?:${MONTH})\\.?|\\()\\s*$`,
+  "i",
+);
+/** What, just after a number, makes it a quantity, not a year ("by 2000 rpm", "in 1500 mm"). */
+const QUANTITY_AFTER = /^\s*(?:%|°|(?:mm|cm|km|m|kg|g|mg|t|rpm|kW|MW|W|kV|V|mA|A|Hz|kHz|MHz|GHz|ms|µs|µm|nm|Nm|N|bar|psi|lb|lbs|ft|kWh|MWh|GB|MB|TB|px)\b|(?:units?|people|staff|employees|words|hours?|minutes?|seconds?|days?|metres?|meters?|pounds?|dollars?|euros?|times|pieces|parts|rows|lines|steps|items|users|customers|tonnes?|tons?|miles?|feet|cycles|revolutions)\b)/;
+const CENTURY_DECADE = "(?:1[1-9]|20)\\d";
+const YEAR = `${CENTURY_DECADE}\\d`;
+const NUM_EDGE_BEFORE = "(?<![\\d,.£$€#/-])";
+const NUM_EDGE_AFTER = "(?![\\d]|[.,]\\d)";
+
+/**
+ * Years read as years when the text says it's a date: "in 1992" is "in nineteen ninety-two", not
+ * "one thousand nine hundred and ninety-two". A year counts when a date word comes before it (a
+ * month, "in", "since", "by", "until", "early", a bracket as in "Smith (1992)"), when it is one end
+ * of a span ("1990–1995", "1990–95", "between 1990 and 1995"), or as a decade ("the 1990s").
+ * A number followed by a unit or count ("by 2000 rpm", "in 1500 units") is left alone. Pure.
+ */
+export function spokenYears(text: string): string {
+  let out = text.replace(new RegExp(`${NUM_EDGE_BEFORE}\\b(${CENTURY_DECADE})0'?s\\b`, "g"), (_m, d: string) => plural(yearWords(Number(`${d}0`))));
+  // Spans: both ends are years when the second follows the first within two centuries.
+  out = out.replace(
+    new RegExp(`${NUM_EDGE_BEFORE}\\b(${YEAR})(\\s*[–—-]\\s*|\\s+(?:to|and|until|till)\\s+)(${YEAR}|\\d\\d)${NUM_EDGE_AFTER}\\b`, "g"),
+    (m, a: string, sep: string, b: string, at: number, all: string) => {
+      // "1990-95" is a span; "1990 and 95 people" isn't. Nor is "1500 to 1600 rpm".
+      if (b.length === 2 && !/[–—-]/.test(sep)) return m;
+      if (QUANTITY_AFTER.test(all.slice(at + m.length, at + m.length + 20))) return m;
+      const from = Number(a);
+      const to = b.length === 2 ? Math.floor(from / 100) * 100 + Number(b) : Number(b);
+      if (to <= from || to - from > 200) return m;
+      const joint = /[–—-]/.test(sep) ? " to " : sep;
+      return `${yearWords(from)}${joint}${b.length === 2 ? pair(b) : yearWords(to)}`;
+    },
+  );
+  return out.replace(new RegExp(`${NUM_EDGE_BEFORE}\\b(${YEAR})${NUM_EDGE_AFTER}\\b`, "g"), (m, y: string, at: number, all: string) => {
+    if (!YEAR_CUE.test(all.slice(Math.max(0, at - 40), at))) return m;
+    // The unit may come after the other end of a range ("from 1500 to 1600 rpm").
+    const after = all.slice(at + m.length, at + m.length + 30).replace(/^\s*(?:[–—-]|to|and|until|till)\s*\d[\d,.]*/, "");
+    if (QUANTITY_AFTER.test(after)) return m;
+    return yearWords(Number(y));
+  });
+}
+
 /**
  * Everything the voice should say differently from how it's written, in one step: the
- * pronunciation list (Learning's learning/pronunciation.md), then standards' numbers. Accent and
- * letter names ("zed" or "zee") are the voice's own. Used for lessons, Converse replies and anything else read aloud. Pure.
+ * pronunciation list (Learning's learning/pronunciation.md), standards' numbers, then years.
+ * Accent and letter names ("zed" or "zee") are the voice's own. Used for lessons, Converse replies
+ * and anything else read aloud. Pure.
  */
 export function pronounce(text: string, lexicon?: Lexicon): string {
-  return standardNumbers(applyLexicon(text, lexicon));
+  return spokenYears(standardNumbers(applyLexicon(text, lexicon)));
 }
 
 /**
