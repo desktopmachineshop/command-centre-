@@ -1,4 +1,5 @@
 import { addTodos, localDate, type PgPaStore, type TodoItem } from "@cc/pa";
+import type { TravelLocator } from "./geo";
 import { type CreatedBy, expandTasksTemplate, type PackingItem, type Trip, tripJobsSection } from "./model";
 import { type PgTravelStore, TravelInputError, type TripInput } from "./store";
 
@@ -10,11 +11,19 @@ export const JOBS_VERTICAL = "personal";
  * reminders, voice and the Today page) kept in step with the trip, and templates applied.
  */
 export class TravelOps {
+  /** Finds map coordinates for new and changed places in the background; none in tests that don't need maps. */
+  locator: TravelLocator | null = null;
+
   constructor(
     readonly store: PgTravelStore,
     readonly pa: PgPaStore,
     private readonly opts: { timeZone: string; now?: () => Date },
   ) {}
+
+  /** Starts looking up the trip's new places (doesn't wait for it). */
+  locate(tripId: string): void {
+    void this.locator?.locate(tripId);
+  }
 
   private now = () => this.opts.now?.() ?? new Date();
 

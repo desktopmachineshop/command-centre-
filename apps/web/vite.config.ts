@@ -28,6 +28,8 @@ const versionFile: Plugin = {
 export default defineConfig({
   plugins: [react(), versionFile],
   define: { __BUILD_ID__: JSON.stringify(BUILD_ID) },
+  // Workers as ES modules: MapLibre starts its tile worker with { type: "module" } (pages/TripMap.tsx).
+  worker: { format: "es" },
   server: {
     port: 5173,
     // In dev the PWA talks to a local server through the Vite proxy.

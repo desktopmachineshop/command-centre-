@@ -27,6 +27,10 @@ export const ItemFields = z.object({
   endTz: opt(z.string()).describe('Zone where it ends, e.g. "Europe/Lisbon". Default: startTz'),
   place: opt(z.string().max(300)).describe("Where it is, or where it leaves from"),
   toPlace: opt(z.string().max(300)).describe("Where it arrives (travel items)"),
+  placeLat: opt(z.number().min(-90).max(90)).describe("Latitude of place, if you know it; otherwise it is looked up from the text"),
+  placeLng: opt(z.number().min(-180).max(180)),
+  toLat: opt(z.number().min(-90).max(90)).describe("Latitude of toPlace, if you know it"),
+  toLng: opt(z.number().min(-180).max(180)),
   bookingRef: opt(z.string().max(100)),
   provider: opt(z.string().max(100)),
   cost: opt(z.number()),
@@ -93,13 +97,18 @@ export const TRAVEL_ACTIONS = {
     schema: ItemsAdd,
     run: async (ops, p, by) => {
       const added = await ops.store.addItems(p.tripId, p.items, by);
+      ops.locate(p.tripId);
       return `Added to the itinerary:\n${added.map(itemLine).join("\n")}`;
     },
   }),
   "travel.item.update": action({
     description: "Change an itinerary item. payload: { id, …any item field }",
     schema: ItemUpdate,
-    run: async (ops, { id, ...patch }) => `Updated ${itemLine(must(await ops.store.updateItem(id, patch), "itinerary item")).slice(2)}`,
+    run: async (ops, { id, ...patch }) => {
+      const item = must(await ops.store.updateItem(id, patch), "itinerary item");
+      ops.locate(item.tripId);
+      return `Updated ${itemLine(item).slice(2)}`;
+    },
   }),
   "travel.item.remove": action({
     description: "Remove an itinerary item. payload: { id }",

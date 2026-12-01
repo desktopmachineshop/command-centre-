@@ -1,9 +1,12 @@
-import { type FormEvent, type ReactNode, useState } from "react";
+import { type FormEvent, lazy, type ReactNode, Suspense, useEffect, useRef, useState } from "react";
 import type { Api, ListTemplate, PackingItem, TemplateItem, Trip, TripInput, TripItem, TripItemInput, TripItemKind, TripStatus, TripSummary, TripView } from "../api";
 import { Icon } from "../icons";
 import { type LiveFeed, useLoad } from "../live";
 import { go } from "../router";
 import { Dialog, Empty, ErrorBanner, PageHead, Skeleton } from "../ui";
+
+/** The map (and MapLibre) loads only when its tab is opened. */
+const TripMap = lazy(() => import("./TripMap").then((m) => ({ default: m.TripMap })));
 
 const HOME_TZ = "Europe/London";
 const KINDS: { value: TripItemKind; label: string }[] = [
@@ -316,10 +319,21 @@ function TripDialog({ title, trip, close, save }: { title: string; trip?: Trip; 
 
 // --- One trip ---
 
-type Tab = "itinerary" | "packing" | "jobs";
+type Tab = "itinerary" | "map" | "packing" | "jobs";
 
 function TripPage({ api, feed, id }: { api: Api; feed: LiveFeed; id: string }) {
   const { data, error, reload } = useLoad(() => api.trip(id), feed, (m) => m.type === "task.updated" && m.task.status !== "running", [id]);
+  // While places are being looked up for the map, check back now and then (for a minute or two).
+  const checks = useRef(0);
+  const locating = data?.maps.locating ?? 0;
+  useEffect(() => {
+    if (!locating || checks.current >= 40) return;
+    const t = setTimeout(() => {
+      checks.current++;
+      void reload();
+    }, 2500);
+    return () => clearTimeout(t);
+  }, [data]);
   const templates = useLoad(() => api.templates(), feed, () => false, []);
   const [run, err] = useRun(async () => {
     await reload();
@@ -379,6 +393,7 @@ function TripPage({ api, feed, id }: { api: Api; feed: LiveFeed; id: string }) {
         {(
           [
             ["itinerary", `Itinerary (${data.items.length})`],
+            ["map", "Map"],
             ["packing", `Packing${data.packing.length ? ` (${packed}/${data.packing.length})` : ""}`],
             ["jobs", `Jobs${openJobs ? ` (${openJobs})` : ""}`],
           ] as [Tab, string][]
@@ -391,6 +406,11 @@ function TripPage({ api, feed, id }: { api: Api; feed: LiveFeed; id: string }) {
       {tab === "itinerary" && <Itinerary api={api} view={data} run={run} />}
       {tab === "packing" && <Packing api={api} view={data} templates={templates.data ?? []} run={run} />}
       {tab === "jobs" && <Jobs api={api} view={data} templates={templates.data ?? []} run={run} />}
+      {tab === "map" && (
+        <Suspense fallback={<Skeleton rows={1} />}>
+          <TripMap api={api} view={data} run={run} />
+        </Suspense>
+      )}
       <AskTravel api={api} context={`About the trip "${trip.title}" (trip id ${trip.id}).`} placeholder="Suggest things to do on the free days · add our hotel" />
       {editing && <TripDialog title="Edit trip" trip={trip} close={() => setEditing(false)} save={(t) => run(() => api.updateTrip(trip.id, t))} />}
     </section>
@@ -444,6 +464,7 @@ function ItemRow({ item, onEdit }: { item: TripItem; onEdit: () => void }) {
           {item.cost != null && <span className="muted">{new Intl.NumberFormat("en-GB", { style: "currency", currency: item.currency || "GBP" }).format(item.cost)}</span>}
         </span>
         {item.notes && <span className="muted small">{item.notes}</span>}
+        {(item.placeGeo === "missing" || item.toGeo === "missing") && <span className="small overdue">Not found on the map</span>}
       </button>
     </li>
   );

@@ -109,3 +109,31 @@ export const TRAVEL_MIGRATION_SQL = `
   );
   create index trip_list_items_trip_idx on trip_list_items (trip_id, position);
 `;
+
+/**
+ * Maps (step 2): coordinates on itinerary items and a cache of geocoded places, so each address
+ * is looked up once. `*_geo` records what the coordinates came from: "set" (given by Dave or an
+ * agent), "found" (geocoded), "missing" (looked up, not found); null means not looked up yet.
+ */
+export const TRAVEL_PLACES_MIGRATION_ID = "0032_travel_places";
+
+export const TRAVEL_PLACES_MIGRATION_SQL = `
+  alter table trip_items
+    add column place_lat double precision,
+    add column place_lng double precision,
+    add column place_geo text,
+    add column to_lat double precision,
+    add column to_lng double precision,
+    add column to_geo text;
+
+  create table places (
+    -- The query as looked up, lower-cased and trimmed.
+    query text primary key,
+    found boolean not null,
+    name text,
+    lat double precision,
+    lng double precision,
+    provider text not null,
+    cached_at timestamptz not null default now()
+  );
+`;

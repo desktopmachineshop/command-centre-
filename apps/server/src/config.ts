@@ -241,6 +241,11 @@ const Env = z.object({
    */
   VOICE_LOCAL: z.enum(["auto", "off"]).default("auto"),
   /**
+   * Travel maps: where itinerary places are looked up (OpenStreetMap's Nominatim, one request a
+   * second, each place cached). A self-hosted Nominatim's URL, or "off" to not look places up.
+   */
+  GEOCODER_URL: z.string().default("https://nominatim.openstreetmap.org"),
+  /**
    * The self-hosted voice engine: "piper" (default: fast British voices) or "kokoro" (more natural,
    * about five times slower on CPU).
    */
@@ -389,6 +394,8 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env) {
       minConfidence: e.TRIAGE_MIN_CONFIDENCE,
     },
     timezone: e.DAY_TIMEZONE,
+    /** Travel maps' place lookups; null when off. */
+    geocoderUrl: e.GEOCODER_URL === "off" || !e.GEOCODER_URL ? null : e.GEOCODER_URL,
     digestCron: e.DIGEST_CRON === "off" || !e.DIGEST_CRON ? undefined : e.DIGEST_CRON,
     lowStockCron: e.LOW_STOCK_CRON === "off" || !e.LOW_STOCK_CRON ? undefined : e.LOW_STOCK_CRON,
     vapid:

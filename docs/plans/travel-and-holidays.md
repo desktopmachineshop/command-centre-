@@ -184,7 +184,12 @@ Each step is useful on its own and ships as its own PR:
    Personal org chart with the `trip-planning` skill. Travellers are first names for now, not
    contacts; cards and the post-trip "add to the template?" prompt are still to do (a packing item's
    **Keep** button covers the second by hand).
-2. **Maps**: geocoding with the `places` cache, the Map tab, export.
+2. **Maps** (done): coordinates on itinerary items and a `places` cache (migration
+   `0032_travel_places`), Nominatim lookups in the background (paced, cached, destination first:
+   "Rossio station, Lisbon"), a Map tab (MapLibre, OpenFreeMap tiles; pins by day, routes, flights
+   as great-circle arcs, Pin on map for what wasn't found), GPX and KML export, and the agent tools
+   `trip_map` and `find_place`. Not done: the small map on each trip card, and OSRM drive and walk
+   times (straight-line distances only, in `trip_map`).
 3. **Documents**: the `documents` storage folder, `travel_documents`, expiry and per-trip checks,
    offline tickets on the phone.
 4. **Booking import**: JSON-LD parsing in `packages/email`, the agent fallback, `travel.*`

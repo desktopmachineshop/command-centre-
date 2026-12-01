@@ -1,0 +1,106 @@
+import type { TripItem, TripItemKind } from "./api";
+
+/** One located end of an itinerary item (its place, or where travel arrives). */
+export type MapPoint = {
+  item: TripItem;
+  end: "place" | "to";
+  day: string | null;
+  time: string | null;
+  label: string;
+  lat: number;
+  lng: number;
+};
+
+/** Day colours: distinct, readable on light and dark maps, cycled for long trips. */
+export const DAY_COLOURS = ["#2563eb", "#d9480f", "#2f9e44", "#9c36b5", "#c2255c", "#0c8599", "#e67700", "#5f3dc4"];
+export const dayColour = (index: number) => DAY_COLOURS[((index % DAY_COLOURS.length) + DAY_COLOURS.length) % DAY_COLOURS.length]!;
+
+const sortKey = (i: TripItem) => i.startsAt ?? `${i.day ?? "9999"}T00`;
+
+/** Located points in itinerary order (as the itinerary shows them). */
+export function mapPoints(items: TripItem[]): MapPoint[] {
+  const out: MapPoint[] = [];
+  for (const i of [...items].sort((a, b) => sortKey(a).localeCompare(sortKey(b)))) {
+    const day = i.startLocal?.slice(0, 10) ?? i.day ?? null;
+    if (i.placeLat != null && i.placeLng != null) out.push({ item: i, end: "place", day, time: i.startLocal?.slice(11, 16) ?? null, label: i.place ?? i.title, lat: i.placeLat, lng: i.placeLng });
+    if (i.toLat != null && i.toLng != null)
+      out.push({ item: i, end: "to", day: i.endLocal?.slice(0, 10) ?? day, time: i.endLocal?.slice(11, 16) ?? null, label: i.toPlace ?? i.title, lat: i.toLat, lng: i.toLng });
+  }
+  return out;
+}
+
+/**
+ * Points along the great circle from a to b, as [lng, lat], with longitudes kept continuous
+ * (a flight over the date line goes past 180 rather than jumping back), which is how MapLibre
+ * draws a line the short way round.
+ */
+export function greatCircle(a: { lat: number; lng: number }, b: { lat: number; lng: number }, steps = 64): [number, number][] {
+  const rad = Math.PI / 180;
+  const toVec = (p: { lat: number; lng: number }) => [Math.cos(p.lat * rad) * Math.cos(p.lng * rad), Math.cos(p.lat * rad) * Math.sin(p.lng * rad), Math.sin(p.lat * rad)];
+  const va = toVec(a);
+  const vb = toVec(b);
+  const dot = Math.min(1, Math.max(-1, va[0]! * vb[0]! + va[1]! * vb[1]! + va[2]! * vb[2]!));
+  const omega = Math.acos(dot);
+  if (omega < 1e-6) return [[a.lng, a.lat], [b.lng, b.lat]];
+  const out: [number, number][] = [];
+  for (let n = 0; n <= steps; n++) {
+    const t = n / steps;
+    const s1 = Math.sin((1 - t) * omega) / Math.sin(omega);
+    const s2 = Math.sin(t * omega) / Math.sin(omega);
+    const x = s1 * va[0]! + s2 * vb[0]!;
+    const y = s1 * va[1]! + s2 * vb[1]!;
+    const z = s1 * va[2]! + s2 * vb[2]!;
+    out.push([Math.atan2(y, x) / rad, Math.atan2(z, Math.hypot(x, y)) / rad]);
+  }
+  return unwrap(out);
+}
+
+/** Keeps a line's longitudes continuous: no jump of more than 180° between neighbours. */
+export function unwrap(line: [number, number][]): [number, number][] {
+  const out: [number, number][] = [];
+  for (const [lng, lat] of line) {
+    const prev = out[out.length - 1];
+    let l = lng;
+    if (prev) while (l - prev[0] > 180) l -= 360;
+    if (prev) while (l - prev[0] < -180) l += 360;
+    out.push([l, lat]);
+  }
+  return out;
+}
+
+const ARC_KINDS: TripItemKind[] = ["flight"];
+
+/** A day's route: each item's own journey (flights as arcs), and straight hops between items. */
+export function dayRoute(points: MapPoint[]): { line: [number, number][]; flight: boolean }[] {
+  const segs: { line: [number, number][]; flight: boolean }[] = [];
+  for (let n = 1; n < points.length; n++) {
+    const a = points[n - 1]!;
+    const b = points[n]!;
+    const journey = a.item.id === b.item.id && a.end === "place" && b.end === "to";
+    const flight = journey && ARC_KINDS.includes(a.item.kind);
+    segs.push({ line: flight ? greatCircle(a, b) : unwrap([[a.lng, a.lat], [b.lng, b.lat]]), flight });
+  }
+  return segs;
+}
+
+/** A Google Maps link for a point: its coordinates, labelled with the place. */
+export const googleMapsUrl = (p: { lat: number; lng: number }) => `https://www.google.com/maps/search/?api=1&query=${p.lat.toFixed(6)},${p.lng.toFixed(6)}`;
+
+/**
+ * The points to frame: on a trip with a cluster of places (the destination) and far-off ends
+ * (the airports at home), just the cluster, within `km` of the median point. The far ends are
+ * still drawn; the view starts where the trip happens.
+ */
+export function framePoints<P extends { lat: number; lng: number }>(points: P[], km = 150): P[] {
+  if (points.length < 3) return points;
+  const median = (xs: number[]) => [...xs].sort((a, b) => a - b)[Math.floor(xs.length / 2)]!;
+  const centre = { lat: median(points.map((p) => p.lat)), lng: median(points.map((p) => p.lng)) };
+  const near = points.filter((p) => distanceKm(p, centre) <= km);
+  return near.length >= 2 ? near : points;
+}
+
+export function distanceKm(a: { lat: number; lng: number }, b: { lat: number; lng: number }): number {
+  const rad = Math.PI / 180;
+  const h = Math.sin(((b.lat - a.lat) * rad) / 2) ** 2 + Math.cos(a.lat * rad) * Math.cos(b.lat * rad) * Math.sin(((b.lng - a.lng) * rad) / 2) ** 2;
+  return 2 * 6371 * Math.asin(Math.min(1, Math.sqrt(h)));
+}

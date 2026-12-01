@@ -26,6 +26,13 @@ a reply or a brain note.
   - `place` is where it is or leaves from; `toPlace` where travel arrives.
   - `status`: `idea` for your suggestions, `planned` (default), `booked` once Dave has booked
     it, with `bookingRef` and `provider`. Never mark something booked on a guess.
+- Map: `trip_map` (located places by day, straight-line distances, and what wasn't found) and
+  `find_place` (OpenStreetMap lookup: a full name and coordinates). Places are looked up by
+  themselves from the item's text a few seconds after it's saved; write them so they can be
+  found: a venue with its town ("Rossio station, Lisbon"), an address, or an airport code. When
+  you already know exact coordinates, pass `placeLat`/`placeLng` (and `toLat`/`toLng`). For a
+  place `trip_map` lists as not found, look it up with `find_place` and set its coordinates with
+  `update_trip_item`; lookups are slow (one a second), so don't loop over many.
 - Packing: `packing_list`, `add_packing_items` (one-offs for this trip), `tick_packing`.
 - Jobs before leaving: `add_trip_jobs`. They go on the trip's section of the personal to-do list
   ("Trips / Lisbon"), so `pa` tools can put reminders on them ("check in online" the day before).

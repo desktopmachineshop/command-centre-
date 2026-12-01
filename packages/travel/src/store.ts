@@ -52,6 +52,11 @@ export interface TripItemInput {
   endTz?: string | null;
   place?: string | null;
   toPlace?: string | null;
+  /** Coordinates of place / toPlace when known; otherwise they are looked up from the text. */
+  placeLat?: number | null;
+  placeLng?: number | null;
+  toLat?: number | null;
+  toLng?: number | null;
   bookingRef?: string | null;
   provider?: string | null;
   cost?: number | null;
@@ -116,6 +121,12 @@ function itemOf(r: any): TripItem {
     day: date(r.day),
     place: r.place,
     toPlace: r.to_place,
+    placeLat: r.place_lat ?? null,
+    placeLng: r.place_lng ?? null,
+    placeGeo: r.place_geo ?? null,
+    toLat: r.to_lat ?? null,
+    toLng: r.to_lng ?? null,
+    toGeo: r.to_geo ?? null,
     bookingRef: r.booking_ref,
     provider: r.provider,
     cost: num(r.cost),
@@ -198,6 +209,16 @@ function checkItem(i: TripItemInput) {
   if (i.status !== undefined && !ITEM_STATUSES.includes(i.status)) throw new TravelInputError(`status must be one of ${ITEM_STATUSES.join(", ")}`);
   if (i.title !== undefined && !i.title.trim()) throw new TravelInputError("an itinerary item needs a title");
   if (i.cost != null && !Number.isFinite(i.cost)) throw new TravelInputError("cost must be a number");
+  for (const [lat, lng, what] of [[i.placeLat, i.placeLng, "place"], [i.toLat, i.toLng, "toPlace"]] as const) {
+    if (lat === undefined && lng === undefined) continue;
+    if ((lat == null) !== (lng == null)) throw new TravelInputError(`give both latitude and longitude for ${what}, or neither`);
+    if (lat != null && !(Math.abs(lat) <= 90 && Math.abs(lng!) <= 180)) throw new TravelInputError(`${what}'s coordinates are out of range`);
+  }
+}
+
+/** Columns for one end's coordinates: given ones are "set"; none means "look it up" (null). */
+function geoColumns(lat: number | null | undefined, lng: number | null | undefined) {
+  return lat != null && lng != null ? { lat, lng, geo: "set" } : { lat: null, lng: null, geo: null };
 }
 
 /** Trips, itineraries, packing lists and the re-usable templates, in Postgres. */
@@ -310,8 +331,9 @@ export class PgTravelStore {
     for (const { i, when } of prepared) {
       const { rows } = await this.db.query(
         `insert into trip_items (id, trip_id, kind, title, start_local, start_tz, starts_at, end_local, end_tz, ends_at, day,
-           place, to_place, booking_ref, provider, cost, currency, status, notes, created_by)
-         values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20) returning *`,
+           place, to_place, booking_ref, provider, cost, currency, status, notes, created_by,
+           place_lat, place_lng, place_geo, to_lat, to_lng, to_geo)
+         values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22, $23, $24, $25, $26) returning *`,
         [
           randomUUID(),
           tripId,
@@ -333,6 +355,8 @@ export class PgTravelStore {
           i.status ?? "planned",
           i.notes ?? "",
           createdBy,
+          ...Object.values(geoColumns(i.placeLat, i.placeLng)),
+          ...Object.values(geoColumns(i.toLat, i.toLng)),
         ],
       );
       out.push(itemOf(rows[0]));
@@ -359,6 +383,19 @@ export class PgTravelStore {
     if (patch.title !== undefined) cols.title = patch.title.trim();
     if (patch.place !== undefined) cols.place = clean(patch.place);
     if (patch.toPlace !== undefined) cols.to_place = clean(patch.toPlace);
+    // New coordinates are kept; a changed place without them is looked up again.
+    for (const [end, text, lat, lng, was] of [
+      ["place", patch.place, patch.placeLat, patch.placeLng, current.place],
+      ["to", patch.toPlace, patch.toLat, patch.toLng, current.toPlace],
+    ] as const) {
+      const changed = text !== undefined && clean(text) !== was;
+      if (lat !== undefined || changed) {
+        const g = geoColumns(lat, lng);
+        cols[`${end}_lat`] = g.lat;
+        cols[`${end}_lng`] = g.lng;
+        cols[`${end}_geo`] = g.geo;
+      }
+    }
     if (patch.bookingRef !== undefined) cols.booking_ref = clean(patch.bookingRef);
     if (patch.provider !== undefined) cols.provider = clean(patch.provider);
     if (patch.cost !== undefined) cols.cost = patch.cost;
@@ -371,6 +408,51 @@ export class PgTravelStore {
   async deleteItem(id: string): Promise<boolean> {
     if (!isUuid(id)) return false;
     return ((await this.db.query(`delete from trip_items where id = $1`, [id])).rowCount ?? 0) > 0;
+  }
+
+  // --- Places (maps) ---
+
+  /** Items with a place not looked up yet, oldest first. */
+  async itemsToLocate(opts: { tripId?: string; limit?: number } = {}): Promise<TripItem[]> {
+    const params: unknown[] = [opts.limit ?? 50];
+    const trip = opts.tripId && isUuid(opts.tripId) ? `and trip_id = $${params.push(opts.tripId)}` : "";
+    const { rows } = await this.db.query(
+      `select * from trip_items where ((place is not null and place_geo is null) or (to_place is not null and to_geo is null)) ${trip}
+       order by created_at limit $1`,
+      params,
+    );
+    return rows.map(itemOf);
+  }
+
+  /** Records what a lookup found for one end of an item, if its text hasn't changed meanwhile. */
+  async setLocated(id: string, end: "place" | "to", text: string, at: { lat: number; lng: number } | null): Promise<boolean> {
+    const col = end === "place" ? "place" : "to_place";
+    const { rowCount } = await this.db.query(
+      `update trip_items set ${end}_lat = $3, ${end}_lng = $4, ${end}_geo = $5 where id = $1 and ${col} = $2 and ${end}_geo is null`,
+      [id, text, at?.lat ?? null, at?.lng ?? null, at ? "found" : "missing"],
+    );
+    return (rowCount ?? 0) > 0;
+  }
+
+  /** Puts an item's misses back to "not looked up", so they are tried again. */
+  async retryMissing(tripId: string): Promise<number> {
+    if (!isUuid(tripId)) return 0;
+    const a = await this.db.query(`update trip_items set place_geo = null where trip_id = $1 and place_geo = 'missing'`, [tripId]);
+    const b = await this.db.query(`update trip_items set to_geo = null where trip_id = $1 and to_geo = 'missing'`, [tripId]);
+    return (a.rowCount ?? 0) + (b.rowCount ?? 0);
+  }
+
+  async cachedPlace(query: string): Promise<{ found: boolean; name: string | null; lat: number | null; lng: number | null; cachedAt: string } | null> {
+    const { rows } = await this.db.query(`select * from places where query = $1`, [query]);
+    return rows[0] ? { found: rows[0].found, name: rows[0].name, lat: rows[0].lat, lng: rows[0].lng, cachedAt: iso(rows[0].cached_at)! } : null;
+  }
+
+  async cachePlace(query: string, hit: { name: string; lat: number; lng: number } | null, provider: string): Promise<void> {
+    await this.db.query(
+      `insert into places (query, found, name, lat, lng, provider) values ($1, $2, $3, $4, $5, $6)
+       on conflict (query) do update set found = excluded.found, name = excluded.name, lat = excluded.lat, lng = excluded.lng, provider = excluded.provider, cached_at = now()`,
+      [query, !!hit, hit?.name ?? null, hit?.lat ?? null, hit?.lng ?? null, provider],
+    );
   }
 
   // --- Templates ---
