@@ -4,6 +4,7 @@ import { Icon } from "../icons";
 import { type LiveFeed, useLoad } from "../live";
 import { go } from "../router";
 import { routeSummary } from "../travel-map";
+import { TravelDocuments, TravelSettings, TripDocuments } from "./TravelDocs";
 import { Dialog, Empty, ErrorBanner, PageHead, Skeleton } from "../ui";
 
 /** The map (and MapLibre) loads only when its tab is opened. */
@@ -92,6 +93,8 @@ function countdown(t: Pick<Trip, "startDate" | "endDate" | "status">): string | 
 /** Travel: trips (#/travel), one trip (#/travel/<id>) and the re-usable templates (#/travel/templates). */
 export function Travel({ api, feed, id }: { api: Api; feed: LiveFeed; id?: string }) {
   if (id === "templates") return <Templates api={api} feed={feed} />;
+  if (id === "documents") return <TravelDocuments api={api} feed={feed} />;
+  if (id === "settings") return <TravelSettings api={api} feed={feed} />;
   if (id) return <TripPage api={api} feed={feed} id={id} />;
   return <Trips api={api} feed={feed} />;
 }
@@ -119,8 +122,14 @@ function Trips({ api, feed }: { api: Api; feed: LiveFeed }) {
   return (
     <section className="travel-page">
       <PageHead title="Travel" sub="Trips and holidays: itineraries, packing lists and jobs before you go.">
+        <button className="ghost" onClick={() => go("travel/documents")}>
+          Documents
+        </button>
         <button className="ghost" onClick={() => go("travel/templates")}>
           Templates
+        </button>
+        <button className="ghost icon-btn" aria-label="Travel settings" title="Travel settings" onClick={() => go("travel/settings")}>
+          <Icon name="settings" />
         </button>
         <button className="primary" onClick={() => setCreating(true)}>
           <Icon name="plus" /> New trip
@@ -320,7 +329,7 @@ function TripDialog({ title, trip, close, save }: { title: string; trip?: Trip; 
 
 // --- One trip ---
 
-type Tab = "itinerary" | "map" | "packing" | "jobs";
+type Tab = "itinerary" | "map" | "packing" | "jobs" | "documents";
 
 function TripPage({ api, feed, id }: { api: Api; feed: LiveFeed; id: string }) {
   const { data, error, reload } = useLoad(() => api.trip(id), feed, (m) => m.type === "task.updated" && m.task.status !== "running", [id]);
@@ -397,6 +406,7 @@ function TripPage({ api, feed, id }: { api: Api; feed: LiveFeed; id: string }) {
             ["map", "Map"],
             ["packing", `Packing${data.packing.length ? ` (${packed}/${data.packing.length})` : ""}`],
             ["jobs", `Jobs${openJobs ? ` (${openJobs})` : ""}`],
+            ["documents", `Documents${(data.documents?.checks ?? []).some((c) => c.level === "bad" || c.level === "warn") ? " (!)" : ""}`],
           ] as [Tab, string][]
         ).map(([key, label]) => (
           <button key={key} role="tab" aria-selected={tab === key} className={tab === key ? "small is-on" : "small"} onClick={() => setTab(key)}>
@@ -407,6 +417,7 @@ function TripPage({ api, feed, id }: { api: Api; feed: LiveFeed; id: string }) {
       {tab === "itinerary" && <Itinerary api={api} view={data} run={run} />}
       {tab === "packing" && <Packing api={api} view={data} templates={templates.data ?? []} run={run} />}
       {tab === "jobs" && <Jobs api={api} view={data} templates={templates.data ?? []} run={run} />}
+      {tab === "documents" && <TripDocuments api={api} view={data} run={run} />}
       {tab === "map" && (
         <Suspense fallback={<Skeleton rows={1} />}>
           <TripMap api={api} view={data} run={run} />

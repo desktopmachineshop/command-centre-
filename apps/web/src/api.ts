@@ -319,7 +319,33 @@ export type TripView = {
   jobs: TodoItem[];
   /** on: places are looked up for the map; locating: how many are still being looked up. */
   maps: { on: boolean; locating: number };
+  /** Document checks for the travellers, files kept for the trip, and whether trip folders are set up. */
+  documents?: { checks: DocumentCheck[]; files: TripFile[]; canKeepFiles: boolean };
 };
+/** Where on Google Drive documents or trip folders go (Travel settings). */
+export type DriveLocation = { accountId: string; folderId: string; folderName: string; path: string | null; webViewLink: string | null; how: "picked" | "created" };
+export type TravelSettingsView = {
+  documents: DriveLocation | null;
+  trips: DriveLocation | null;
+  accounts: { id: string; email: string | null }[];
+  /** Google's folder picker, when its API key is set. */
+  picker: { apiKey: string; appId: string } | null;
+};
+export type DocumentKind = "passport" | "licence" | "id-card" | "insurance" | "ghic" | "visa" | "vaccination" | "other";
+export type TravelDocument = {
+  id: string;
+  kind: DocumentKind;
+  holder: string;
+  label: string;
+  numberLast4: string | null;
+  issuer: string | null;
+  issued: string | null;
+  expires: string | null;
+  notes: string;
+  file: { name: string; mimeType: string; size: number | null; webLink: string | null } | null;
+};
+export type TripFile = { id: string; tripId: string; itemId: string | null; name: string; mimeType: string; size: number | null; webLink: string | null; createdAt: string };
+export type DocumentCheck = { level: "bad" | "warn" | "ok" | "info"; text: string; holder?: string; documentId?: string };
 export type TripInput = Partial<Pick<Trip, "title" | "status" | "destination" | "startDate" | "endDate" | "travellers" | "tags" | "notes">>;
 // --- end travel ---
 
@@ -741,6 +767,37 @@ export function createApi(conn: Connection, onUnauthorized?: () => void) {
     packingToTemplate: (id: string, templateId: string) => post<{ added: TemplateItem[] }>(`/travel/packing/${id}/to-template`, { templateId }),
     applyTemplates: (tripId: string, templates: string[]) => post<{ packing: PackingItem[]; jobs: TodoItem[]; applied: string[] }>(`/travel/trips/${tripId}/apply`, { templates }),
     addTripJob: (tripId: string, text: string, due?: string | null) => post<TodoItem[]>(`/travel/trips/${tripId}/jobs`, { text, due: due || null }),
+    // Travel settings, documents and trip files (Google Drive).
+    travelSettings: () => call<TravelSettingsView>("/travel/settings"),
+    setTravelLocation: (which: "documents" | "trips", to: { accountId: string; folderId?: string; path?: string }) =>
+      call<DriveLocation>(`/travel/settings/${which}`, { method: "PUT", body: JSON.stringify(to) }),
+    clearTravelLocation: (which: "documents" | "trips") => call(`/travel/settings/${which}`, { method: "DELETE" }),
+    pickerToken: (accountId: string) => post<{ accessToken: string; expiresAt: number; apiKey: string; appId: string }>("/travel/settings/picker-token", { accountId }),
+    travelDocuments: () => call<TravelDocument[]>("/travel/documents"),
+    /** Fields and an optional file (a scan or photo), as a multipart form. */
+    saveTravelDocument: async (id: string | null, form: FormData) => {
+      const res = await fetch(`${base}/api/travel/documents${id ? `/${id}` : ""}`, { ...authed({}), method: id ? "PATCH" : "POST", body: form });
+      if (!res.ok) throw await failed(res);
+      return (await res.json()) as TravelDocument;
+    },
+    deleteTravelDocument: (id: string, keepFile = false) => call(`/travel/documents/${id}${keepFile ? "?keepFile=1" : ""}`, { method: "DELETE" }),
+    uploadTripFile: async (tripId: string, file: File) => {
+      const form = new FormData();
+      form.set("file", file);
+      const res = await fetch(`${base}/api/travel/trips/${tripId}/files`, { ...authed({}), method: "POST", body: form });
+      if (!res.ok) throw await failed(res);
+      return (await res.json()) as TripFile;
+    },
+    deleteTripFile: (id: string, keepFile = false) => call(`/travel/files/${id}${keepFile ? "?keepFile=1" : ""}`, { method: "DELETE" }),
+    tripFolder: (tripId: string) => post<{ link: string | null }>(`/travel/trips/${tripId}/folder`),
+    /** A plain link to a document or trip file: the session cookie authenticates it (not an admin-token connection). */
+    travelFileUrl: (path: string) => (conn.token ? null : `${base}/api${path}`),
+    /** A document's or trip file's bytes, read through the server from Drive. */
+    travelFile: async (path: `/travel/documents/${string}/file` | `/travel/files/${string}/file`) => {
+      const res = await fetch(`${base}/api${path}`, authed({}));
+      if (!res.ok) throw await failed(res);
+      return res.blob();
+    },
     templates: () => call<ListTemplate[]>("/travel/templates"),
     createTemplate: (name: string, kind: "packing" | "tasks") => post<ListTemplate>("/travel/templates", { name, kind }),
     renameTemplate: (id: string, name: string) => call<ListTemplate>(`/travel/templates/${id}`, { method: "PATCH", body: JSON.stringify({ name }) }),

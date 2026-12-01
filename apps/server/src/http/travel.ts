@@ -1,4 +1,11 @@
 import {
+  DOCUMENT_KINDS,
+  DRIVE_FILE_SCOPE,
+  type DriveClient,
+  documentChecks,
+  type TravelDocuments,
+  TravelInputError,
+  type Upload,
   ItemFields,
   needsRoute,
   tripGpx,
@@ -18,10 +25,48 @@ export interface TravelApiDeps {
   ops: TravelOps;
   /** Whether places are looked up for the map (GEOCODER_URL isn't off). */
   mapsOn?: boolean;
+  /** Documents and trip files on Google Drive (Travel settings say where). */
+  documents?: TravelDocuments;
+  drive?: (accountId: string) => DriveClient | null;
+  /** The connected Google accounts, and Google's folder picker when its API key is set. */
+  google?: () => { accounts: { id: string; email: string | null }[]; pickerApiKey: string | null; appId: string | null };
 }
 
+/** Largest document or trip file taken (a scan, a PDF ticket). */
+const MAX_FILE = 25 * 1024 * 1024;
+
+/** The `file` part of a multipart form, if there is one. */
+async function fileFrom(form: FormData): Promise<Upload | null> {
+  const f = form.get("file");
+  if (!f || typeof f === "string") return null;
+  if (f.size > MAX_FILE) throw new TravelInputError("That file is over 25 MB");
+  return { name: f.name || "file", mimeType: f.type || "application/octet-stream", bytes: new Uint8Array(await f.arrayBuffer()) };
+}
+
+/** The other fields of a multipart form (or a JSON body), as strings; empty means "clear it". */
+async function fieldsOf(c: { req: { header: (n: string) => string | undefined; formData: () => Promise<FormData>; json: () => Promise<any> } }) {
+  if ((c.req.header("content-type") ?? "").startsWith("multipart/form-data")) {
+    const form = await c.req.formData();
+    const fields: Record<string, string> = {};
+    for (const [k, v] of form.entries()) if (typeof v === "string") fields[k] = v;
+    return { fields, file: await fileFrom(form) };
+  }
+  return { fields: (await c.req.json()) as Record<string, string>, file: null };
+}
+
+const DocumentFields = z.object({
+  kind: z.enum(DOCUMENT_KINDS).optional(),
+  holder: z.string().trim().min(1).max(60).optional(),
+  label: z.string().max(100).optional(),
+  number: z.string().max(60).nullable().optional(),
+  issuer: z.string().max(100).nullable().optional(),
+  issued: z.string().nullable().optional(),
+  expires: z.string().nullable().optional(),
+  notes: z.string().max(2000).optional(),
+});
+
 /** Admin API for the Travel page (mounted under /api after the admin check). A TravelInputError is a 400 (api.ts). */
-export function travelApiRoutes({ ops, mapsOn = false }: TravelApiDeps) {
+export function travelApiRoutes({ ops, mapsOn = false, documents, drive, google }: TravelApiDeps) {
   const { store } = ops;
   const app = new Hono();
   const notFound = { error: "not found" };
@@ -38,7 +83,17 @@ export function travelApiRoutes({ ops, mapsOn = false }: TravelApiDeps) {
     const routes = ops.locator?.routes;
     const locating = items.filter((i) => (mapsOn && ((i.place && !i.placeGeo) || (i.toPlace && !i.toGeo))) || needsRoute(i, routes)).length;
     if (locating) ops.locate(trip.id);
-    return c.json({ trip, nights: tripNights(trip), items, itinerary: itineraryDays(trip, items), packing, jobs, maps: { on: mapsOn, locating } });
+    const [docs, files, settings] = documents ? await Promise.all([documents.list(), documents.tripFiles(trip.id), documents.settings()]) : [[], [], null];
+    return c.json({
+      trip,
+      nights: tripNights(trip),
+      items,
+      itinerary: itineraryDays(trip, items),
+      packing,
+      jobs,
+      maps: { on: mapsOn, locating },
+      documents: { checks: documentChecks(trip, items, docs), files, canKeepFiles: !!settings?.trips },
+    });
   });
   app.patch("/travel/trips/:id", async (c) => {
     const trip = await ops.updateTrip(c.req.param("id"), TripFields.partial().parse(await c.req.json()));
@@ -81,6 +136,77 @@ export function travelApiRoutes({ ops, mapsOn = false }: TravelApiDeps) {
       "content-disposition": `attachment; filename="${name}"`,
     });
   });
+
+  // --- Settings, documents and trip files (Google Drive) ---
+  if (documents && drive && google) {
+    app.get("/travel/settings", async (c) => {
+      const g = google();
+      return c.json({ ...(await documents.settings()), accounts: g.accounts, picker: g.pickerApiKey && g.appId ? { apiKey: g.pickerApiKey, appId: g.appId } : null });
+    });
+    /** Where documents or trip folders go: a picked folder (folderId) or a path the app makes. */
+    app.put("/travel/settings/:which{documents|trips}", async (c) => {
+      const body = z.object({ accountId: z.string().min(1), folderId: z.string().max(200).optional(), path: z.string().max(300).optional() }).parse(await c.req.json());
+      return c.json(await documents.setLocation(c.req.param("which") as "documents" | "trips", body));
+    });
+    app.delete("/travel/settings/:which{documents|trips}", async (c) => {
+      await documents.clearLocation(c.req.param("which") as "documents" | "trips");
+      return c.json({ ok: true });
+    });
+    /**
+     * A short-lived token for Google's folder picker in the browser, narrowed to Drive files the app
+     * can see (not the calendar or Gmail the same sign-in allows).
+     */
+    app.post("/travel/settings/picker-token", async (c) => {
+      const { accountId } = z.object({ accountId: z.string().min(1) }).parse(await c.req.json());
+      const g = google();
+      if (!g.pickerApiKey || !g.appId) return c.json({ error: "Google's folder picker needs a Picker API key (Accounts → Google OAuth client)" }, 400);
+      const client = drive(accountId);
+      if (!client) return c.json({ error: "That Google account isn't connected" }, 400);
+      const { token, expiresAt } = await client.accessToken(DRIVE_FILE_SCOPE);
+      return c.json({ accessToken: token, expiresAt, apiKey: g.pickerApiKey, appId: g.appId });
+    });
+
+    app.get("/travel/documents", async (c) => c.json(await documents.list()));
+    app.post("/travel/documents", async (c) => {
+      const { fields, file } = await fieldsOf(c);
+      const d = DocumentFields.required({ kind: true, holder: true }).parse(fields);
+      return c.json(await documents.create(d, file, "dave"), 201);
+    });
+    app.patch("/travel/documents/:id", async (c) => {
+      const { fields, file } = await fieldsOf(c);
+      const d = await documents.update(c.req.param("id"), DocumentFields.parse(fields), file);
+      return d ? c.json(d) : c.json(notFound, 404);
+    });
+    app.delete("/travel/documents/:id", async (c) => ((await documents.remove(c.req.param("id"), { keepFile: c.req.query("keepFile") === "1" })) ? c.json({ ok: true }) : c.json(notFound, 404)));
+    /** The scan, read through the server from Drive (so it opens on a phone not signed in to that Google account). */
+    app.get("/travel/documents/:id/file", async (c) => {
+      const d = await documents.get(c.req.param("id"));
+      if (!d?.file) return c.json(notFound, 404);
+      return streamFrom(await documents.download(d.file), d.file.name, d.file.mimeType);
+    });
+
+    app.post("/travel/trips/:id/files", async (c) => {
+      const trip = await store.getTrip(c.req.param("id"));
+      if (!trip) return c.json(notFound, 404);
+      const form = await c.req.formData();
+      const file = await fileFrom(form);
+      if (!file) return c.json({ error: "no file" }, 400);
+      const itemId = form.get("itemId");
+      return c.json(await documents.addTripFile(trip, file, "dave", typeof itemId === "string" ? itemId : null), 201);
+    });
+    /** The trip's Drive folder (made now if it has none yet), to open in Drive. */
+    app.post("/travel/trips/:id/folder", async (c) => {
+      const trip = await store.getTrip(c.req.param("id"));
+      if (!trip) return c.json(notFound, 404);
+      return c.json(await documents.tripFolder(trip));
+    });
+    app.delete("/travel/files/:id", async (c) => ((await documents.removeTripFile(c.req.param("id"), { keepFile: c.req.query("keepFile") === "1" })) ? c.json({ ok: true }) : c.json(notFound, 404)));
+    app.get("/travel/files/:id/file", async (c) => {
+      const f = await documents.tripFile(c.req.param("id"));
+      if (!f) return c.json(notFound, 404);
+      return streamFrom(await documents.download(f), f.name, f.mimeType);
+    });
+  }
 
   // --- Packing and jobs ---
   app.post("/travel/trips/:id/packing", async (c) => {
@@ -141,4 +267,22 @@ export function travelApiRoutes({ ops, mapsOn = false }: TravelApiDeps) {
   });
 
   return app;
+}
+
+/**
+ * Passes a Drive download on to the browser, private and uncached. PDFs and images open in the
+ * app; anything else (whatever type the uploader claimed) is a download, so nothing uploaded is
+ * ever shown as a page on the app's own address.
+ */
+export function streamFrom(res: Response, name: string, mimeType: string): Response {
+  const viewable = /^(application\/pdf|image\/(png|jpeg|gif|webp|heic|heif))$/i.test(mimeType);
+  const ascii = name.replace(/["\\\r\n]/g, "_").replace(/[^\x20-\x7e]/g, "_");
+  return new Response(res.body, {
+    headers: {
+      "content-type": viewable ? mimeType : "application/octet-stream",
+      "content-disposition": `${viewable ? "inline" : "attachment"}; filename="${ascii}"; filename*=UTF-8''${encodeURIComponent(name)}`,
+      "cache-control": "private, no-store",
+      "x-content-type-options": "nosniff",
+    },
+  });
 }

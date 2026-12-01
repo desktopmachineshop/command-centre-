@@ -56,7 +56,7 @@ import type { OdooLateNow, OdooStockNow } from "./odoo-digest";
 import { ShippingNotes } from "./shipping-notes";
 import { createSendcloudMcpServer, ShippingService } from "@cc/sendcloud";
 import { createOpenGymMcpServer, GymService, isPairingCode } from "@cc/opengym";
-import { createTravelExecutors, createTravelMcpServer, Geocoder, PgTravelStore, RouteFinder, TravelLocator, TravelOps } from "@cc/travel";
+import { createTravelExecutors, createTravelMcpServer, DriveClient, Geocoder, PgTravelStore, RouteFinder, TravelDocuments, TravelLocator, TravelOps } from "@cc/travel";
 import { apiRoutes } from "./http/api";
 import { mediaRoutes } from "./http/social";
 import { storagePublicRoutes } from "./http/storage";
@@ -712,6 +712,20 @@ export function createServer(config: Config, overrides: Overrides = {}) {
       ? new RouteFinder({ roadUrl: config.roadRoutingUrl, railUrl: config.railRoutingUrl, fetch: overrides.routingFetch, minIntervalMs: overrides.routingIntervalMs })
       : null;
   if (geocoder || routes) travelOps.locator = new TravelLocator(travelOps.store, geocoder, { log: (line) => console.warn(line), routes });
+  // Documents and trip files on Google Drive, in the account and folders Travel settings name. The
+  // account is looked up when it's needed, so connecting or reconnecting one applies at once.
+  const driveClients = new Map<string, { refreshToken: string; client: DriveClient }>();
+  const travelDrive = (accountId: string): DriveClient | null => {
+    const account = integrations.current().pa.googleAccounts.find((a) => a.id === accountId);
+    const { clientId, clientSecret, refreshToken } = account?.credentials ?? {};
+    if (!clientId || !clientSecret || !refreshToken) return null;
+    const cached = driveClients.get(accountId);
+    if (cached?.refreshToken === refreshToken) return cached.client;
+    const client = new DriveClient({ clientId, clientSecret, refreshToken }, { fetch: overrides.googleFetch });
+    driveClients.set(accountId, { refreshToken, client });
+    return client;
+  };
+  const travelDocuments = new TravelDocuments({ db: pool, pa: paStore, drive: travelDrive, timeZone: config.timezone });
 
   // --- Voice keys: server speech providers (optional) and the video narration keys ---
   const buildVoice = (c: Config) => ({
@@ -914,6 +928,7 @@ export function createServer(config: Config, overrides: Overrides = {}) {
         createTravelMcpServer({
           ops: travelOps,
           geocoder,
+          documents: travelDocuments,
           caller:
             caller.kind === "admin"
               ? { createdBy: "dave", untrustedSource: async () => null }
@@ -1139,7 +1154,19 @@ export function createServer(config: Config, overrides: Overrides = {}) {
     lexicon: () => pronunciation.lexicon(),
   };
   // --- end learning ---
-  app.route("/api", apiRoutes({ store, pipeline, actions, workers, brain, verticals, notifier, budget, digests, adminToken: config.adminToken, webhookSecret: config.webhookSecret, social: socialDeps, storage: storageDeps, auth: { service: auth, options: authHttp }, voice: { service: voiceService, conversations: voiceConversations, front: () => (overrides.voiceFront !== undefined || agentConfig.agent.runner === "claude-code" ? voiceFront : null) }, notifications, pa, travel: { ops: travelOps, mapsOn: !!geocoder }, integrations, claudeSetup, codexSetup, agentModels: new AgentModelCatalog(() => agentConfig, overrides.integrationsFetch), org, desktop: desktopDeps, chatFiles, help: config.help, davinci, cards, learning: { timeZone: config.timezone, narration: learningNarration, progress: new LessonProgress(pool), listening, prep: lessonPrep } }));
+  app.route("/api", apiRoutes({ store, pipeline, actions, workers, brain, verticals, notifier, budget, digests, adminToken: config.adminToken, webhookSecret: config.webhookSecret, social: socialDeps, storage: storageDeps, auth: { service: auth, options: authHttp }, voice: { service: voiceService, conversations: voiceConversations, front: () => (overrides.voiceFront !== undefined || agentConfig.agent.runner === "claude-code" ? voiceFront : null) }, notifications, pa, travel: {
+      ops: travelOps,
+      mapsOn: !!geocoder,
+      documents: travelDocuments,
+      drive: travelDrive,
+      // Settings: the connected Google accounts to choose from, and Google's folder picker when its key is set.
+      google: () => {
+        const c = integrations.current();
+        const accounts = c.pa.googleAccounts.map((a) => ({ id: a.id, email: a.email }));
+        const clientId = c.pa.googleAccounts[0]?.credentials.clientId;
+        return { accounts, pickerApiKey: c.pa.googlePickerApiKey ?? null, appId: clientId ? (/^(\d+)-/.exec(clientId)?.[1] ?? null) : null };
+      },
+    }, integrations, claudeSetup, codexSetup, agentModels: new AgentModelCatalog(() => agentConfig, overrides.integrationsFetch), org, desktop: desktopDeps, chatFiles, help: config.help, davinci, cards, learning: { timeZone: config.timezone, narration: learningNarration, progress: new LessonProgress(pool), listening, prep: lessonPrep } }));
   app.route(
     "/mcp",
     mcpRoutes({

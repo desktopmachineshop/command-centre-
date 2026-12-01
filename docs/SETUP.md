@@ -1441,6 +1441,28 @@ Each trip's Map tab (Travel page) shows its itinerary on OpenStreetMap. Nothing 
 - `ROAD_ROUTING_URL` (default `https://router.project-osrm.org`) and `RAIL_ROUTING_URL` (default
   `https://api.transitous.org`): another OSRM or MOTIS server, or `off` for straight lines.
 
+## Travel documents (Google Drive)
+
+Passports, licences, insurance and the like, and each trip's bookings and tickets, are kept on
+Google Drive. The app keeps only what it needs to list and check them (whose, what, the expiry,
+the last 4 characters of a number) and reads files from Drive when you open one.
+
+1. Connect a Google account on the Accounts page (Google section), if there isn't one.
+2. On the Travel page, the gear button opens **Travel settings**. For **Documents** (one central
+   folder) and **Trip folders** (each trip gets a folder in it), choose the Google account and
+   the folder. They can be different accounts.
+3. To use folders you already have, give the **Google OAuth client** on the Accounts page a
+   **Picker API key**: in Google Cloud Console (same project as the OAuth client) enable the
+   **Google Picker API**, then Credentials → Create credentials → API key, restricted to that API
+   and to your app's address (HTTP referrer). Travel settings then shows **Choose a folder in
+   Google Drive…**. `GOOGLE_PICKER_API_KEY` sets it from Railway instead.
+   Without a key, type a path in My Drive (such as `Travel/Documents`) and the app makes it.
+
+The Google sign-in has the `drive.file` permission only: the app sees folders and files it made,
+and folders you picked in Google's picker, never the rest of your Drive. The picker gets a
+short-lived token narrowed to that permission (not the calendar or Gmail the sign-in also allows).
+Deleting a document or trip file puts it in Drive's bin, where it can be restored for 30 days.
+
 ## Notifications
 
 Every notification is saved in the app's **notification centre** (the bell in the header, with

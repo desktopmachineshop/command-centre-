@@ -28,7 +28,7 @@ import type { ClaudeSetup } from "../integrations/claude-setup";
 import type { CodexSetup } from "../integrations/codex-setup";
 import { type PaApiDeps, paApiRoutes, paPushRoutes } from "./pa";
 import { type TravelApiDeps, travelApiRoutes } from "./travel";
-import { TravelInputError } from "@cc/travel";
+import { DriveError, TravelInputError } from "@cc/travel";
 import { type SocialApiDeps, socialApiRoutes } from "./social";
 import { type StorageApiDeps, storageApiRoutes } from "./storage";
 import { type VoiceApiDeps, voiceApiRoutes } from "./voice";
@@ -100,6 +100,8 @@ export function apiRoutes(deps: ApiDeps) {
     if (err instanceof ReplyStateError) return c.json({ error: err.message }, 409);
     if (err instanceof ChatFileError) return c.json({ error: err.message }, 400);
     if (err instanceof TravelInputError) return c.json({ error: err.message }, 400);
+    // Google Drive said no (a revoked sign-in, a folder that's gone): the page shows why.
+    if (err instanceof DriveError) return c.json({ error: err.message }, err.status === 404 ? 404 : err.status === 401 ? 400 : 502);
     if (err instanceof BrainConflictError) return c.json({ error: err.message, version: err.currentVersion }, 409);
     if (err instanceof OrgConflictError) return c.json({ error: err.message, version: err.currentVersion }, 409);
     if (err instanceof OrgError) return c.json({ error: err.message, issues: err.issues }, 400);

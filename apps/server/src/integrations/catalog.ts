@@ -450,6 +450,12 @@ export const CATALOG: readonly KindDef[] = [
     fields: [
       { key: "clientId", label: "Client ID", type: "text", required: true, placeholder: "…apps.googleusercontent.com" },
       { key: "clientSecret", label: "Client secret", type: "secret", required: true },
+      {
+        key: "pickerApiKey",
+        label: "Picker API key",
+        type: "text",
+        help: "Optional. An API key from the same Cloud project, with the Google Picker API enabled: lets Travel settings choose existing Drive folders.",
+      },
     ],
     affects: ["calendar", "storage", "social"],
     helpUrl: "https://console.cloud.google.com/apis/credentials",

@@ -245,6 +245,8 @@ const Env = z.object({
    * second, each place cached). A self-hosted Nominatim's URL, or "off" to not look places up.
    */
   GEOCODER_URL: z.string().default("https://nominatim.openstreetmap.org"),
+  /** Travel settings: an API key with the Google Picker API, to choose existing Drive folders (the Accounts page can set it too). */
+  GOOGLE_PICKER_API_KEY: z.string().optional(),
   /** Travel maps: car and bus routes along roads (an OSRM server), or "off" for straight lines. */
   ROAD_ROUTING_URL: z.string().default("https://router.project-osrm.org"),
   /** Travel maps: train routes along rail lines (Transitous, or another MOTIS server), or "off". */
@@ -451,7 +453,12 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env) {
       front: e.VOICE_FRONT === "off" ? null : { model: e.VOICE_FRONT_MODEL },
     },
     // --- end voice ---
-    pa: { calendarAccounts },
+    // googleAccounts: every connected Google sign-in (the Accounts page adds its own), for Travel's Drive folders.
+    pa: {
+      calendarAccounts,
+      googleAccounts: calendarAccounts.map((a) => ({ id: a.id, email: null as string | null, credentials: a.credentials })),
+      googlePickerApiKey: e.GOOGLE_PICKER_API_KEY || (undefined as string | undefined),
+    },
     help: {
       docsUrl: e.OPEND_DOCS_URL.replace(/\/+$/, ""),
       app: e.OPEND_HELP_APP,

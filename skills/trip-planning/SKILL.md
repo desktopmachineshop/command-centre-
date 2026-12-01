@@ -36,6 +36,11 @@ a reply or a brain note.
   Car, bus and train items with both ends located get their real route (roads, rail lines) and
   its distance and time by themselves; `trip_map` shows them ("by rail: 180 km, about 82 min").
   So give a journey both a `place` and a `toPlace` (stations for trains).
+- Documents: `list_documents` (whose passports, licences, insurance and visas are on file, and
+  when they expire; never the scans) and `trip_documents` (whether a trip's travellers have what
+  they need, and the files kept for it). Scans and booking files are on Google Drive; Dave adds
+  them on the Travel page. Mention anything `trip_documents` flags when you talk about a trip,
+  and say entry rules vary: point him to the destination's official requirements.
 - Packing: `packing_list`, `add_packing_items` (one-offs for this trip), `tick_packing`.
 - Jobs before leaving: `add_trip_jobs`. They go on the trip's section of the personal to-do list
   ("Trips / Lisbon"), so `pa` tools can put reminders on them ("check in online" the day before).
