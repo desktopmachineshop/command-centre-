@@ -28,4 +28,4 @@ apps:
       /accounts: accounts
       /devices: devices
       /storage: storage
-      /settings: settings
+      /settings/**: settings

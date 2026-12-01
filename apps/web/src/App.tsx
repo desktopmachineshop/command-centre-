@@ -5,7 +5,6 @@ import { checkForUpdate, useUpdate } from "./update";
 import { ApiError, COOKIE_SESSION, type Connection, createApi, loadConnection, saveConnection } from "./api";
 import { usd } from "./format";
 import { LiveFeed, useLive, useLoad } from "./live";
-import { NotificationSettings } from "./pages/NotificationSettings";
 import { Briefing, Notifications } from "./pages/Notifications";
 import { Approvals } from "./pages/Approvals";
 import { Brain } from "./pages/Brain";
@@ -157,11 +156,10 @@ export const NAV: NavItem[] = [
   { key: "devices", label: "Devices", icon: "devices", group: "System" },
   { key: "storage", label: "Storage", icon: "storage", group: "System" },
   { key: "settings", label: "Settings", icon: "settings", group: "System" },
-  { key: "notification-settings", label: "Notification settings", icon: "bell", group: "System" },
 ];
 
 /** Routes without their own nav entry, and the entry they highlight. */
-const PARENT: Record<string, string> = { task: "activity", briefing: "notifications", drive: "converse" };
+const PARENT: Record<string, string> = { task: "activity", briefing: "notifications", drive: "converse", "notification-settings": "settings" };
 
 
 const PHONE = "(max-width: 759.98px)";
@@ -248,8 +246,9 @@ function Shell({ conn, onSignOut, onUnauthorized }: { conn: Connection; onSignOu
     case "notifications":
       body = <Notifications api={api} feed={feed} />;
       break;
+    // Notification settings moved into Settings (its Notifications tab); the old address still opens it.
     case "notification-settings":
-      body = <NotificationSettings api={api} />;
+      body = <Settings api={api} feed={feed} onSignOut={onSignOut} tab="notifications" />;
       break;
     case "briefing":
       body = <Briefing api={api} feed={feed} id={id} />;
@@ -289,7 +288,7 @@ function Shell({ conn, onSignOut, onUnauthorized }: { conn: Connection; onSignOu
       body = <Storage api={api} />;
       break;
     case "settings":
-      body = <Settings api={api} onSignOut={onSignOut} />;
+      body = <Settings api={api} feed={feed} onSignOut={onSignOut} tab={id} />;
       break;
     default:
       body = <Inbox api={api} feed={feed} />;

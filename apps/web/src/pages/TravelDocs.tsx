@@ -107,14 +107,16 @@ const LOCATIONS = [
   { which: "trips" as const, title: "Trip folders", help: "Each trip gets its own folder in here, for bookings, tickets and boarding passes.", path: "Travel/Trips" },
 ];
 
-export function TravelSettings({ api, feed }: { api: Api; feed: LiveFeed }) {
+/** Settings → Travel: where documents and trip folders go on Google Drive. */
+export function TravelSettings({ api, feed, embedded = false }: { api: Api; feed: LiveFeed; embedded?: boolean }) {
   const { data, error, reload } = useLoad(() => api.travelSettings(), feed, (m) => m.type === "integrations.updated", []);
   return (
-    <section className="travel-page">
-      <a className="small back-link" href="#/travel">
-        <Icon name="back" /> All trips
-      </a>
-      <PageHead title="Travel settings" sub="Where travel documents and trip files are kept on Google Drive." />
+    <section className="travel-page travel-settings">
+      {embedded ? (
+        <p className="muted small">Where travel documents and trip files are kept on Google Drive.</p>
+      ) : (
+        <PageHead title="Travel settings" sub="Where travel documents and trip files are kept on Google Drive." />
+      )}
       {error && <ErrorBanner>{error}</ErrorBanner>}
       {!data && !error && <Skeleton rows={2} />}
       {data && !data.accounts.length && (
@@ -270,7 +272,7 @@ export function TravelDocuments({ api, feed }: { api: Api; feed: LiveFeed }) {
       {(error || err) && <ErrorBanner>{(error ?? err)!}</ErrorBanner>}
       {settings && !settings.documents && (
         <p className="card">
-          Choose where documents go on Google Drive first: <a onClick={() => go("travel/settings")}>Travel settings</a>.
+          Choose where documents go on Google Drive first: <a onClick={() => go("settings/travel")}>Settings, Travel</a>.
         </p>
       )}
       {!data && !error && <Skeleton />}
@@ -500,7 +502,7 @@ export function TripDocuments({ api, view, run }: { api: Api; view: TripView; ru
         </div>
         {!docs.canKeepFiles ? (
           <p className="small">
-            Choose where trip folders go on Google Drive to keep files here: <a onClick={() => go("travel/settings")}>Travel settings</a>.
+            Choose where trip folders go on Google Drive to keep files here: <a onClick={() => go("settings/travel")}>Settings, Travel</a>.
           </p>
         ) : (
           <>

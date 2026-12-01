@@ -2582,6 +2582,32 @@ a.stat:hover {
 .settings-grid {
   max-width: 720px;
 }
+/* Settings' tabs (pages/Settings.tsx): one row, scrolling sideways on a phone. */
+.settings-page > .settings-tabs,
+.settings-page > .settings-grid,
+.settings-page > .notification-settings,
+.settings-page > .travel-settings {
+  max-width: 720px;
+}
+.settings-tabs {
+  gap: var(--sp-1);
+  margin: 0 0 var(--sp-4);
+  overflow-x: auto;
+  scrollbar-width: none;
+  padding-bottom: 2px;
+}
+.settings-tabs::-webkit-scrollbar {
+  display: none;
+}
+.settings-tabs button {
+  border-radius: var(--r-full);
+  flex: none;
+}
+.settings-tabs button.is-on {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+  color: var(--text);
+}
 .list > li.row {
   padding: 10px 0;
   border-top: 1px solid var(--border);

@@ -44,7 +44,7 @@ const ROUTING: Record<NotificationPriority, string> = {
 };
 
 /** Notification settings: categories × (on, delivery, sound), quiet hours, quick briefing, devices and test pushes. */
-export function NotificationSettings({ api }: { api: Api }) {
+export function NotificationSettings({ api, embedded = false }: { api: Api; embedded?: boolean }) {
   const [prefs, setPrefs] = useState<NotificationPrefs | null>(null);
   const [devices, setDevices] = useState<NotificationDevice[]>([]);
   const [publicKey, setPublicKey] = useState<string | null>(null);
@@ -109,12 +109,14 @@ export function NotificationSettings({ api }: { api: Api }) {
 
   return (
     <section className="notification-settings">
-      <div className="row between">
-        <h2>Notification settings</h2>
-        <a href="#/notifications" className="small">
-          Notifications
-        </a>
-      </div>
+      {!embedded && (
+        <div className="row between">
+          <h2>Notification settings</h2>
+          <a href="#/notifications" className="small">
+            Notifications
+          </a>
+        </div>
+      )}
       {status && <p className="small">{status}</p>}
       {error && <p className="error">{error}</p>}
 
