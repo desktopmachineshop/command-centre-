@@ -56,7 +56,7 @@ import type { OdooLateNow, OdooStockNow } from "./odoo-digest";
 import { ShippingNotes } from "./shipping-notes";
 import { createSendcloudMcpServer, ShippingService } from "@cc/sendcloud";
 import { createOpenGymMcpServer, GymService, isPairingCode } from "@cc/opengym";
-import { createTravelExecutors, createTravelMcpServer, Geocoder, PgTravelStore, TravelLocator, TravelOps } from "@cc/travel";
+import { createTravelExecutors, createTravelMcpServer, Geocoder, PgTravelStore, RouteFinder, TravelLocator, TravelOps } from "@cc/travel";
 import { apiRoutes } from "./http/api";
 import { mediaRoutes } from "./http/social";
 import { storagePublicRoutes } from "./http/storage";
@@ -172,6 +172,9 @@ export interface Overrides {
   /** Travel maps' place lookups (tests use a fake Nominatim, without the one-a-second pace). */
   geocoderFetch?: typeof fetch;
   geocoderIntervalMs?: number;
+  /** Road and rail routing for travel maps (tests use fakes, without the pace). */
+  routingFetch?: typeof fetch;
+  routingIntervalMs?: number;
 }
 
 /** What the claude child process may see of the server's environment: enough to run, reach the network and find its own settings. */
@@ -703,7 +706,12 @@ export function createServer(config: Config, overrides: Overrides = {}) {
   const travelOps = new TravelOps(new PgTravelStore(pool, config.timezone), paStore, { timeZone: config.timezone });
   // Maps: itinerary places are looked up in the background (Nominatim, paced and cached in Postgres).
   const geocoder = config.geocoderUrl ? new Geocoder(travelOps.store, { baseUrl: config.geocoderUrl, fetch: overrides.geocoderFetch, minIntervalMs: overrides.geocoderIntervalMs }) : null;
-  if (geocoder) travelOps.locator = new TravelLocator(travelOps.store, geocoder, { log: (line) => console.warn(line) });
+  // Then car, bus and train journeys along real roads (OSRM) and rail lines (Transitous), paced and kept on the item.
+  const routes =
+    config.roadRoutingUrl || config.railRoutingUrl
+      ? new RouteFinder({ roadUrl: config.roadRoutingUrl, railUrl: config.railRoutingUrl, fetch: overrides.routingFetch, minIntervalMs: overrides.routingIntervalMs })
+      : null;
+  if (geocoder || routes) travelOps.locator = new TravelLocator(travelOps.store, geocoder, { log: (line) => console.warn(line), routes });
 
   // --- Voice keys: server speech providers (optional) and the video narration keys ---
   const buildVoice = (c: Config) => ({

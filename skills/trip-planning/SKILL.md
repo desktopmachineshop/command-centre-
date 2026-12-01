@@ -33,6 +33,9 @@ a reply or a brain note.
   you already know exact coordinates, pass `placeLat`/`placeLng` (and `toLat`/`toLng`). For a
   place `trip_map` lists as not found, look it up with `find_place` and set its coordinates with
   `update_trip_item`; lookups are slow (one a second), so don't loop over many.
+  Car, bus and train items with both ends located get their real route (roads, rail lines) and
+  its distance and time by themselves; `trip_map` shows them ("by rail: 180 km, about 82 min").
+  So give a journey both a `place` and a `toPlace` (stations for trains).
 - Packing: `packing_list`, `add_packing_items` (one-offs for this trip), `tick_packing`.
 - Jobs before leaving: `add_trip_jobs`. They go on the trip's section of the personal to-do list
   ("Trips / Lisbon"), so `pa` tools can put reminders on them ("check in online" the day before).

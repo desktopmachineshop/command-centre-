@@ -160,6 +160,7 @@ export function createTravelMcpServer(deps: TravelMcpDeps): McpServer {
       if (!trip) return fail("No trip with that id (list_trips).");
       const items = await store.listItems(tripId);
       const pts = mapPoints(items);
+      const byId = new Map(items.map((i) => [i.id, i]));
       const out: string[] = [];
       let day: string | null | undefined;
       let prev: (typeof pts)[number] | null = null;
@@ -169,7 +170,13 @@ export function createTravelMcpServer(deps: TravelMcpDeps): McpServer {
           prev = null;
           out.push(`${day ?? "No date"}:`);
         }
-        const km = prev ? ` (${distanceKm(prev, p).toFixed(1)} km from the last)` : "";
+        const it = byId.get(p.itemId);
+        const routed = p.end === "to" && it?.routeState === "found" && it.routeKm != null;
+        const km = routed
+          ? ` (by ${it!.kind === "train" ? "rail" : "road"}: ${it!.routeKm!.toFixed(0)} km${it!.routeMinutes != null ? `, about ${it!.routeMinutes} min` : ""})`
+          : prev
+            ? ` (${distanceKm(prev, p).toFixed(1)} km from the last, straight line)`
+            : "";
         out.push(`- ${p.time ? `${p.time} ` : ""}${p.end === "to" ? "arrive " : ""}${p.title}: ${p.label} [${p.lat.toFixed(5)}, ${p.lng.toFixed(5)}]${km}`);
         prev = p;
       }

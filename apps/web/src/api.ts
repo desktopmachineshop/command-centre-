@@ -276,6 +276,11 @@ export type TripItem = {
   toLat: number | null;
   toLng: number | null;
   toGeo: "set" | "found" | "missing" | null;
+  /** How a car, bus or train journey goes, [lng, lat] points, once worked out (missing: no route found). */
+  route: [number, number][] | null;
+  routeState: "found" | "missing" | null;
+  routeKm: number | null;
+  routeMinutes: number | null;
   bookingRef: string | null;
   provider: string | null;
   cost: number | null;
@@ -285,7 +290,9 @@ export type TripItem = {
   createdBy: "dave" | "agent";
 };
 /** What the item forms send: times as "YYYY-MM-DDTHH:MM" (or a bare date) local to their zone. */
-export type TripItemInput = Partial<Omit<TripItem, "id" | "tripId" | "startLocal" | "endLocal" | "startsAt" | "day" | "createdBy" | "placeGeo" | "toGeo">> & {
+export type TripItemInput = Partial<
+  Omit<TripItem, "id" | "tripId" | "startLocal" | "endLocal" | "startsAt" | "day" | "createdBy" | "placeGeo" | "toGeo" | "route" | "routeState" | "routeKm" | "routeMinutes">
+> & {
   start?: string | null;
   end?: string | null;
 };

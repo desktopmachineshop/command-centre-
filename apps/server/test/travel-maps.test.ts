@@ -14,13 +14,29 @@ function nominatim() {
   return { fetch, asked };
 }
 
+/** A pretend OSRM (roads) and Transitous (rail); "??_ibE_ibE" is the polyline (0,0) → (1,1). */
+function routers() {
+  const asked: string[] = [];
+  const fetch = (async (input: string | URL | Request) => {
+    const url = new URL(String(input));
+    asked.push(url.host);
+    if (url.host === "osrm.test") return Response.json({ code: "Ok", routes: [{ geometry: "??_ibE_ibE", distance: 157_000, duration: 6_000 }] });
+    return Response.json({ itineraries: [] });
+  }) as typeof globalThis.fetch;
+  return { fetch, asked };
+}
+
 describe.skipIf(!DB_URL)("travel maps (server)", () => {
   let ctx: Awaited<ReturnType<typeof makeServer>>;
   const osm = nominatim();
+  const router = routers();
 
   beforeAll(async () => {
     await resetDatabase(DB_URL!);
-    ctx = await makeServer({ env: { GEOCODER_URL: "https://nominatim.test" }, overrides: { geocoderFetch: osm.fetch, geocoderIntervalMs: 0 } });
+    ctx = await makeServer({
+      env: { GEOCODER_URL: "https://nominatim.test", ROAD_ROUTING_URL: "https://osrm.test", RAIL_ROUTING_URL: "https://transit.test" },
+      overrides: { geocoderFetch: osm.fetch, geocoderIntervalMs: 0, routingFetch: router.fetch, routingIntervalMs: 0 },
+    });
   });
   afterAll(async () => ctx?.server.stop());
 
@@ -65,5 +81,25 @@ describe.skipIf(!DB_URL)("travel maps (server)", () => {
     const body = await res.text();
     expect(body).toContain("<name>TP1331 (arrive)</name>");
     expect(body).toContain('<wpt lat="38.700000" lon="-9.100000"><name>Lost</name>');
+  });
+
+  it("routes a drive along the roads, and says when a train has no rail route", async () => {
+    const trip = (await ctx.api("/api/travel/trips", { method: "POST", json: { title: "Roads and rails" } })).body;
+    await ctx.api(`/api/travel/trips/${trip.id}/items`, {
+      method: "POST",
+      json: {
+        items: [
+          { kind: "car", title: "Drive", place: "0, 0", toPlace: "1, 1" },
+          { kind: "train", title: "Island train", place: "10, 10", toPlace: "11, 11" },
+        ],
+      },
+    });
+    const view = await settle(trip.id);
+    const byTitle = Object.fromEntries(view.items.map((i: any) => [i.title, i]));
+    expect(byTitle.Drive).toMatchObject({ routeState: "found", routeKm: 157, routeMinutes: 100, route: [[0, 0], [1, 1]] });
+    expect(byTitle["Island train"]).toMatchObject({ routeState: "missing", route: null });
+    expect(router.asked).toEqual(["osrm.test", "transit.test"]);
+    const kml = await (await ctx.server.app.request(`/api/travel/trips/${trip.id}/export/kml`, { headers: { authorization: `Bearer ${ADMIN}` } })).text();
+    expect(kml).toContain("<name>Drive (road)</name><LineString>");
   });
 });

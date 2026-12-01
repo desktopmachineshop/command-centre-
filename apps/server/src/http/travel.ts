@@ -1,5 +1,6 @@
 import {
   ItemFields,
+  needsRoute,
   tripGpx,
   tripKml,
   itineraryDays,
@@ -34,7 +35,8 @@ export function travelApiRoutes({ ops, mapsOn = false }: TravelApiDeps) {
     if (!trip) return c.json(notFound, 404);
     const [items, packing, jobs] = await Promise.all([store.listItems(trip.id), store.listPacking(trip.id), ops.jobs(trip)]);
     // Places not looked up yet (null) are on their way: the page checks back while there are some.
-    const locating = mapsOn ? items.filter((i) => (i.place && !i.placeGeo) || (i.toPlace && !i.toGeo)).length : 0;
+    const routes = ops.locator?.routes;
+    const locating = items.filter((i) => (mapsOn && ((i.place && !i.placeGeo) || (i.toPlace && !i.toGeo))) || needsRoute(i, routes)).length;
     if (locating) ops.locate(trip.id);
     return c.json({ trip, nights: tripNights(trip), items, itinerary: itineraryDays(trip, items), packing, jobs, maps: { on: mapsOn, locating } });
   });

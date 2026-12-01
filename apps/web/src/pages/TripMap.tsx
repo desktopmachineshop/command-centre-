@@ -2,7 +2,7 @@ import type { GeoJSONSource, Map as MapLibreMap, Marker } from "maplibre-gl";
 import { useEffect, useRef, useState } from "react";
 import type { Api, TripItem, TripView } from "../api";
 import { Icon } from "../icons";
-import { dayColour, dayRoute, framePoints, googleMapsUrl, type MapPoint, mapPoints } from "../travel-map";
+import { dayColour, dayRoute, framePoints, googleMapsUrl, type MapPoint, mapPoints, routeSummary } from "../travel-map";
 
 type Run = (fn: () => Promise<unknown>) => Promise<void>;
 type Lib = typeof import("maplibre-gl");
@@ -93,7 +93,7 @@ export function TripMap({ api, view, run }: { api: Api; view: TripView; run: Run
     const features = [...byDay.entries()].flatMap(([d, pts]) =>
       dayRoute(pts).map((seg) => ({
         type: "Feature" as const,
-        properties: { colour: colourOf(d), flight: seg.flight },
+        properties: { colour: colourOf(d), flight: seg.flight, routed: seg.routed },
         geometry: { type: "LineString" as const, coordinates: seg.line },
       })),
     );
@@ -102,7 +102,7 @@ export function TripMap({ api, view, run }: { api: Api; view: TripView; run: Run
     if (source) source.setData(data);
     else {
       m.addSource("routes", { type: "geojson", data });
-      m.addLayer({ id: "routes", type: "line", source: "routes", filter: ["!", ["get", "flight"]], paint: { "line-color": ["get", "colour"], "line-width": 3, "line-opacity": 0.8 } });
+      m.addLayer({ id: "routes", type: "line", source: "routes", filter: ["!", ["get", "flight"]], paint: { "line-color": ["get", "colour"], "line-width": ["case", ["get", "routed"], 4, 3], "line-opacity": ["case", ["get", "routed"], 0.9, 0.7] } });
       m.addLayer({ id: "flights", type: "line", source: "routes", filter: ["get", "flight"], paint: { "line-color": ["get", "colour"], "line-width": 2.5, "line-dasharray": [2, 2] } });
     }
     for (const [d, pts] of byDay) {
@@ -262,12 +262,16 @@ function popupContent(p: MapPoint): HTMLElement {
   const where = document.createElement("div");
   where.className = "small";
   where.textContent = p.label;
+  const journey = p.end === "to" ? routeSummary(p.item) : null;
+  const route = document.createElement("div");
+  route.className = "muted small";
+  route.textContent = journey ?? "";
   const link = document.createElement("a");
   link.href = googleMapsUrl(p);
   link.target = "_blank";
   link.rel = "noreferrer";
   link.className = "small";
   link.textContent = "Open in Google Maps";
-  root.append(title, when, where, link);
+  root.append(title, when, where, ...(journey ? [route] : []), link);
   return root;
 }

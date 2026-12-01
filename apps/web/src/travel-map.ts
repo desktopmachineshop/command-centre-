@@ -70,17 +70,49 @@ export function unwrap(line: [number, number][]): [number, number][] {
 
 const ARC_KINDS: TripItemKind[] = ["flight"];
 
-/** A day's route: each item's own journey (flights as arcs), and straight hops between items. */
-export function dayRoute(points: MapPoint[]): { line: [number, number][]; flight: boolean }[] {
-  const segs: { line: [number, number][]; flight: boolean }[] = [];
+/**
+ * A flight's line: the great circle, bowed sideways (to the left of the direction of travel) so
+ * that even a short flight reads as a flight, and the way out and the way back don't overlap.
+ */
+export function flightArc(a: { lat: number; lng: number }, b: { lat: number; lng: number }, bow = 0.15): [number, number][] {
+  const gc = greatCircle(a, b, 48);
+  const [x0, y0] = gc[0]!;
+  const [x1, y1] = gc[gc.length - 1]!;
+  const len = Math.hypot(x1 - x0, y1 - y0);
+  if (len < 1e-9) return gc;
+  const nx = -(y1 - y0) / len;
+  const ny = (x1 - x0) / len;
+  return gc.map(([x, y], n) => {
+    const t = n / (gc.length - 1);
+    const k = 4 * t * (1 - t) * bow * len;
+    return [x + nx * k, y + ny * k];
+  });
+}
+
+/** What a segment is: a flight (dashed arc), a routed road or rail journey, or a straight hop. */
+export type RouteSegment = { line: [number, number][]; flight: boolean; routed: boolean };
+
+/** A day's route: each item's own journey (flights as arcs, drives and trains as they really go), and straight hops between items. */
+export function dayRoute(points: MapPoint[]): RouteSegment[] {
+  const segs: RouteSegment[] = [];
   for (let n = 1; n < points.length; n++) {
     const a = points[n - 1]!;
     const b = points[n]!;
     const journey = a.item.id === b.item.id && a.end === "place" && b.end === "to";
     const flight = journey && ARC_KINDS.includes(a.item.kind);
-    segs.push({ line: flight ? greatCircle(a, b) : unwrap([[a.lng, a.lat], [b.lng, b.lat]]), flight });
+    const route = journey && !flight && a.item.route && a.item.route.length > 1 ? a.item.route : null;
+    segs.push({ line: flight ? flightArc(a, b) : route ? unwrap(route) : unwrap([[a.lng, a.lat], [b.lng, b.lat]]), flight, routed: !!route });
   }
   return segs;
+}
+
+/** "28 km by road, about 26 min", for a journey with a route. */
+export function routeSummary(i: Pick<TripItem, "kind" | "routeState" | "routeKm" | "routeMinutes">): string | null {
+  if (i.routeState !== "found" || i.routeKm == null) return null;
+  const km = i.routeKm < 10 ? i.routeKm.toFixed(1) : Math.round(i.routeKm).toString();
+  const mins = i.routeMinutes;
+  const time = mins == null ? "" : mins < 60 ? `, about ${mins} min` : `, about ${Math.floor(mins / 60)} h ${mins % 60 ? `${mins % 60} min` : ""}`.trimEnd();
+  return `${km} km by ${i.kind === "train" ? "rail" : "road"}${time}`;
 }
 
 /** A Google Maps link for a point: its coordinates, labelled with the place. */

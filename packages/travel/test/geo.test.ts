@@ -154,7 +154,7 @@ describe.skipIf(!DB_URL)("finding places", () => {
     await ops.locator.locate(trip.id);
     const map = await call("trip_map", { tripId: trip.id });
     expect(map).toContain("- 10:00 Belem: Belem Tower, Lisbon [38.69160, -9.21600]");
-    expect(map).toMatch(/- 12:00 Pasteis: Pasteis de Belem \[38.69750, -9.20320\] \(1.3 km from the last\)/);
+    expect(map).toMatch(/- 12:00 Pasteis: Pasteis de Belem \[38.69750, -9.20320\] \(1.3 km from the last, straight line\)/);
     expect(map).toContain('Not found on the map (give a fuller address, or coordinates): Mystery: "Nowhere at all"');
   });
 });
