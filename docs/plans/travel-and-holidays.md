@@ -192,8 +192,14 @@ Each step is useful on its own and ships as its own PR:
    along rail lines (Transitous), with distance and time, worked out in the background (migration
    `0033_travel_routes`); flights drawn as bowed arcs. Not done: the small map on each trip card,
    and walking routes between items.
-3. **Documents**: the `documents` storage folder, `travel_documents`, expiry and per-trip checks,
-   offline tickets on the phone.
+3. **Documents** (done): on Google Drive, as Dave asked: a central folder for permanent
+   documents and a folder per trip, each with its own Google account and folder, set in Travel
+   settings (Google's picker for existing folders, or a path the app makes). Documents with expiry,
+   issuer and the last 4 of the number; renewal to-dos with reminders (passport 9 months ahead);
+   per-trip checks (passport validity incl. the 6-month rule, licence for driving, GHIC, visas,
+   insurance); trip files (bookings, tickets) in the trip's folder; agent tools `list_documents`
+   and `trip_documents` (no file contents). Migration `0034_travel_documents`. Not done: tickets
+   kept offline on the phone for the trip's dates.
 4. **Booking import**: JSON-LD parsing in `packages/email`, the agent fallback, `travel.*`
    proposals and calendar entries.
 5. **Travel agent**: the org-chart area, the `trip-planning` skill, options as `idea` trips,

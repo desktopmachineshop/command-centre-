@@ -58,6 +58,39 @@
       <p>Things to do before leaving, like booking airport parking or ordering currency. They are kept on your Personal to-do list in a section for the trip (for example <uicontrol>Trips / Lisbon</uicontrol>), so they also show on <xref href="today.dita">Today</xref> and can have reminders. Task templates add them with due dates counted back from the day you leave. Deleting a trip deletes its jobs too.</p>
     </body>
   </topic>
+  <topic id="trip-documents">
+    <title>A trip's documents</title>
+    <prolog><resourceid appname="command-centre" appid="travel.trip-documents"/></prolog>
+    <body>
+      <p>The trip's <uicontrol>Documents</uicontrol> tab checks everyone going against the documents on file: a passport that runs out before you're back, or under 6 months after (many countries want that much left), no driving licence on a trip with driving, a GHIC or insurance that ends mid-trip. Entry rules differ by country, so check anything flagged against the destination's official requirements.</p>
+      <p>Under <uicontrol>Bookings and tickets</uicontrol>, <uicontrol>Add files</uicontrol> keeps confirmations, tickets and boarding passes in the trip's own folder on Google Drive (made the first time, inside the trip folders location in <xref href="#settings">Travel settings</xref>). <uicontrol>Open folder in Drive</uicontrol> opens it there.</p>
+    </body>
+  </topic>
+  <topic id="documents">
+    <title>Documents</title>
+    <prolog><resourceid appname="command-centre" appid="travel.documents"/></prolog>
+    <body>
+      <p><uicontrol>Documents</uicontrol> on the Travel page keeps passports, driving licences, ID cards, travel insurance, GHIC cards, visas and vaccination records for everyone, with a photo or PDF of each on Google Drive.</p>
+      <ol>
+        <li>Choose <uicontrol>Add document</uicontrol>, then what it is and whose.</li>
+        <li>Fill in the number, who issued it and when it expires. Only the last 4 characters of the number are kept in the app; the full number is on the scan.</li>
+        <li>Under <uicontrol>Scan or photo</uicontrol>, pick a file or take a photo, then choose <uicontrol>Save</uicontrol>.</li>
+      </ol>
+      <p>A document with an expiry date gets a renewal to-do with a reminder in <uicontrol>Travel documents</uicontrol> on your Personal list: 9 months ahead for a passport, 2 for a licence or ID card, a month for the rest. <uicontrol>View</uicontrol> opens the scan, read from Drive, so it works on a phone that isn't signed in to Google. Deleting a document puts its scan in Drive's bin.</p>
+    </body>
+  </topic>
+  <topic id="settings">
+    <title>Travel settings</title>
+    <prolog><resourceid appname="command-centre" appid="travel.settings"/></prolog>
+    <body>
+      <p>The gear button on the Travel page sets where things are kept on Google Drive: <uicontrol>Documents</uicontrol> (one central folder for permanent documents) and <uicontrol>Trip folders</uicontrol> (each trip gets its own folder in here). Each can use a different Google account connected on the <xref href="../system/accounts.dita">Accounts</xref> page.</p>
+      <ul>
+        <li><uicontrol>Choose a folder in Google Drive…</uicontrol> opens Google's own picker, to use a folder you already have. It's there once the Google OAuth client on the Accounts page has a Picker API key.</li>
+        <li>Or type a path in My Drive, such as <userinput>Travel/Documents</userinput>, and choose <uicontrol>Use this path</uicontrol>: the folders are made if they don't exist.</li>
+      </ul>
+      <p>The app can only see folders it made or that you picked, never the rest of your Drive.</p>
+    </body>
+  </topic>
   <topic id="templates">
     <title>Templates</title>
     <prolog><resourceid appname="command-centre" appid="travel.templates"/></prolog>

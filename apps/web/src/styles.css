@@ -4200,6 +4200,64 @@ button.map-pin:hover:not(:disabled) {
   gap: var(--sp-2);
   align-items: center;
 }
+/* Travel documents and settings (pages/TravelDocs.tsx) */
+.travel-location h3 {
+  margin: 0;
+}
+.travel-current {
+  gap: var(--sp-2);
+  align-items: center;
+  padding: var(--sp-2) var(--sp-3);
+  border-radius: var(--r-md);
+  background: var(--surface-2);
+}
+.danger-link {
+  color: var(--danger);
+  align-self: flex-start;
+}
+.tag.bad {
+  border-color: var(--danger);
+  color: var(--danger);
+}
+.tag.warn {
+  border-color: var(--warn);
+  color: var(--warn);
+}
+.travel-doc .template-item {
+  flex-direction: row;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px var(--sp-2);
+}
+.trip-docs {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-3);
+}
+.trip-docs > .card {
+  margin: 0;
+}
+.trip-docs h3 {
+  margin: 0;
+  font-size: var(--fs-md);
+}
+.doc-check {
+  gap: var(--sp-2);
+  align-items: flex-start;
+  padding: 6px 0;
+}
+.doc-check.bad svg {
+  color: var(--danger);
+}
+.doc-check.warn svg {
+  color: var(--warn);
+}
+.doc-check.ok svg {
+  color: var(--success);
+}
+.doc-check.info svg {
+  color: var(--text-3);
+}
 /* --- end travel --- */
 
 /* Pages that build their own title row (Today, Notifications, settings) look like PageHead. */

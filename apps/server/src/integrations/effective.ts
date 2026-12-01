@@ -428,6 +428,16 @@ export function applyEntries(base: Config, all: EntryInput[]): { config: Config;
     googleEntries.filter((e) => bool(e.data.useForCalendar, true)).flatMap((e) => attempt(e, () => calendarAccountOf(e, base, entries)) ?? []),
   );
 
+  // Every connected Google sign-in, calendar or not (Travel's Drive folders pick one by id).
+  const googleAccounts = mergeById(
+    base.pa.googleAccounts,
+    googleEntries.flatMap((e) => {
+      const { clientId, clientSecret } = googleApp(base, entries);
+      const refreshToken = str(e.secrets.refreshToken);
+      return clientId && clientSecret && refreshToken ? [{ id: e.id, email: str(e.data.email) ?? null, credentials: { clientId, clientSecret, refreshToken } }] : [];
+    }),
+  );
+
   // --- storage ---
   const storage = { ...base.storage };
   const storageEntry = single(entries, "storage");
@@ -463,7 +473,7 @@ export function applyEntries(base: Config, all: EntryInput[]): { config: Config;
       gym: { ...base.gym, accounts: gymAccounts },
       email: { ...base.email, accounts: emailAccounts },
       social: { ...base.social, accounts: socialAccounts },
-      pa: { ...base.pa, calendarAccounts },
+      pa: { ...base.pa, calendarAccounts, googleAccounts, googlePickerApiKey: str(single(entries, "google-app")?.data.pickerApiKey) ?? base.pa.googlePickerApiKey },
       storage,
     },
     errors,

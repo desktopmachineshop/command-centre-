@@ -1,6 +1,6 @@
 import { PA_MIGRATION_SQL, PA_PHONE_MIGRATION_SQL, PA_TODO_TREE_MIGRATION_SQL, PgPaStore } from "@cc/pa";
 import pg from "pg";
-import { PgTravelStore, TRAVEL_MIGRATION_SQL, TRAVEL_PLACES_MIGRATION_SQL, TRAVEL_ROUTES_MIGRATION_SQL, TravelOps } from "../src";
+import { PgTravelStore, TRAVEL_MIGRATION_SQL, TRAVEL_PLACES_MIGRATION_SQL, TRAVEL_ROUTES_MIGRATION_SQL, TRAVEL_DOCUMENTS_MIGRATION_SQL, TravelOps } from "../src";
 
 export const DB_URL = process.env.TEST_DATABASE_URL;
 
@@ -19,6 +19,7 @@ export async function freshOps(now = new Date("2027-03-01T09:00:00Z")) {
   await pool.query(TRAVEL_MIGRATION_SQL);
   await pool.query(TRAVEL_PLACES_MIGRATION_SQL);
   await pool.query(TRAVEL_ROUTES_MIGRATION_SQL);
+  await pool.query(TRAVEL_DOCUMENTS_MIGRATION_SQL);
   const store = new PgTravelStore(pool);
   const pa = new PgPaStore(pool);
   return { pool, store, pa, ops: new TravelOps(store, pa, { timeZone: "Europe/London", now: () => now }) };

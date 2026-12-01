@@ -64,6 +64,8 @@ The repo (`desktopmachineshop/command-centre-`, branch `ccr-fa6f7f74-51z3o9`) is
   they get reminders and show on Today. Writes from a task started by outside input become
   `travel.*` proposals. Places on itinerary items are geocoded in the background on Nominatim
   (paced, cached in `places`) for the trip map (MapLibre with OpenFreeMap tiles, in the browser).
+  Travel documents and trip files are on Google Drive (`drive.file`), in the account and folders
+  Travel settings name; the database keeps their details and Drive ids.
   See docs/plans/travel-and-holidays.md.
 - `mcp/odoo`: Odoo JSON-RPC MCP server.
   - Read tools: products, stock, orders, customers, helpdesk/chatter, website/blog posts for both the DMS and 3dpandme sites.

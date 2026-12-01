@@ -154,3 +154,64 @@ export const TRAVEL_ROUTES_MIGRATION_SQL = `
     add column route_minutes integer,
     add column route_source text;
 `;
+
+/**
+ * Documents (step 3): passports, licences, insurance and the like, with their files on Google
+ * Drive in the folder Travel settings name; files kept for a trip (bookings, tickets) in the
+ * trip's own Drive folder; and the settings themselves.
+ */
+export const TRAVEL_DOCUMENTS_MIGRATION_ID = "0034_travel_documents";
+
+export const TRAVEL_DOCUMENTS_MIGRATION_SQL = `
+  create table travel_settings (
+    key text primary key,
+    value jsonb not null,
+    updated_at timestamptz not null default now()
+  );
+
+  create table travel_documents (
+    id uuid primary key,
+    -- passport | licence | id-card | insurance | ghic | visa | vaccination | other
+    kind text not null,
+    -- Whose it is, by first name as on trips ("Dave", "Noah").
+    holder text not null,
+    label text not null default '',
+    -- Only the last 4 characters of a number are kept; the full number is in the file.
+    number_last4 text,
+    -- Issuing country or company.
+    issuer text,
+    issued date,
+    expires date,
+    notes text not null default '',
+    drive_account text,
+    drive_file_id text,
+    file_name text,
+    mime_type text,
+    size integer,
+    web_link text,
+    -- The renewal to-do (with its reminder) on the personal list.
+    reminder_item_id uuid,
+    created_by text not null,
+    created_at timestamptz not null default now(),
+    updated_at timestamptz not null default now()
+  );
+  create index travel_documents_holder_idx on travel_documents (lower(holder), kind);
+
+  create table trip_files (
+    id uuid primary key,
+    trip_id uuid not null references trips (id) on delete cascade,
+    item_id uuid references trip_items (id) on delete set null,
+    name text not null,
+    mime_type text not null,
+    size integer,
+    drive_account text not null,
+    drive_file_id text not null,
+    web_link text,
+    created_by text not null,
+    created_at timestamptz not null default now()
+  );
+  create index trip_files_trip_idx on trip_files (trip_id, created_at);
+
+  -- The trip's own Drive folder, made the first time something is kept for it.
+  alter table trips add column drive_account text, add column drive_folder_id text, add column drive_folder_link text;
+`;

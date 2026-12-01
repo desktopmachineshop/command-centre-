@@ -1,4 +1,6 @@
 export * from "./actions";
+export * from "./documents";
+export * from "./drive";
 export * from "./geo";
 export * from "./mcp";
 export * from "./migration";

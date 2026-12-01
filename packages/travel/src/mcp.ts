@@ -2,6 +2,7 @@ import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { formatUkDate } from "@cc/pa";
 import { z } from "zod";
 import { runTravelAction, TRAVEL_ACTIONS, type TravelActionType } from "./actions";
+import { DOCUMENT_LABELS, documentChecks, type TravelDocuments } from "./documents";
 import { distanceKm, type Geocoder, mapPoints } from "./geo";
 import { itineraryText, type PackingItem, tripLine, tripNights } from "./model";
 import type { TravelOps } from "./ops";
@@ -20,6 +21,8 @@ export interface TravelMcpDeps {
   caller: TravelCaller;
   /** Place lookups (OpenStreetMap), for find_place; null when maps are off. */
   geocoder?: Geocoder | null;
+  /** Documents and trip files on Drive: agents see what is on file and when it expires, never the files. */
+  documents?: TravelDocuments | null;
   /** Files a proposal (the server's ActionService). */
   propose: (p: { vertical: string; taskId: string | null; actionType: string; summary: string; payload: Record<string, unknown> }) => Promise<{ id: string; status: string }>;
 }
@@ -202,6 +205,51 @@ export function createTravelMcpServer(deps: TravelMcpDeps): McpServer {
       } catch (err) {
         return fail((err as Error).message);
       }
+    },
+  );
+
+  server.registerTool(
+    "list_documents",
+    {
+      description:
+        "Travel documents on file (passports, licences, insurance, GHIC, visas…): whose, expiry, issuer and the last 4 of the number. The scans are on Google Drive and aren't shown here.",
+      inputSchema: { holder: z.string().optional().describe("Only this person's") },
+    },
+    async ({ holder }) => {
+      if (!deps.documents) return fail("Documents aren't set up on this server.");
+      const all = (await deps.documents.list()).filter((d) => !holder || d.holder.toLowerCase() === holder.trim().toLowerCase());
+      if (!all.length) return text(holder ? `Nothing on file for ${holder}.` : "No documents on file yet (Travel → Documents).");
+      return text(
+        all
+          .map((d) => `- ${d.holder}: ${d.label || DOCUMENT_LABELS[d.kind]}${d.issuer ? ` (${d.issuer})` : ""}${d.numberLast4 ? ` ending ${d.numberLast4}` : ""}, ${d.expires ? `expires ${d.expires}` : "no expiry date"}${d.file ? "" : ", no scan"} (id ${d.id})`)
+          .join("\n"),
+      );
+    },
+  );
+
+  server.registerTool(
+    "trip_documents",
+    {
+      description: "For a trip: whether everyone's documents are in order (passports valid long enough, licence for driving, GHIC, insurance), and the files kept for it (bookings, tickets).",
+      inputSchema: { tripId: z.string() },
+    },
+    async ({ tripId }) => {
+      if (!deps.documents) return fail("Documents aren't set up on this server.");
+      const trip = await store.getTrip(tripId);
+      if (!trip) return fail("No trip with that id (list_trips).");
+      const [items, docs, files] = await Promise.all([store.listItems(tripId), deps.documents.list(), deps.documents.tripFiles(tripId)]);
+      const checks = documentChecks(trip, items, docs);
+      const mark = { bad: "✗", warn: "!", ok: "✓", info: "·" } as const;
+      return text(
+        [
+          "Documents:",
+          ...(checks.length ? checks.map((c) => `${mark[c.level]} ${c.text}`) : ["· Nothing to check (no travel abroad or driving on this trip)."]),
+          "",
+          "Files kept for this trip:",
+          ...(files.length ? files.map((f) => `- ${f.name}`) : ["- none yet"]),
+          "Rules differ by country: for anything marked !, check the destination's official entry requirements.",
+        ].join("\n"),
+      );
     },
   );
 
