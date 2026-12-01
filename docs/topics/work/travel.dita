@@ -14,6 +14,7 @@
       <li>Under <uicontrol>Kind of trip</uicontrol>, add tags such as <userinput>beach</userinput>, <userinput>city</userinput>, <userinput>skiing</userinput> or <userinput>abroad</userinput>. Template items can depend on them.</li>
       <li>Choose <uicontrol>Save</uicontrol>. The trip opens.</li>
     </ol>
+    <p>Bookings in a Google Drive folder, your own or one someone shared with you? Paste its link to the assistant: it reads the confirmations and adds them to the itinerary, for you to approve. It needs Drive reading on your Google account: on the <xref href="../system/accounts.dita">Accounts</xref> page, press <uicontrol>Connect</uicontrol> again on the Google account and allow it.</p>
     <p>You can also type into <uicontrol>Ask the travel assistant</uicontrol>, for example <userinput>Plan a week somewhere warm at half term</userinput> or <userinput>We've booked Lisbon 10 to 14 April, flights TP1331 out and TP1336 back</userinput>. The assistant adds the trip for you. It never books or pays for anything.</p>
   </body>
   <topic id="itinerary">

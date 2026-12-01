@@ -8,9 +8,13 @@ export const GMAIL_SEND_SCOPE = "https://www.googleapis.com/auth/gmail.send";
 /**
  * Google account (Calendar + Contacts + Drive): the web-redirect version of `pnpm --filter @cc/pa google:auth`.
  * PKCE, access_type=offline and prompt=consent (so a refresh token comes back every time),
- * scopes: openid email + the calendar scopes + contacts + drive.file. The email comes from the userinfo endpoint.
+ * scopes: openid email + the calendar scopes + contacts + drive.file + gmail.send + drive.readonly (agents
+ * read Drive, files shared with Dave included). The email comes from the userinfo endpoint.
  */
-export const GOOGLE_SIGNIN_SCOPES = ["openid", "email", ...DEFAULT_AUTH_SCOPES, GMAIL_SEND_SCOPE];
+/** Lets agents read Google Drive, "Shared with me" included (the Drive tools); never write. */
+export const DRIVE_READONLY_SCOPE = "https://www.googleapis.com/auth/drive.readonly";
+
+export const GOOGLE_SIGNIN_SCOPES = ["openid", "email", ...DEFAULT_AUTH_SCOPES, GMAIL_SEND_SCOPE, DRIVE_READONLY_SCOPE];
 
 export const google: ProviderDef = {
   provider: "google",
@@ -32,8 +36,10 @@ export const google: ProviderDef = {
       "Reading the Google account's email",
     );
     if (!info.email) throw new OAuthFlowError("Google didn't say which account signed in (the email scope wasn't granted)");
-    const sendMail = tokens.scope.split(/\s+/).includes(GMAIL_SEND_SCOPE);
-    return { data: { email: info.email, sendMail }, secrets: { refreshToken: tokens.refreshToken }, account: info.email };
+    const granted = tokens.scope.split(/\s+/);
+    const sendMail = granted.includes(GMAIL_SEND_SCOPE);
+    const readDrive = granted.includes(DRIVE_READONLY_SCOPE);
+    return { data: { email: info.email, sendMail, readDrive }, secrets: { refreshToken: tokens.refreshToken }, account: info.email };
   },
 };
 

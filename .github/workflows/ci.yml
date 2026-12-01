@@ -28,6 +28,8 @@ jobs:
         with:
           node-version: 22
           cache: pnpm
+      # pdftotext, which the Drive tools read PDFs with (the Docker image installs it too).
+      - run: sudo apt-get update -qq && sudo apt-get install -y --no-install-recommends poppler-utils
       - run: pnpm install --frozen-lockfile
       - run: pnpm typecheck
       - run: pnpm test

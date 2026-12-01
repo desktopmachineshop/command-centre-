@@ -66,7 +66,7 @@ const AREAS = [
         "Trips and holidays: keeps each trip's itinerary, packing list and jobs before leaving in the travel tools, improves the re-usable packing and task templates after each trip, and turns a loose idea into costed options using what the brain knows about past trips.",
       intents: ["plan"],
       skills: ["brain-notes", "personal-assistant", "trip-planning"],
-      mcpServers: ["brain", "pa", "travel"],
+      mcpServers: ["brain", "pa", "travel", "drive"],
       actions: ["brain.write", "notify", "calendar.create"],
       kpis: ["Every booked trip has its itinerary, jobs and packing list", "Templates updated after each trip"],
       autonomyNotes:
@@ -114,7 +114,8 @@ export default defineVertical({
   // mail: read-only lookups in this business's mailboxes (and, for the Chief of Staff, every one).
   // opengym: Dave's workouts and weigh-ins (read-only), while openGym is connected.
   // travel: trips, itineraries, packing lists and the re-usable list templates.
-  mcpServers: ["brain", "pa", "mail", "opengym", "travel"],
+  // drive: read-only Google Drive (files shared with Dave included), e.g. a trip's booking folder.
+  mcpServers: ["brain", "pa", "mail", "opengym", "travel", "drive"],
   // The morning brief moved to the Chief of Staff (src/org.ts), whose tasks run in this vertical.
   // notify only reaches Dave's own devices, so the brief is sent without an approval step and reported in the digest
   // (INTERNAL_AUTO_POLICIES, shared by every vertical, with reminders and to-dos).
