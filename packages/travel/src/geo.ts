@@ -1,3 +1,4 @@
+import { eircodeOf } from "./eircode";
 import { itemDay, type Trip, type TripItem } from "./model";
 import { ROUTE_MODES, type RouteFinder, routeKey } from "./route";
 import type { PgTravelStore } from "./store";
@@ -41,9 +42,19 @@ export interface GeocoderOptions {
   /** At most one request per this many ms (Nominatim's policy: 1 a second). */
   minIntervalMs?: number;
   sleep?: (ms: number) => Promise<void>;
+  /**
+   * A Google Maps Platform key with the Geocoding API (Accounts, Google OAuth client), read on
+   * each lookup: Eircodes are looked up there exactly, and anything OpenStreetMap can't find.
+   */
+  googleKey?: () => string | null | undefined;
+  googleUrl?: string;
 }
 
 export const NOMINATIM_URL = "https://nominatim.openstreetmap.org";
+export const GOOGLE_GEOCODE_URL = "https://maps.googleapis.com/maps/api/geocode/json";
+
+/** Ireland, roughly: a hit for an Eircode outside it is wrong. */
+const inIreland = (p: { lat: number; lng: number }) => p.lat > 51.2 && p.lat < 55.5 && p.lng > -10.8 && p.lng < -5.3;
 
 /**
  * Looks places up on OpenStreetMap's Nominatim, at most one request a second, with every answer
@@ -56,6 +67,8 @@ export class Geocoder {
   private readonly userAgent: string;
   private readonly minIntervalMs: number;
   private readonly sleep: (ms: number) => Promise<void>;
+  private readonly googleKey: () => string | null | undefined;
+  private readonly googleUrl: string;
   private queue: Promise<unknown> = Promise.resolve();
   private last = 0;
   readonly provider = "nominatim";
@@ -69,19 +82,66 @@ export class Geocoder {
     this.userAgent = opts.userAgent ?? "CommandCentre/1.0 (self-hosted personal trip planner)";
     this.minIntervalMs = opts.minIntervalMs ?? 1100;
     this.sleep = opts.sleep ?? ((ms) => new Promise((r) => setTimeout(r, ms)));
+    this.googleKey = opts.googleKey ?? (() => null);
+    this.googleUrl = opts.googleUrl ?? GOOGLE_GEOCODE_URL;
   }
 
   /** Where `text` is, or null when nobody knows. */
   async lookup(text: string): Promise<GeoHit | null> {
     const coords = parseCoordinates(text);
     if (coords) return { name: text.trim(), ...coords };
+    const eircode = eircodeOf(text);
+    if (eircode) return this.lookupEircode(eircode);
     const q = geoQuery(text);
     if (!q) return null;
+    const key = this.googleKey() || null;
     const cached = await this.store.cachedPlace(q);
-    if (cached) return cached.found ? { name: cached.name ?? text, lat: cached.lat!, lng: cached.lng! } : null;
-    const hit = await this.paced(() => this.search(q));
-    await this.store.cachePlace(q, hit, this.provider);
+    // A miss is tried again on Google once there's a key for it.
+    if (cached && (cached.found || !key || cached.provider === "google")) return cached.found ? { name: cached.name ?? text, lat: cached.lat!, lng: cached.lng! } : null;
+    let hit = cached ? null : await this.paced(() => this.search(q));
+    let provider = this.provider;
+    if (!hit && key) {
+      hit = await this.google(text.trim(), key);
+      provider = "google";
+    }
+    await this.store.cachePlace(q, hit, provider);
     return hit;
+  }
+
+  /**
+   * An Eircode: exactly, on Google, with a Maps key; otherwise the middle of its routing area
+   * (its post town), said to be approximate. Never a text search on OpenStreetMap, which doesn't
+   * know them and finds something else entirely.
+   */
+  private async lookupEircode(e: { code: string; key: string; town: string }): Promise<GeoHit | null> {
+    const q = `eircode ${e.code.toLowerCase()}`;
+    const key = this.googleKey() || null;
+    const cached = await this.store.cachedPlace(q);
+    if (cached && !(key && cached.provider === "eircode-area")) return cached.found ? { name: cached.name ?? e.code, lat: cached.lat!, lng: cached.lng! } : null;
+    if (key) {
+      const exact = await this.google(e.code, key, "IE");
+      if (exact && inIreland(exact)) {
+        await this.store.cachePlace(q, exact, "google");
+        return exact;
+      }
+    }
+    const town = await this.paced(() => this.search(`${e.town.toLowerCase()}, ireland`, "ie"));
+    const hit = town ? { name: `${e.code}: near ${e.town} (the area, not the exact address)`, lat: town.lat, lng: town.lng } : null;
+    await this.store.cachePlace(q, hit, "eircode-area");
+    return hit;
+  }
+
+  /** Google's Geocoding API: the first match, or null; a refused key or failed request throws. */
+  private async google(text: string, key: string, country?: string): Promise<GeoHit | null> {
+    const url = `${this.googleUrl}?address=${encodeURIComponent(text)}${country ? `&components=country:${country}` : ""}&key=${encodeURIComponent(key)}`;
+    const res = await this.fetch(url, { signal: AbortSignal.timeout(10_000) });
+    const body = (await res.json().catch(() => ({}))) as { status?: string; error_message?: string; results?: { formatted_address?: string; geometry?: { location?: { lat?: number; lng?: number } } }[] };
+    if (body.status === "ZERO_RESULTS") return null;
+    if (!res.ok || body.status !== "OK") throw new Error(`Google place lookup failed: ${body.status ?? res.status}${body.error_message ? ` (${body.error_message})` : ""}`);
+    const first = body.results?.[0];
+    const at = first?.geometry?.location;
+    if (at?.lat == null || at.lng == null) return null;
+    return { name: first!.formatted_address ?? text, lat: at.lat, lng: at.lng };
   }
 
   private paced<T>(fn: () => Promise<T>): Promise<T> {
@@ -95,8 +155,8 @@ export class Geocoder {
     return run;
   }
 
-  private async search(q: string): Promise<GeoHit | null> {
-    const url = `${this.baseUrl}/search?format=jsonv2&limit=1&q=${encodeURIComponent(q)}`;
+  private async search(q: string, country?: string): Promise<GeoHit | null> {
+    const url = `${this.baseUrl}/search?format=jsonv2&limit=1&q=${encodeURIComponent(q)}${country ? `&countrycodes=${country}` : ""}`;
     const res = await this.fetch(url, { headers: { "user-agent": this.userAgent, "accept-language": "en" }, signal: AbortSignal.timeout(10_000) });
     if (!res.ok) throw new Error(`place lookup failed: ${res.status} ${res.statusText}`);
     const body = (await res.json()) as { lat?: string; lon?: string; display_name?: string; name?: string }[];

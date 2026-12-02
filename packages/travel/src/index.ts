@@ -1,6 +1,7 @@
 export * from "./actions";
 export * from "./documents";
 export * from "./drive";
+export * from "./eircode";
 export * from "./folders";
 export * from "./geo";
 export * from "./mcp";

@@ -2,7 +2,7 @@ import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import type pg from "pg";
 import { afterAll, beforeEach, describe, expect, it } from "vitest";
-import { createTravelMcpServer, distanceKm, Geocoder, geoQuery, mapPoints, parseCoordinates, placeQueries, type PgTravelStore, TravelLocator, tripGpx, tripKml } from "../src";
+import { createTravelMcpServer, distanceKm, EIRCODE_AREAS, eircodeOf, Geocoder, geoQuery, mapPoints, parseCoordinates, placeQueries, type PgTravelStore, TravelLocator, tripGpx, tripKml } from "../src";
 import { DB_URL, freshOps } from "./db";
 
 describe("place text", () => {
@@ -23,6 +23,18 @@ describe("place text", () => {
     expect(placeQueries("Lisbon Airport", "Lisbon, Portugal")).toEqual(["Lisbon Airport"]);
     expect(placeQueries("BRS", "Lisbon")).toEqual(["BRS"]);
     expect(placeQueries("Rossio station", null)).toEqual(["Rossio station"]);
+  });
+
+  it("recognises Irish Eircodes, alone or in an address", () => {
+    expect(eircodeOf("W12 KC82")).toEqual({ code: "W12 KC82", key: "W12", town: "Newbridge" });
+    expect(eircodeOf("w12kc82")).toMatchObject({ code: "W12 KC82" });
+    expect(eircodeOf("Main Street, Newbridge, Co. Kildare W12 KC82")).toMatchObject({ code: "W12 KC82" });
+    expect(eircodeOf("D6W XY12")).toMatchObject({ key: "D6W", town: "Dublin 6W" });
+    // Not a routing key, or not an Eircode at all.
+    expect(eircodeOf("B12 KC82")).toBeNull();
+    expect(eircodeOf("W12 8QQ")).toBeNull(); // a London postcode
+    expect(eircodeOf("Hotel 123, Lisbon")).toBeNull();
+    expect(Object.keys(EIRCODE_AREAS)).toHaveLength(139);
   });
 
   it("measures straight-line distance", () => {
@@ -71,6 +83,73 @@ describe.skipIf(!DB_URL)("finding places", () => {
     expect(osm.calls.map((c) => c.q)).toEqual(["rossio station, lisbon", "nowhere street"]);
     expect(osm.calls[0]!.ua).toMatch(/^CommandCentre\//);
     expect(waits.length).toBe(1); // the second request waited for its slot
+  });
+
+  it("puts an Eircode near its area's town without a Google key, and exactly with one", async () => {
+    const osm = nominatim({ "newbridge, ireland": [53.1819, -6.7967], "w12 kc82": [34.49, 133.43] });
+    const google: string[] = [];
+    let key: string | null = null;
+    const fetch = (async (input: string | URL | Request, init?: RequestInit) => {
+      const url = new URL(String(input));
+      if (url.host !== "maps.test") return osm.fetch(input, init);
+      google.push(url.searchParams.get("address")!);
+      expect(url.searchParams.get("components")).toBe("country:IE");
+      return Response.json({ status: "OK", results: [{ formatted_address: "1 Main St, Newbridge, Co. Kildare, W12 KC82", geometry: { location: { lat: 53.18, lng: -6.8 } } }] });
+    }) as typeof globalThis.fetch;
+    const geo = new Geocoder(store, { fetch, minIntervalMs: 0, googleKey: () => key, googleUrl: "https://maps.test/geocode/json" });
+    // Never the text search (which finds a station in Japan): the area's town, in Ireland.
+    const near = await geo.lookup("W12 KC82, Dublin");
+    expect(near).toMatchObject({ lat: 53.1819, lng: -6.7967 });
+    expect(near!.name).toMatch(/near Newbridge/);
+    expect(osm.calls.map((c) => c.q)).toEqual(["newbridge, ireland"]);
+    // With a key: Google, and the area guess is replaced.
+    key = "k";
+    expect(await geo.lookup("w12kc82")).toMatchObject({ lat: 53.18, lng: -6.8, name: "1 Main St, Newbridge, Co. Kildare, W12 KC82" });
+    expect(await geo.lookup("W12 KC82")).toMatchObject({ lat: 53.18 });
+    expect(google).toEqual(["W12 KC82"]);
+  });
+
+  it("asks Google for what OpenStreetMap can't find, once there's a key", async () => {
+    const osm = nominatim({});
+    let key: string | null = null;
+    const asked: string[] = [];
+    const fetch = (async (input: string | URL | Request, init?: RequestInit) => {
+      const url = new URL(String(input));
+      if (url.host !== "maps.test") return osm.fetch(input, init);
+      asked.push(url.searchParams.get("address")!);
+      return Response.json({ status: "OK", results: [{ formatted_address: "Somewhere Lane", geometry: { location: { lat: 1, lng: 2 } } }] });
+    }) as typeof globalThis.fetch;
+    const geo = new Geocoder(store, { fetch, minIntervalMs: 0, googleKey: () => key, googleUrl: "https://maps.test/geocode/json" });
+    expect(await geo.lookup("Somewhere Lane")).toBeNull();
+    key = "k";
+    expect(await geo.lookup("Somewhere Lane")).toMatchObject({ lat: 1, lng: 2 });
+    expect(osm.calls).toHaveLength(1);
+    expect(asked).toEqual(["Somewhere Lane"]);
+  });
+
+  it("looks Eircodes up again that were missed or put outside Ireland, leaving pinned ones", async () => {
+    const trip = await store.createTrip({ title: "Kildare" }, "dave");
+    const [japan, missed, pinned, fine] = await store.addItems(
+      trip.id,
+      [
+        { kind: "stay", title: "Cottage", place: "W12 KC82" },
+        { kind: "activity", title: "Stud", toPlace: "R51 AC12", place: "Kildare town" },
+        { kind: "activity", title: "Pinned", place: "W91 XY34" },
+        { kind: "activity", title: "Fine", place: "W23 PX56" },
+      ],
+      "dave",
+    );
+    await store.setLocated(japan!.id, "place", "W12 KC82", { lat: 34.49, lng: 133.43 });
+    await store.setLocated(missed!.id, "to", "R51 AC12", null);
+    await store.setLocated(fine!.id, "place", "W23 PX56", { lat: 53.38, lng: -6.59 });
+    await store.updateItem(pinned!.id, { placeLat: 10, placeLng: 10 });
+    expect(await store.relocateEircodes()).toBe(2);
+    const byTitle = Object.fromEntries((await store.listItems(trip.id)).map((i) => [i.title, i]));
+    expect(byTitle.Cottage).toMatchObject({ placeGeo: null, placeLat: null });
+    expect(byTitle.Stud).toMatchObject({ toGeo: null });
+    expect(byTitle.Pinned).toMatchObject({ placeGeo: "set", placeLat: 10 });
+    expect(byTitle.Fine).toMatchObject({ placeGeo: "found", placeLat: 53.38 });
+    expect(await store.relocateEircodes()).toBe(0);
   });
 
   it("doesn't cache a failed lookup", async () => {
