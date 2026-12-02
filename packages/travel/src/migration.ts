@@ -233,3 +233,20 @@ export const TRAVEL_FOLDERS_MIGRATION_SQL = `
   -- upload (added on the trip page) | copy (of another Drive file) | note (a Google Doc an agent keeps)
   alter table trip_files add column kind text not null default 'upload';
 `;
+
+/**
+ * Trip folders chosen by Dave: a trip can link any Drive folder its account can see (one a
+ * friend shared, say) instead of a made one. `drive_folder_how` says which (linked folders are
+ * never renamed); `drive_folder_writable` whether the summary can be written there; `drive_auto`
+ * whether the trip gets a folder made by itself: trips from now on do, older ones are set by hand.
+ */
+export const TRAVEL_FOLDER_LINKS_MIGRATION_ID = "0036_travel_folder_links";
+
+export const TRAVEL_FOLDER_LINKS_MIGRATION_SQL = `
+  alter table trips
+    add column drive_folder_how text,
+    add column drive_folder_writable boolean,
+    add column drive_auto boolean not null default false;
+  update trips set drive_folder_how = 'created', drive_folder_writable = true where drive_folder_id is not null;
+  alter table trips alter column drive_auto set default true;
+`;

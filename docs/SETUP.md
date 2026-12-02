@@ -1461,24 +1461,32 @@ the last 4 characters of a number) and reads files from Drive when you open one.
 For keeping documents, the app writes only with the `drive.file` permission: folders and files it
 made, and folders you picked in Google's picker, never the rest of your Drive.
 
-**Trip folders kept up to date.** With Trip folders set, every trip that isn't done gets its own
-folder there as soon as it exists ("Dublin (2027-12)"), renamed with the trip. In it, a
+**Trip folders kept up to date.** With Trip folders set, every new trip gets its own folder there
+as soon as it's made ("Dublin (2027-12)"), renamed with the trip. Trips from before get one only
+when you ask: in the trip's **Edit** details, **Google Drive folder** takes a pasted link to any
+folder a connected Google account can see (one a friend shared included), makes a folder, or
+unlinks it (nothing on Drive is deleted). A linked folder is never renamed, and if its account can
+only view it, nothing is written there. Settings → Travel also takes a pasted folder link for
+Documents and Trip folders. In it, a
 **trip summary** Google Doc (itinerary by day, bookings and references, jobs left, packing,
 document checks, the folder's files) is rewritten from the trip a few seconds after anything
 changes, and every 15 minutes for changes made elsewhere (a job ticked on Today). Edits made in
 the summary itself are overwritten. Agents can also put copies of Drive files there (a booking
 from a folder someone shared) and keep their own notes as Google Docs. All of this uses the
-`drive.file` permission: the app writes only in folders it made or you picked.
+`drive.file` permission, plus `drive` for folders you link: the app writes only in folders it
+made, you picked, or you linked to a trip, never anywhere else in your Drive.
 
 **Agents reading Drive.** Agents can also *read* Google Drive (the `drive` tools: list a folder
 from its link, read Docs, Sheets, PDFs and photos, search), files shared with you included, such
-as a friend's folder of trip bookings. That needs the read-only Drive permission
-(`drive.readonly`), asked for when a Google account is connected: for an account connected
-before, press **Connect** on it again on the Accounts page and allow it (Google may warn that the
-app isn't verified, since it's your own; continue). The account's **Agents can read Drive** shows
-whether it was granted. It never writes with it, and what agents read there counts as outside
-input: their changes after reading wait for your approval. The picker gets a
-short-lived token narrowed to that permission (not the calendar or Gmail the sign-in also allows).
+as a friend's folder of trip bookings. That, and linking a trip to a folder the app didn't make,
+needs the Drive permission (`drive`), asked for when a Google account is connected: for an
+account connected before, press **Connect** on it again on the Accounts page and allow it (Google
+may warn that the app isn't verified, since it's your own; continue). The account's **Agents can
+read Drive** and **Can use any Drive folder** show what was granted. Agents' Drive tools only
+read; the only writing is in a trip's own folder (its summary, copies, notes). What agents read
+counts as outside input: their changes to the trip after reading wait for your approval. Google's
+folder picker gets a short-lived token narrowed to `drive.file` (not the calendar or Gmail the
+sign-in also allows).
 Deleting a document or trip file puts it in Drive's bin, where it can be restored for 30 days.
 
 ## Notifications

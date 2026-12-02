@@ -325,11 +325,21 @@ export type TripView = {
     files: TripFile[];
     canKeepFiles: boolean;
     /** The trip's Drive folder and its summary Doc (kept up to date from the trip), once made. */
-    drive: { folder: string | null; summary: string | null; syncedAt: string | null } | null;
+    drive: {
+      folder: string | null;
+      folderName: string | null;
+      /** created: made by the app (follows the trip's name); linked: one Dave chose. */
+      how: "created" | "linked" | null;
+      /** false: the account can only read the linked folder, so nothing is written there. */
+      writable: boolean;
+      accountId: string | null;
+      summary: string | null;
+      syncedAt: string | null;
+    } | null;
   };
 };
 /** Where on Google Drive documents or trip folders go (Travel settings). */
-export type DriveLocation = { accountId: string; folderId: string; folderName: string; path: string | null; webViewLink: string | null; how: "picked" | "created" };
+export type DriveLocation = { accountId: string; folderId: string; folderName: string; path: string | null; webViewLink: string | null; how: "picked" | "created" | "linked" };
 export type TravelSettingsView = {
   documents: DriveLocation | null;
   trips: DriveLocation | null;
@@ -784,7 +794,7 @@ export function createApi(conn: Connection, onUnauthorized?: () => void) {
     addTripJob: (tripId: string, text: string, due?: string | null) => post<TodoItem[]>(`/travel/trips/${tripId}/jobs`, { text, due: due || null }),
     // Travel settings, documents and trip files (Google Drive).
     travelSettings: () => call<TravelSettingsView>("/travel/settings"),
-    setTravelLocation: (which: "documents" | "trips", to: { accountId: string; folderId?: string; path?: string }) =>
+    setTravelLocation: (which: "documents" | "trips", to: { accountId: string; folderId?: string; link?: string; path?: string }) =>
       call<DriveLocation>(`/travel/settings/${which}`, { method: "PUT", body: JSON.stringify(to) }),
     clearTravelLocation: (which: "documents" | "trips") => call(`/travel/settings/${which}`, { method: "DELETE" }),
     pickerToken: (accountId: string) => post<{ accessToken: string; expiresAt: number; apiKey: string; appId: string }>("/travel/settings/picker-token", { accountId }),
@@ -805,6 +815,10 @@ export function createApi(conn: Connection, onUnauthorized?: () => void) {
     },
     deleteTripFile: (id: string, keepFile = false) => call(`/travel/files/${id}${keepFile ? "?keepFile=1" : ""}`, { method: "DELETE" }),
     tripFolder: (tripId: string) => post<{ link: string | null }>(`/travel/trips/${tripId}/folder`),
+    /** Uses a Drive folder Dave already has for the trip (its link); any account that can see it, or the one given. */
+    linkTripFolder: (tripId: string, link: string, accountId?: string | null) =>
+      call<{ name: string; link: string | null; writable: boolean; accountId: string }>(`/travel/trips/${tripId}/folder`, { method: "PUT", body: JSON.stringify({ link, accountId: accountId || undefined }) }),
+    unlinkTripFolder: (tripId: string) => call(`/travel/trips/${tripId}/folder`, { method: "DELETE" }),
     /** A plain link to a document or trip file: the session cookie authenticates it (not an admin-token connection). */
     travelFileUrl: (path: string) => (conn.token ? null : `${base}/api${path}`),
     /** A document's or trip file's bytes, read through the server from Drive. */

@@ -278,7 +278,7 @@ export function createTravelMcpServer(deps: TravelMcpDeps): McpServer {
     },
     async ({ tripId }) =>
       folderTool(tripId, async (trip, f) => {
-        const synced = await f.sync(trip);
+        const synced = await f.sync(trip, { create: true });
         const files = await deps.documents!.tripFiles(trip.id);
         return [
           `Folder: ${synced.folderLink ?? "(no link)"}`,
@@ -286,6 +286,23 @@ export function createTravelMcpServer(deps: TravelMcpDeps): McpServer {
           "Files:",
           ...(files.length ? files.map((x) => `- ${x.name} [${x.kind}]${x.webLink ? ` ${x.webLink}` : ""} (id ${x.id})`) : ["- none yet"]),
         ].join("\n");
+      }),
+  );
+
+  server.registerTool(
+    "link_trip_folder",
+    {
+      description:
+        "Use a Google Drive folder Dave already has as the trip's folder, from its link (a folder a friend shared with the trip's bookings, say): the trip summary and saved copies go there from then on. Any connected Google account that can see it is used. The folder is never renamed.",
+      inputSchema: { tripId: z.string(), folder: z.string().describe("A Drive folder link or id") },
+    },
+    async ({ tripId, folder }) =>
+      folderTool(tripId, async (trip) => {
+        const r = await deps.documents!.linkTripFolder(trip, folder);
+        deps.folders?.schedule();
+        return r.writable
+          ? `The trip now uses "${r.name}" (${r.link ?? "no link"}). Its summary will appear there shortly.`
+          : `The trip now uses "${r.name}", but its Google account can only view it, so nothing will be written there. Tell Dave: it needs edit access to that folder.`;
       }),
   );
 

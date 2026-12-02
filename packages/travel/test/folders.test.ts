@@ -138,3 +138,81 @@ describe("summary of an empty trip", () => {
     expect(html).toContain("Nothing on the list.");
   });
 });
+
+describe.skipIf(!DB_URL)("trip folders Dave links", () => {
+  let pool: pg.Pool;
+  let store: PgTravelStore;
+  let ops: TravelOps;
+  let fake: FakeDrive;
+  let docs: TravelDocuments;
+  let folders: TripFolders;
+  // "home" sees only its own folders; "other" (the account a friend shared with) sees everything.
+  const client = (id: string) => (id === "home" || id === "other" ? new DriveClient({ clientId: "c", clientSecret: "s", refreshToken: id }, { fetch: fake.fetchFor(id === "other") }) : null);
+
+  beforeEach(async () => {
+    await pool?.end();
+    let pa: PgPaStore;
+    ({ pool, store, pa, ops } = await freshOps(new Date("2027-03-01T09:00:00Z")));
+    fake = new FakeDrive();
+    docs = new TravelDocuments({ db: pool, pa, timeZone: "Europe/London", drive: client, accountIds: () => ["home", "other"] });
+    folders = new TripFolders({ db: pool, ops, documents: docs, drive: client, delayMs: 0 });
+    await docs.setLocation("trips", { accountId: "home", folderId: fake.addFolder("Trips") });
+  });
+  afterAll(async () => {
+    await pool?.end();
+  });
+
+  it("makes folders for new trips by itself, but not for trips from before", async () => {
+    const old = await store.createTrip({ title: "Old trip" }, "dave");
+    await pool.query(`update trips set drive_auto = false where id = $1`, [old.id]);
+    const fresh = await store.createTrip({ title: "New trip" }, "dave");
+    await folders.sweep();
+    expect(await docs.tripFolderInfo(old.id)).toBeNull();
+    expect(await docs.tripFolderInfo(fresh.id)).toMatchObject({ how: "created", name: "New trip", writable: true });
+  });
+
+  it("uses a shared folder linked by hand: found through the account it's shared with, never renamed", async () => {
+    const trip = await store.createTrip({ title: "Dublin", startDate: "2027-12-03" }, "dave");
+    await pool.query(`update trips set drive_auto = false where id = $1`, [trip.id]);
+    const shared = fake.addFolder("2027-12 Dublin", "shared", { unreadable: true });
+    await expect(docs.linkTripFolder(trip, "not a link")).rejects.toThrow(/isn't a Google Drive folder link/);
+    const linked = await docs.linkTripFolder(trip, `https://drive.google.com/drive/folders/${shared}?usp=sharing`);
+    expect(linked).toMatchObject({ name: "2027-12 Dublin", accountId: "other", writable: true });
+    await folders.sweep();
+    const info = (await folders.links(trip.id))!;
+    expect(info).toMatchObject({ how: "linked", folderName: "2027-12 Dublin", accountId: "other" });
+    const summaryId = info.summary!.split("/").pop()!;
+    expect(fake.files.get(summaryId)!.parents).toEqual([shared]);
+    await ops.updateTrip(trip.id, { title: "Dublin with John" });
+    await folders.sweep();
+    expect(fake.files.get(shared)!.name).toBe("2027-12 Dublin");
+    expect(fake.files.get(summaryId)!.name).toBe("Dublin with John: trip summary");
+
+    // Unlinked: forgotten, nothing deleted, and no new folder made by itself.
+    await docs.unlinkTripFolder(trip.id);
+    await folders.sweep();
+    expect(await docs.tripFolderInfo(trip.id)).toBeNull();
+    expect(fake.files.get(shared)!.trashed).toBe(false);
+  });
+
+  it("writes nothing into a linked folder the account can only read, and says so", async () => {
+    const trip = await store.createTrip({ title: "Paris" }, "dave");
+    const viewOnly = fake.addFolder("Paris bookings", "shared", { unreadable: true, readOnly: true });
+    expect(await docs.linkTripFolder(trip, viewOnly, "other")).toMatchObject({ writable: false });
+    await folders.sweep();
+    expect((await folders.links(trip.id)).summary).toBeNull();
+    await expect(folders.writeNote(trip, "Ideas", "- x", "agent")).rejects.toThrow(/read-only/);
+    // A linked folder that's gone is reported, not replaced.
+    fake.files.get(viewOnly)!.trashed = true;
+    await expect(docs.tripFolder(trip)).rejects.toThrow(/can't be reached any more/);
+  });
+
+  it("sets the Documents and Trip folders locations from a pasted link", async () => {
+    const mine = fake.addFolder("Family papers");
+    expect(await docs.setLocation("documents", { accountId: "home", link: `https://drive.google.com/drive/folders/${mine}` })).toMatchObject({ how: "linked", folderName: "Family papers" });
+    const theirs = fake.addFolder("Shared trips", "shared", { unreadable: true });
+    await expect(docs.setLocation("trips", { accountId: "home", link: theirs })).rejects.toThrow(/can't see that folder/);
+    const ro = fake.addFolder("Read only", "shared", { unreadable: true, readOnly: true });
+    await expect(docs.setLocation("trips", { accountId: "other", link: ro })).rejects.toThrow(/read-only/);
+  });
+});

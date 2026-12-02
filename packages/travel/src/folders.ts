@@ -179,8 +179,14 @@ export class TripFolders {
   }
 
   private async syncAll() {
-    if (!(await this.deps.documents.settings()).trips) return;
+    const location = (await this.deps.documents.settings()).trips;
+    // Trips with a folder (made or linked), and new trips, which get one made.
+    const { rows } = await this.deps.db.query(`select id from trips where status <> 'done' and (drive_folder_id is not null or drive_auto)`);
+    const wanted = new Set(rows.map((r) => r.id as string));
     for (const trip of await this.deps.ops.store.listTrips()) {
+      if (!wanted.has(trip.id)) continue;
+      const info = await this.deps.documents.tripFolderInfo(trip.id);
+      if (!info && !location) continue;
       try {
         await this.sync(trip);
       } catch (err) {
@@ -189,8 +195,14 @@ export class TripFolders {
     }
   }
 
-  /** One trip: its folder made (or renamed), and its summary rewritten if anything in it changed. */
-  async sync(trip: Trip): Promise<{ folderLink: string | null; summaryLink: string | null; wrote: boolean }> {
+  /**
+   * One trip: its folder made (or renamed), and its summary rewritten if anything in it changed.
+   * A folder is made only for a trip that gets one by itself (new trips), or with `create` (an
+   * agent asked for the trip's folder); never for one Dave unlinked or set up before.
+   */
+  async sync(trip: Trip, opts: { create?: boolean } = {}): Promise<{ folderLink: string | null; summaryLink: string | null; wrote: boolean }> {
+    const { rows: now } = await this.deps.db.query(`select drive_folder_id, drive_auto from trips where id = $1`, [trip.id]);
+    if (!now[0] || (!now[0].drive_folder_id && !now[0].drive_auto && !opts.create)) return { folderLink: null, summaryLink: null, wrote: false };
     const { store } = this.deps.ops;
     const [items, packing, jobs, docs, files] = await Promise.all([
       store.listItems(trip.id),
@@ -206,9 +218,13 @@ export class TripFolders {
     const row = rows[0] ?? {};
     if (row.drive_folder_id && row.summary_doc_id && row.summary_hash === hash) return { folderLink: row.drive_folder_link, summaryLink: row.summary_doc_link, wrote: false };
     const folder = await this.deps.documents.tripFolder(trip);
+    const info = await this.deps.documents.tripFolderInfo(trip.id);
+    // A linked folder the account can only read: nothing is written there.
+    if (info && !info.writable) return { folderLink: folder.link, summaryLink: null, wrote: false };
     const drive = this.deps.drive(folder.accountId);
-    if (!drive) throw new TravelInputError("The trip folders' Google account isn't connected any more");
-    if (row.drive_folder_name && row.drive_folder_name !== name && folder.folderId === row.drive_folder_id) await drive.rename(folder.folderId, name).catch(() => null);
+    if (!drive) throw new TravelInputError("The trip folder's Google account isn't connected any more");
+    // Only folders the app made follow the trip's name; a linked one is Dave's (or a friend's) to name.
+    if (info?.how === "created" && row.drive_folder_name && row.drive_folder_name !== name && folder.folderId === row.drive_folder_id) await drive.rename(folder.folderId, name).catch(() => null);
     // A new folder (the old one went to the bin) needs a new summary too.
     const existing = folder.folderId === row.drive_folder_id ? row.summary_doc_id : null;
     let doc;
@@ -219,18 +235,37 @@ export class TripFolders {
       doc = await drive.putDoc(folder.folderId, `${trip.title}: trip summary`, html, null);
     }
     await this.deps.db.query(
-      `update trips set drive_folder_name = $2, summary_doc_id = $3, summary_doc_link = $4, summary_hash = $5, summary_synced_at = now() where id = $1`,
+      `update trips set drive_folder_name = case when drive_folder_how = 'linked' then drive_folder_name else $2 end, summary_doc_id = $3, summary_doc_link = $4,
+         summary_hash = $5, summary_synced_at = now() where id = $1`,
       [trip.id, name, doc.id, doc.webViewLink, hash],
     );
     return { folderLink: folder.link, summaryLink: doc.webViewLink, wrote: true };
   }
 
   /** The trip's folder and summary, for the page and agents. */
-  async links(tripId: string): Promise<{ folder: string | null; summary: string | null; syncedAt: string | null }> {
-    if (!isUuid(tripId)) return { folder: null, summary: null, syncedAt: null };
-    const { rows } = await this.deps.db.query(`select drive_folder_link, summary_doc_link, summary_synced_at from trips where id = $1`, [tripId]);
+  async links(tripId: string): Promise<{
+    folder: string | null;
+    folderName: string | null;
+    how: "created" | "linked" | null;
+    writable: boolean;
+    accountId: string | null;
+    summary: string | null;
+    syncedAt: string | null;
+  }> {
+    const none = { folder: null, folderName: null, how: null, writable: true, accountId: null, summary: null, syncedAt: null };
+    if (!isUuid(tripId)) return none;
+    const { rows } = await this.deps.db.query(`select drive_folder_link, drive_folder_name, drive_folder_how, drive_folder_writable, drive_account, summary_doc_link, summary_synced_at from trips where id = $1`, [tripId]);
     const r = rows[0];
-    return { folder: r?.drive_folder_link ?? null, summary: r?.summary_doc_link ?? null, syncedAt: r?.summary_synced_at ? new Date(r.summary_synced_at).toISOString() : null };
+    if (!r) return none;
+    return {
+      folder: r.drive_folder_link ?? null,
+      folderName: r.drive_folder_name ?? null,
+      how: r.drive_folder_link ? (r.drive_folder_how === "linked" ? "linked" : "created") : null,
+      writable: r.drive_folder_writable !== false,
+      accountId: r.drive_account ?? null,
+      summary: r.summary_doc_link ?? null,
+      syncedAt: r.summary_synced_at ? new Date(r.summary_synced_at).toISOString() : null,
+    };
   }
 
   /**
@@ -238,10 +273,17 @@ export class TripFolders {
    * trip's folder. Drive copies it directly when the trip folders' account can read it;
    * otherwise it's read with whichever connected account can, and uploaded.
    */
+  private async writableFolder(trip: Trip) {
+    const folder = await this.deps.documents.tripFolder(trip);
+    const info = await this.deps.documents.tripFolderInfo(trip.id);
+    if (info && !info.writable) throw new TravelInputError(`The trip's folder (${info.name ?? "linked"}) is read-only for its Google account, so nothing can be saved in it`);
+    return folder;
+  }
+
   async saveCopy(trip: Trip, linkOrId: string, name: string | null, createdBy: CreatedBy): Promise<TripFile> {
     const id = driveIdOf(linkOrId);
     if (!id) throw new TravelInputError("That isn't a Google Drive link or file id");
-    const folder = await this.deps.documents.tripFolder(trip);
+    const folder = await this.writableFolder(trip);
     const drive = this.deps.drive(folder.accountId)!;
     let copied;
     try {
@@ -280,7 +322,7 @@ export class TripFolders {
   /** A note (markdown-ish text) as a Google Doc in the trip's folder; the same title updates it. */
   async writeNote(trip: Trip, title: string, text: string, createdBy: CreatedBy): Promise<TripFile> {
     if (!title.trim()) throw new TravelInputError("A note needs a title");
-    const folder = await this.deps.documents.tripFolder(trip);
+    const folder = await this.writableFolder(trip);
     const drive = this.deps.drive(folder.accountId)!;
     const { rows } = await this.deps.db.query(`select * from trip_files where trip_id = $1 and kind = 'note' and lower(name) = lower($2) limit 1`, [trip.id, title.trim()]);
     const existing = rows[0];

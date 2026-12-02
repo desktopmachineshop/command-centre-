@@ -1,4 +1,4 @@
-import { type FormEvent, useRef, useState } from "react";
+import { type FormEvent, useEffect, useRef, useState } from "react";
 import type { Api, DocumentKind, DriveLocation, TravelDocument, TravelSettingsView, TripView } from "../api";
 import { Icon } from "../icons";
 import { type LiveFeed, useLoad } from "../live";
@@ -155,6 +155,7 @@ function LocationCard({
   const current: DriveLocation | null = view[which];
   const [account, setAccount] = useState(current?.accountId ?? view.accounts[0]!.id);
   const [path, setPath] = useState(current?.path ?? suggested);
+  const [link, setLink] = useState("");
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<string | null>(null);
   const act = async (fn: () => Promise<unknown>) => {
@@ -215,9 +216,21 @@ function LocationCard({
             >
               <Icon name="storage" /> Choose a folder in Google Drive…
             </button>
-            <span className="muted small">or make one:</span>
+            <span className="muted small">or paste a folder link, or make one:</span>
           </div>
         )}
+        <form
+          className="row wrap travel-add"
+          onSubmit={(e) => {
+            e.preventDefault();
+            if (link.trim()) void act(() => api.setTravelLocation(which, { accountId: account, link: link.trim() }).then(() => setLink("")));
+          }}
+        >
+          <input className="grow" value={link} onChange={(e) => setLink(e.target.value)} aria-label={`${title}: Drive folder link`} placeholder="Paste a link to a folder you already have" />
+          <button type="submit" disabled={busy || !link.trim()}>
+            Use this folder
+          </button>
+        </form>
         <form
           className="row wrap travel-add"
           onSubmit={(e) => {
@@ -561,5 +574,117 @@ export function TripDocuments({ api, view, run }: { api: Api; view: TripView; ru
         )}
       </section>
     </div>
+  );
+}
+
+// --- A trip's Drive folder (in the trip's Edit details) ---
+
+/**
+ * The trip's Google Drive folder: open it, use one Dave already has (paste its link: any folder a
+ * connected Google account can see, one a friend shared included), make one, or unlink it.
+ */
+export function TripFolderField({ api, view, changed }: { api: Api; view: TripView; changed: () => void }) {
+  const drive = view.documents?.drive ?? null;
+  const [accounts, setAccounts] = useState<TravelSettingsView["accounts"] | null>(null);
+  const [link, setLink] = useState("");
+  const [account, setAccount] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState<string | null>(null);
+  const [note, setNote] = useState<string | null>(null);
+  useEffect(() => {
+    api.travelSettings().then((s) => setAccounts(s.accounts)).catch(() => setAccounts([]));
+  }, [api]);
+  const act = async (fn: () => Promise<string | null>) => {
+    setBusy(true);
+    setErr(null);
+    setNote(null);
+    try {
+      setNote(await fn());
+      changed();
+    } catch (e) {
+      setErr((e as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  };
+  const name = (id: string | null) => accounts?.find((a) => a.id === id)?.email ?? id;
+  return (
+    <section className="trip-folder-field" data-help-pane="travel.trip-folder">
+      <h4>Google Drive folder</h4>
+      {drive?.folder ? (
+        <p className="row wrap travel-current">
+          <Icon name="storage" />
+          <span className="grow">
+            <a href={drive.folder} target="_blank" rel="noreferrer">
+              {drive.folderName ?? "Trip folder"}
+            </a>
+            <span className="muted small">
+              {" "}
+              · {drive.how === "linked" ? "linked" : "made by the app"}
+              {drive.accountId ? ` · ${name(drive.accountId)}` : ""}
+            </span>
+          </span>
+          <a
+            className="small danger-link"
+            onClick={() =>
+              confirm("Stop using this folder for the trip? Nothing in it is deleted.") &&
+              void act(async () => {
+                await api.unlinkTripFolder(view.trip.id);
+                return "Unlinked.";
+              })
+            }
+          >
+            Unlink
+          </a>
+        </p>
+      ) : (
+        <p className="muted small">No folder yet.</p>
+      )}
+      {drive?.folder && !drive.writable && <p className="small overdue">That account can only view this folder, so the trip summary and copies can't be kept in it.</p>}
+      <form
+        className="row wrap travel-add"
+        onSubmit={(e) => {
+          e.preventDefault();
+          if (!link.trim()) return;
+          void act(async () => {
+            const r = await api.linkTripFolder(view.trip.id, link.trim(), account || null);
+            setLink("");
+            return r.writable ? `Using ${r.name}. The trip summary will appear there shortly.` : `Using ${r.name}, view only: nothing will be written there.`;
+          });
+        }}
+      >
+        <input className="grow" value={link} onChange={(e) => setLink(e.target.value)} placeholder="Paste a Drive folder link" aria-label="Drive folder link" />
+        {accounts && accounts.length > 1 && (
+          <select value={account} onChange={(e) => setAccount(e.target.value)} aria-label="Google account">
+            <option value="">Any account</option>
+            {accounts.map((a) => (
+              <option key={a.id} value={a.id}>
+                {a.email ?? a.id}
+              </option>
+            ))}
+          </select>
+        )}
+        <button type="submit" disabled={busy || !link.trim()}>
+          Use this folder
+        </button>
+      </form>
+      {!drive?.folder && (
+        <button
+          type="button"
+          className="small"
+          disabled={busy}
+          onClick={() =>
+            void act(async () => {
+              await api.tripFolder(view.trip.id);
+              return "Folder made.";
+            })
+          }
+        >
+          Make a folder in Trip folders
+        </button>
+      )}
+      {note && <p className="small muted">{note}</p>}
+      {err && <p className="error">{err}</p>}
+    </section>
   );
 }

@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { addDays, addTodos, isDate, type PgPaStore } from "@cc/pa";
 import type { DriveClient, DriveFile } from "./drive";
-import { driveName } from "./drive";
+import { DriveError, driveIdOf, driveName } from "./drive";
 import type { CreatedBy, Trip, TripItem } from "./model";
 import { isUuid, type Queryable, TravelInputError } from "./store";
 
@@ -24,10 +24,10 @@ export interface DriveLocation {
   accountId: string;
   folderId: string;
   folderName: string;
-  /** "Travel/Documents" when the app made it; null when it was picked. */
+  /** "Travel/Documents" when the app made it; null when it was picked or linked. */
   path: string | null;
   webViewLink: string | null;
-  how: "picked" | "created";
+  how: "picked" | "created" | "linked";
 }
 
 export interface TravelSettings {
@@ -228,6 +228,8 @@ export interface TravelDocumentsDeps {
   pa: PgPaStore;
   /** A Drive client for a connected Google account, or null when there's no such account. */
   drive: (accountId: string) => DriveClient | null;
+  /** The connected Google accounts' ids, to find the one a linked folder is shared with. */
+  accountIds?: () => string[];
   timeZone: string;
   now?: () => Date;
 }
@@ -265,28 +267,44 @@ export class TravelDocuments {
    * Sets where one kind of thing goes: a folder picked in Google's picker (by id), or a path the
    * app makes in My Drive ("Travel/Documents"). The folder is checked on Drive before it's saved.
    */
-  async setLocation(which: "documents" | "trips", to: { accountId: string; folderId?: string; path?: string }): Promise<DriveLocation> {
+  async setLocation(which: "documents" | "trips", to: { accountId: string; folderId?: string; link?: string; path?: string }): Promise<DriveLocation> {
     const drive = this.client(to.accountId);
     let folder: DriveFile | null;
-    if (to.folderId) {
-      folder = await drive.get(to.folderId);
-      if (!folder || folder.trashed) throw new TravelInputError("That folder can't be reached: pick it again");
-      if (folder.mimeType !== "application/vnd.google-apps.folder") throw new TravelInputError("That's a file, not a folder");
+    const linked = to.link?.trim() ? driveIdOf(to.link) : null;
+    if (to.link?.trim() && !linked) throw new TravelInputError("That isn't a Google Drive folder link");
+    const id = to.folderId ?? linked;
+    if (id) {
+      folder = await this.checkFolder(drive, id, to.link ? "link" : "pick");
+      if (!folder.canAdd) throw new TravelInputError(`${folder.name} is read-only for that account: it needs to be able to add files there`);
     } else if (to.path?.trim()) folder = await drive.ensurePath(to.path);
-    else throw new TravelInputError("Pick a folder, or give a path such as Travel/Documents");
+    else throw new TravelInputError("Pick a folder, paste a folder link, or give a path such as Travel/Documents");
     const location: DriveLocation = {
       accountId: to.accountId,
       folderId: folder.id,
       folderName: folder.name,
-      path: to.folderId ? null : to.path!.split("/").map((p) => p.trim()).filter(Boolean).join("/"),
+      path: id ? null : to.path!.split("/").map((p) => p.trim()).filter(Boolean).join("/"),
       webViewLink: folder.webViewLink,
-      how: to.folderId ? "picked" : "created",
+      how: to.folderId ? "picked" : linked ? "linked" : "created",
     };
     await this.db.query(
       `insert into travel_settings (key, value) values ($1, $2) on conflict (key) do update set value = excluded.value, updated_at = now()`,
       [which, JSON.stringify(location)],
     );
     return location;
+  }
+
+  /** A folder by id, checked: there, not in the bin, and a folder. */
+  private async checkFolder(drive: DriveClient, id: string, how: "link" | "pick"): Promise<DriveFile> {
+    const folder = await drive.get(id);
+    if (!folder || folder.trashed) {
+      throw new TravelInputError(
+        how === "pick"
+          ? "That folder can't be reached: pick it again"
+          : "That account can't see that folder. Choose the Google account it's shared with, or press Connect again on the Accounts page to allow Drive.",
+      );
+    }
+    if (folder.mimeType !== "application/vnd.google-apps.folder") throw new TravelInputError("That's a file, not a folder");
+    return folder;
   }
 
   async clearLocation(which: "documents" | "trips"): Promise<void> {
@@ -452,20 +470,84 @@ export class TravelDocuments {
 
   /** The trip's Drive folder, made in the trips location the first time ("Lisbon at Easter (2026-12)"). */
   async tripFolder(trip: Trip): Promise<{ accountId: string; folderId: string; link: string | null }> {
-    const { rows } = await this.db.query(`select drive_account, drive_folder_id, drive_folder_link from trips where id = $1`, [trip.id]);
+    const { rows } = await this.db.query(`select drive_account, drive_folder_id, drive_folder_link, drive_folder_how from trips where id = $1`, [trip.id]);
     const r = rows[0];
     if (r?.drive_folder_id) {
       const drive = this.deps.drive(r.drive_account);
       const still = drive ? await drive.get(r.drive_folder_id).catch(() => null) : null;
       if (still && !still.trashed) return { accountId: r.drive_account, folderId: r.drive_folder_id, link: r.drive_folder_link };
+      // A folder Dave linked is his to fix: never quietly replaced with a new one.
+      if (r.drive_folder_how === "linked") throw new TravelInputError("The trip's linked Drive folder can't be reached any more (unshared, or in the bin): link it again or unlink it in the trip's details");
     }
     const location = (await this.settings()).trips;
     if (!location) throw new DriveSetupError("Choose where trip folders go on Google Drive first (Settings, Travel)");
     const drive = this.client(location.accountId);
     const name = `${trip.title}${trip.startDate ? ` (${trip.startDate.slice(0, 7)})` : ""}`;
     const folder = await drive.ensureFolder(location.folderId, name);
-    await this.db.query(`update trips set drive_account = $2, drive_folder_id = $3, drive_folder_link = $4 where id = $1`, [trip.id, location.accountId, folder.id, folder.webViewLink]);
+    // Only if the trip's folder didn't change meanwhile (Dave linked one, say); otherwise use that.
+    const { rowCount } = await this.db.query(
+      `update trips set drive_account = $2, drive_folder_id = $3, drive_folder_link = $4, drive_folder_name = $5, drive_folder_how = 'created', drive_folder_writable = true,
+         summary_doc_id = null, summary_hash = null where id = $1 and drive_folder_id is not distinct from $6`,
+      [trip.id, location.accountId, folder.id, folder.webViewLink, folder.name, r?.drive_folder_id ?? null],
+    );
+    if (!rowCount) return this.tripFolder(trip);
     return { accountId: location.accountId, folderId: folder.id, link: folder.webViewLink };
+  }
+
+  /** Where a trip's folder is (or null): what it is called, how it came to be, and whether the summary can be written there. */
+  async tripFolderInfo(tripId: string): Promise<{ accountId: string; folderId: string; link: string | null; name: string | null; how: "created" | "linked"; writable: boolean } | null> {
+    if (!isUuid(tripId)) return null;
+    const { rows } = await this.db.query(`select drive_account, drive_folder_id, drive_folder_link, drive_folder_name, drive_folder_how, drive_folder_writable from trips where id = $1`, [tripId]);
+    const r = rows[0];
+    if (!r?.drive_folder_id) return null;
+    return { accountId: r.drive_account, folderId: r.drive_folder_id, link: r.drive_folder_link, name: r.drive_folder_name, how: r.drive_folder_how === "linked" ? "linked" : "created", writable: r.drive_folder_writable !== false };
+  }
+
+  /**
+   * Uses a folder Dave already has (any folder a connected Google account can see: one a friend
+   * shared, say) as the trip's folder, from its link. With no account given, the first that can
+   * see it. It's never renamed; when the account can't add files there, nothing is written to it.
+   */
+  async linkTripFolder(trip: Trip, link: string, accountId?: string | null): Promise<{ name: string; link: string | null; writable: boolean; accountId: string }> {
+    const id = driveIdOf(link);
+    if (!id) throw new TravelInputError("That isn't a Google Drive folder link");
+    const ids = accountId ? [accountId] : (this.deps.accountIds?.() ?? []);
+    if (!ids.length) throw new DriveSetupError("No Google account is connected (Accounts page)");
+    let found: { accountId: string; folder: DriveFile } | null = null;
+    for (const a of ids) {
+      const drive = this.deps.drive(a);
+      if (!drive) continue;
+      const folder = await drive.get(id).catch((err) => {
+        if (err instanceof DriveError && (err.status === 403 || err.status === 404)) return null;
+        throw err;
+      });
+      if (folder && !folder.trashed) {
+        found = { accountId: a, folder };
+        if (folder.canAdd) break;
+      }
+    }
+    if (!found) {
+      throw new TravelInputError(
+        "None of the connected Google accounts can see that folder. Connect the account it's shared with, or press Connect again on the Accounts page to allow Drive.",
+      );
+    }
+    if (found.folder.mimeType !== "application/vnd.google-apps.folder") throw new TravelInputError("That's a file, not a folder");
+    await this.db.query(
+      `update trips set drive_account = $2, drive_folder_id = $3, drive_folder_link = $4, drive_folder_name = $5, drive_folder_how = 'linked',
+         drive_folder_writable = $6, summary_doc_id = null, summary_doc_link = null, summary_hash = null, summary_synced_at = null where id = $1`,
+      [trip.id, found.accountId, found.folder.id, found.folder.webViewLink, found.folder.name, found.folder.canAdd],
+    );
+    return { name: found.folder.name, link: found.folder.webViewLink, writable: found.folder.canAdd, accountId: found.accountId };
+  }
+
+  /** Forgets the trip's folder (the folder and what's in it stay on Drive); no new one is made by itself. */
+  async unlinkTripFolder(tripId: string): Promise<void> {
+    if (!isUuid(tripId)) return;
+    await this.db.query(
+      `update trips set drive_account = null, drive_folder_id = null, drive_folder_link = null, drive_folder_name = null, drive_folder_how = null,
+         drive_folder_writable = null, drive_auto = false, summary_doc_id = null, summary_doc_link = null, summary_hash = null, summary_synced_at = null where id = $1`,
+      [tripId],
+    );
   }
 
   async addTripFile(trip: Trip, file: Upload, createdBy: CreatedBy, itemId: string | null = null): Promise<TripFile> {

@@ -5,7 +5,7 @@ import { Icon } from "../icons";
 import { type LiveFeed, useLoad } from "../live";
 import { go } from "../router";
 import { routeSummary } from "../travel-map";
-import { TravelDocuments, TripDocuments } from "./TravelDocs";
+import { TravelDocuments, TripDocuments, TripFolderField } from "./TravelDocs";
 
 /** An old address that now lives elsewhere (#/travel/settings → Settings, Travel). */
 function Redirect({ to }: { to: string }) {
@@ -237,7 +237,7 @@ function AskTravel({ api, placeholder, context }: { api: Api; placeholder: strin
   );
 }
 
-function TripDialog({ title, trip, close, save }: { title: string; trip?: Trip; close: () => void; save: (t: TripInput) => Promise<void> }) {
+function TripDialog({ title, trip, close, save, extra }: { title: string; trip?: Trip; close: () => void; save: (t: TripInput) => Promise<void>; extra?: ReactNode }) {
   const [form, setForm] = useState({
     title: trip?.title ?? "",
     destination: trip?.destination ?? "",
@@ -333,6 +333,7 @@ function TripDialog({ title, trip, close, save }: { title: string; trip?: Trip; 
         </label>
         {err && <p className="error">{err}</p>}
       </form>
+      {extra}
     </Dialog>
   );
 }
@@ -434,7 +435,15 @@ function TripPage({ api, feed, id }: { api: Api; feed: LiveFeed; id: string }) {
         </Suspense>
       )}
       <AskTravel api={api} context={`About the trip "${trip.title}" (trip id ${trip.id}).`} placeholder="Suggest things to do on the free days · add our hotel" />
-      {editing && <TripDialog title="Edit trip" trip={trip} close={() => setEditing(false)} save={(t) => run(() => api.updateTrip(trip.id, t))} />}
+      {editing && (
+        <TripDialog
+          title="Edit trip"
+          trip={trip}
+          close={() => setEditing(false)}
+          save={(t) => run(() => api.updateTrip(trip.id, t))}
+          extra={<TripFolderField api={api} view={data} changed={() => void reload()} />}
+        />
+      )}
     </section>
   );
 }

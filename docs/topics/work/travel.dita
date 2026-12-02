@@ -64,8 +64,22 @@
     <prolog><resourceid appname="command-centre" appid="travel.trip-documents"/></prolog>
     <body>
       <p>The trip's <uicontrol>Documents</uicontrol> tab checks everyone going against the documents on file: a passport that runs out before you're back, or under 6 months after (many countries want that much left), no driving licence on a trip with driving, a GHIC or insurance that ends mid-trip. Entry rules differ by country, so check anything flagged against the destination's official requirements.</p>
+      <p>To use a folder you already have, see <xref href="#trip-folder">A trip's Drive folder</xref>.</p>
       <p>Each trip has its own folder on Google Drive (once Trip folders are set in Settings, Travel), with a <uicontrol>Trip summary</uicontrol> Google Doc: the itinerary by day, bookings and their references, jobs left, packing and document checks. It is rewritten from the trip a few seconds after anything changes, so don't edit it; keep your own notes in another document in the folder. The travel assistant can save copies of bookings there from a Drive link, and keep notes of its own.</p>
       <p>Under <uicontrol>Bookings and tickets</uicontrol>, <uicontrol>Add files</uicontrol> keeps confirmations, tickets and boarding passes in the trip's own folder on Google Drive (made the first time, inside the trip folders location set in Settings, <xref href="#settings">Travel</xref>). <uicontrol>Open folder in Drive</uicontrol> opens it there.</p>
+    </body>
+  </topic>
+  <topic id="trip-folder">
+    <title>A trip's Drive folder</title>
+    <prolog><resourceid appname="command-centre" appid="travel.trip-folder"/></prolog>
+    <body>
+      <p>New trips get a folder made in Trip folders by themselves. To choose one for a trip (an older trip, or a folder a friend shared with the bookings), choose <uicontrol>Edit</uicontrol> on the trip and use <uicontrol>Google Drive folder</uicontrol>:</p>
+      <ul>
+        <li>Paste the folder's link and choose <uicontrol>Use this folder</uicontrol>. Any folder a connected Google account can see works; with more than one account, you can say which. The trip summary and saved copies go there from then on, and the folder keeps its name.</li>
+        <li><uicontrol>Make a folder in Trip folders</uicontrol> makes one instead.</li>
+        <li><uicontrol>Unlink</uicontrol> stops using the folder. Nothing on Drive is deleted, and no new folder is made by itself.</li>
+      </ul>
+      <p>If the account can only view the folder, nothing is written there. You can also send the travel assistant the link and ask it to use that folder for the trip.</p>
     </body>
   </topic>
   <topic id="documents">
