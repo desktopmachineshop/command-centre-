@@ -193,6 +193,30 @@ describe.skipIf(!existsSync(CHROMIUM))("Trip chat (Playwright)", () => {
     await page.close();
   }, 60_000);
 
+  it("says plainly that a pasted trips folder was saved (Settings, Travel)", async () => {
+    const page = await browser.newPage({ viewport: { width: 1000, height: 800 } });
+    await page.addInitScript(() => localStorage.setItem("cc.connection", JSON.stringify({ baseUrl: "", token: "test-token" })));
+    let trips: unknown = null;
+    await page.route("**/api/**", async (route) => {
+      const path = new URL(route.request().url()).pathname.replace(/^\/api/, "");
+      const json = (data: unknown) => route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify(data) });
+      if (path === "/travel/settings") return json({ documents: null, trips, accounts: [{ id: "g1", email: "me@example.com" }], picker: null });
+      if (path === "/travel/settings/trips") {
+        trips = { accountId: "g1", folderId: "F1", folderName: "Family trips", path: null, webViewLink: null, how: "linked" };
+        return json(trips);
+      }
+      if (path === "/stats") return json({ pendingApprovals: 0, costTodayUsd: 0 });
+      return route.fulfill({ status: 404, contentType: "application/json", body: JSON.stringify({ error: `unmocked ${path}` }) });
+    });
+    await page.goto(`${base}/#/settings/travel`);
+    const input = page.getByLabel("Trip folders: Drive folder link");
+    await input.fill("https://drive.google.com/drive/folders/1AbCdEfGhIjKlMnOp?usp=sharing");
+    await page.getByRole("button", { name: "Use this folder" }).nth(1).click();
+    await page.getByRole("status").getByText("Saved: trip folders now go in Family trips.").waitFor({ timeout: 5000 });
+    expect(await input.inputValue()).toBe("");
+    await page.close();
+  }, 60_000);
+
   it("shows a little map of each trip that has places on the trips page", async () => {
     const page = await browser.newPage({ viewport: { width: 1000, height: 700 } });
     await open(page, { chatTaskId: null, items: [], posted: [], answered: false, list: true });

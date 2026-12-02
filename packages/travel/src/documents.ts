@@ -19,6 +19,7 @@ export function cantSeeFolder(why: { label: string; access: "all" | "read" | "ow
 }
 import type { CreatedBy, Trip, TripItem } from "./model";
 import { isUuid, type Queryable, TravelInputError } from "./store";
+import { tripFolderName } from "./folders";
 
 export const DOCUMENT_KINDS = ["passport", "licence", "id-card", "insurance", "ghic", "visa", "vaccination", "other"] as const;
 export type DocumentKind = (typeof DOCUMENT_KINDS)[number];
@@ -483,7 +484,7 @@ export class TravelDocuments {
     return rows[0] ? tripFileOf(rows[0]) : null;
   }
 
-  /** The trip's Drive folder, made in the trips location the first time ("Lisbon at Easter (2026-12)"). */
+  /** The trip's Drive folder, made in the trips location the first time ("2026-12 Lisbon at Easter"). */
   async tripFolder(trip: Trip): Promise<{ accountId: string; folderId: string; link: string | null }> {
     const { rows } = await this.db.query(`select drive_account, drive_folder_id, drive_folder_link, drive_folder_how from trips where id = $1`, [trip.id]);
     const r = rows[0];
@@ -497,7 +498,7 @@ export class TravelDocuments {
     const location = (await this.settings()).trips;
     if (!location) throw new DriveSetupError("Choose where trip folders go on Google Drive first (Settings, Travel)");
     const drive = this.client(location.accountId);
-    const name = `${trip.title}${trip.startDate ? ` (${trip.startDate.slice(0, 7)})` : ""}`;
+    const name = tripFolderName(trip);
     const folder = await drive.ensureFolder(location.folderId, name);
     // Only if the trip's folder didn't change meanwhile (Dave linked one, say); otherwise use that.
     const { rowCount } = await this.db.query(

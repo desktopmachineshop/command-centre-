@@ -158,12 +158,16 @@ function LocationCard({
   const [link, setLink] = useState("");
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<string | null>(null);
-  const act = async (fn: () => Promise<unknown>) => {
+  /** Said once a folder is saved, so it's plain that it worked. */
+  const [done, setDone] = useState<string | null>(null);
+  const act = async (fn: () => Promise<unknown>, said?: (r: unknown) => string | null) => {
     setBusy(true);
     setErr(null);
+    setDone(null);
     try {
-      await fn();
+      const r = await fn();
       await saved();
+      setDone(said?.(r) ?? null);
     } catch (e) {
       setErr((e as Error).message);
     } finally {
@@ -171,6 +175,10 @@ function LocationCard({
     }
   };
   const accountName = (id: string) => view.accounts.find((a) => a.id === id)?.email ?? id;
+  const savedText = (r: unknown) => {
+    const l = r as DriveLocation | null;
+    return l ? `Saved: ${title.toLowerCase()} now go in ${l.path ?? l.folderName}.` : null;
+  };
   return (
     <section className="card travel-location" data-help-pane="travel.settings">
       <h3>{title}</h3>
@@ -210,8 +218,8 @@ function LocationCard({
               onClick={() =>
                 void act(async () => {
                   const folder = await pickFolder(api, account);
-                  if (folder) await api.setTravelLocation(which, { accountId: account, folderId: folder.id });
-                })
+                  return folder ? api.setTravelLocation(which, { accountId: account, folderId: folder.id }) : null;
+                }, savedText)
               }
             >
               <Icon name="storage" /> Choose a folder in Google Drive…
@@ -223,7 +231,15 @@ function LocationCard({
           className="row wrap travel-add"
           onSubmit={(e) => {
             e.preventDefault();
-            if (link.trim()) void act(() => api.setTravelLocation(which, { accountId: account, link: link.trim() }).then(() => setLink("")));
+            if (link.trim())
+              void act(
+                () =>
+                  api.setTravelLocation(which, { accountId: account, link: link.trim() }).then((l) => {
+                    setLink("");
+                    return l;
+                  }),
+                savedText,
+              );
           }}
         >
           <input className="grow" value={link} onChange={(e) => setLink(e.target.value)} aria-label={`${title}: Drive folder link`} placeholder="Paste a link to a folder you already have" />
@@ -235,7 +251,7 @@ function LocationCard({
           className="row wrap travel-add"
           onSubmit={(e) => {
             e.preventDefault();
-            void act(() => api.setTravelLocation(which, { accountId: account, path }));
+            void act(() => api.setTravelLocation(which, { accountId: account, path }), savedText);
           }}
         >
           <input className="grow" value={path} onChange={(e) => setPath(e.target.value)} aria-label={`${title}: folder path in My Drive`} placeholder={suggested} maxLength={300} />
@@ -248,6 +264,11 @@ function LocationCard({
           <a className="small danger-link" onClick={() => confirm(`Stop keeping ${title.toLowerCase()} on Drive? Files already there stay where they are.`) && void act(() => api.clearTravelLocation(which))}>
             Clear
           </a>
+        )}
+        {done && (
+          <p className="row small travel-saved" role="status">
+            <Icon name="check" size={16} /> {done}
+          </p>
         )}
         {err && <p className="error">{err}</p>}
       </div>

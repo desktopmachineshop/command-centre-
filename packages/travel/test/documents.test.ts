@@ -137,7 +137,7 @@ describe.skipIf(!DB_URL)("travel documents", () => {
     await docs.setLocation("trips", { accountId: "home", folderId: trips });
     const ticket = await docs.addTripFile(trip, { name: "boarding pass.pdf", mimeType: "application/pdf", bytes: new TextEncoder().encode("BP") }, "dave");
     const folder = await docs.tripFolder(trip);
-    expect(fake.path(folder.folderId)).toBe("Trips/Lisbon at Easter (2027-04)");
+    expect(fake.path(folder.folderId)).toBe("Trips/2027-04 Lisbon at Easter");
     expect(ticket).toMatchObject({ name: "boarding pass.pdf", accountId: "home" });
     await docs.addTripFile(trip, pdf("hotel"), "dave");
     expect((await docs.tripFiles(trip.id)).map((f) => f.name)).toEqual(["boarding pass.pdf", "scan.PDF"]);

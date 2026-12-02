@@ -53,7 +53,7 @@ describe.skipIf(!DB_URL)("trip folders on Drive", () => {
     await folders.sweep();
     const links = await folders.links(trip.id);
     const { rows } = await pool.query(`select drive_folder_id, summary_doc_id from trips where id = $1`, [trip.id]);
-    expect(fake.path(rows[0].drive_folder_id)).toBe("Trips/Dublin (2027-12)");
+    expect(fake.path(rows[0].drive_folder_id)).toBe("Trips/2027-12 Dublin");
     expect(fake.files.get(rows[0].summary_doc_id)).toMatchObject({ name: "Dublin: trip summary", mimeType: "application/vnd.google-apps.document" });
     expect(links.summary).toBe(`https://drive.test/${rows[0].summary_doc_id}`);
     const html = docText(rows[0].summary_doc_id);
@@ -70,7 +70,7 @@ describe.skipIf(!DB_URL)("trip folders on Drive", () => {
     // Renamed: the folder follows, the summary is rewritten in place.
     await ops.updateTrip(trip.id, { title: "Dublin with John" });
     await folders.sweep();
-    expect(fake.path(rows[0].drive_folder_id)).toBe("Trips/Dublin with John (2027-12)");
+    expect(fake.path(rows[0].drive_folder_id)).toBe("Trips/2027-12 Dublin with John");
     expect(fake.files.get(rows[0].summary_doc_id)!.name).toBe("Dublin with John: trip summary");
     expect(docText(rows[0].summary_doc_id)).toContain("<h1>Dublin with John</h1>");
     expect([...fake.files.values()].filter((f) => f.parents.includes(trips))).toHaveLength(1);

@@ -23,8 +23,8 @@ const KIND_LABEL: Record<(typeof ITEM_KINDS)[number], string> = {
   note: "Note",
 };
 
-/** The trip folder's name: "Lisbon at Easter (2027-03)". */
-export const tripFolderName = (t: Pick<Trip, "title" | "startDate">) => `${t.title}${t.startDate ? ` (${t.startDate.slice(0, 7)})` : ""}`;
+/** The trip folder's name, month first so the folders sort by date: "2027-03 Lisbon at Easter". */
+export const tripFolderName = (t: Pick<Trip, "title" | "startDate">) => `${t.startDate ? `${t.startDate.slice(0, 7)} ` : ""}${t.title}`;
 
 export interface SummaryInput {
   trip: Trip;
