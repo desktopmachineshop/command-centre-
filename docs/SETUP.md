@@ -1462,7 +1462,7 @@ For keeping documents, the app writes only with the `drive.file` permission: fol
 made, and folders you picked in Google's picker, never the rest of your Drive.
 
 **Trip folders kept up to date.** With Trip folders set, every new trip gets its own folder there
-as soon as it's made ("Dublin (2027-12)"), renamed with the trip. Trips from before get one only
+as soon as it's made ("2027-12 Dublin"), renamed with the trip. Trips from before get one only
 when you ask: in the trip's **Edit** details, **Google Drive folder** takes a pasted link to any
 folder a connected Google account can see (one a friend shared included), makes a folder, or
 unlinks it (nothing on Drive is deleted). A linked folder is never renamed, and if its account can

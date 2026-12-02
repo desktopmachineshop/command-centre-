@@ -6996,3 +6996,10 @@ button.star.on {
   flex: none;
   color: var(--text-2);
 }
+
+/* Settings, Travel: said once a Drive folder is saved. */
+.travel-saved {
+  gap: var(--sp-1, 4px);
+  color: var(--success);
+  font-weight: 600;
+}

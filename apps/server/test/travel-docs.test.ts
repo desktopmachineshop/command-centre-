@@ -74,7 +74,7 @@ describe.skipIf(!DB_URL)("travel documents on Drive (server)", () => {
     view = (await ctx.api(`/api/travel/trips/${trip.id}`)).body;
     expect(view.documents.files).toMatchObject([{ name: "boarding-pass.pdf" }]);
     const folder = (await ctx.api(`/api/travel/trips/${trip.id}/folder`, { method: "POST" })).body;
-    expect(drive.path(folder.folderId)).toBe("Travel/Trips/Lisbon (2032-04)");
+    expect(drive.path(folder.folderId)).toBe("Travel/Trips/2032-04 Lisbon");
     expect(await (await get(`/api/travel/files/${view.documents.files[0].id}/file`)).text()).toBe("BP");
     expect((await ctx.api(`/api/travel/files/${view.documents.files[0].id}`, { method: "DELETE" })).body).toEqual({ ok: true });
   });
@@ -92,7 +92,7 @@ describe.skipIf(!DB_URL)("travel documents on Drive (server)", () => {
     const first = await summary();
     const docId = first.summary.split("/").pop();
     const folderId = first.folder.split("/").pop();
-    expect(drive.path(folderId)).toBe("Travel/Trips/Dublin (2032-12)");
+    expect(drive.path(folderId)).toBe("Travel/Trips/2032-12 Dublin");
     await ctx.api(`/api/travel/trips/${trip.id}/items`, { method: "POST", json: { kind: "stay", title: "John's house", start: "2032-12-03" } });
     const text = () => new TextDecoder().decode(drive.files.get(docId)!.bytes);
     for (let n = 0; n < 50 && !text().includes("John's house"); n++) await new Promise((r) => setTimeout(r, 20));
