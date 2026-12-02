@@ -56,7 +56,7 @@ import type { OdooLateNow, OdooStockNow } from "./odoo-digest";
 import { ShippingNotes } from "./shipping-notes";
 import { createSendcloudMcpServer, ShippingService } from "@cc/sendcloud";
 import { createOpenGymMcpServer, GymService, isPairingCode } from "@cc/opengym";
-import { createTravelExecutors, createTravelMcpServer, DriveClient, Geocoder, PgTravelStore, RouteFinder, TravelDocuments, TravelLocator, TravelOps } from "@cc/travel";
+import { createTravelExecutors, createTravelMcpServer, DriveClient, Geocoder, PgTravelStore, RouteFinder, TravelDocuments, TravelLocator, TravelOps, TripFolders } from "@cc/travel";
 import { apiRoutes } from "./http/api";
 import { mediaRoutes } from "./http/social";
 import { storagePublicRoutes } from "./http/storage";
@@ -177,6 +177,8 @@ export interface Overrides {
   /** Road and rail routing for travel maps (tests use fakes, without the pace). */
   routingFetch?: typeof fetch;
   routingIntervalMs?: number;
+  /** How long trip folders wait after a change before syncing (tests: 0). */
+  tripFolderDelayMs?: number;
 }
 
 /** What the claude child process may see of the server's environment: enough to run, reach the network and find its own settings. */
@@ -728,6 +730,19 @@ export function createServer(config: Config, overrides: Overrides = {}) {
     return client;
   };
   const travelDocuments = new TravelDocuments({ db: pool, pa: paStore, drive: travelDrive, timeZone: config.timezone });
+  // Each trip's Drive folder: made with the trip, renamed with it, and its summary Doc rewritten
+  // whenever the trip changes (a few seconds after; a sweep every 15 minutes catches to-dos ticked
+  // on Today). Agents put copies of files and their notes there too.
+  const tripFolders = new TripFolders({
+    db: pool,
+    ops: travelOps,
+    documents: travelDocuments,
+    drive: travelDrive,
+    readers: () => integrations.current().pa.googleAccounts.flatMap((a) => travelDrive(a.id) ?? []),
+    log: (line) => console.warn(line),
+    delayMs: overrides.tripFolderDelayMs,
+  });
+  travelOps.onChange = () => tripFolders.schedule();
 
   // --- Voice keys: server speech providers (optional) and the video narration keys ---
   const buildVoice = (c: Config) => ({
@@ -944,6 +959,7 @@ export function createServer(config: Config, overrides: Overrides = {}) {
           ops: travelOps,
           geocoder,
           documents: travelDocuments,
+          folders: tripFolders,
           caller:
             caller.kind === "admin"
               ? { createdBy: "dave", untrustedSource: async () => null }
@@ -1173,6 +1189,7 @@ export function createServer(config: Config, overrides: Overrides = {}) {
       ops: travelOps,
       mapsOn: !!geocoder,
       documents: travelDocuments,
+      folders: tripFolders,
       drive: travelDrive,
       // Settings: the connected Google accounts to choose from, and Google's folder picker when its key is set.
       google: () => {
@@ -1342,6 +1359,11 @@ export function createServer(config: Config, overrides: Overrides = {}) {
       void tidyStorageOnce().catch((err) => console.error("[storage] reorganising by vertical failed (retried at the next start):", err)); // storage: by vertical
       storageServing = true; // storage: from here a backend switch waits for a restart
       void travelOps.locator?.locate(); // travel: places added while lookups were off or failing
+      if (process.env.NODE_ENV !== "test") {
+        // travel: trip folders on Drive, now and every 15 minutes (changes made in the app sync within seconds).
+        void tripFolders.sweep();
+        setInterval(() => void tripFolders.sweep(), 15 * 60_000).unref();
+      }
       if (queue instanceof PgBossTaskQueue) await queue.start();
       await queue.work((taskId) => pipeline.runTask(taskId));
       // Tasks committed just before a crash but never enqueued.

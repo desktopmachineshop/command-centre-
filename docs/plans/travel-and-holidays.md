@@ -198,8 +198,12 @@ Each step is useful on its own and ships as its own PR:
    issuer and the last 4 of the number; renewal to-dos with reminders (passport 9 months ahead);
    per-trip checks (passport validity incl. the 6-month rule, licence for driving, GHIC, visas,
    insurance); trip files (bookings, tickets) in the trip's folder; agent tools `list_documents`
-   and `trip_documents` (no file contents). Migration `0034_travel_documents`. Not done: tickets
-   kept offline on the phone for the trip's dates.
+   and `trip_documents` (no file contents). Migration `0034_travel_documents`. Then, as Dave asked, each trip
+   gets its own Drive folder kept up to date: made with the trip, renamed with it, holding a trip
+   summary Doc rewritten from the trip whenever it changes (migration `0035_travel_trip_folders`),
+   and agents can read any Drive file (drive.readonly, the `drive` tools) and save copies and
+   notes in the trip folder (`save_to_trip_folder`, `write_trip_note`). Not done: tickets kept
+   offline on the phone for the trip's dates.
 4. **Booking import**: JSON-LD parsing in `packages/email`, the agent fallback, `travel.*`
    proposals and calendar entries.
 5. **Travel agent**: the org-chart area, the `trip-planning` skill, options as `idea` trips,

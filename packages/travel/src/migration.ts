@@ -215,3 +215,21 @@ export const TRAVEL_DOCUMENTS_MIGRATION_SQL = `
   -- The trip's own Drive folder, made the first time something is kept for it.
   alter table trips add column drive_account text, add column drive_folder_id text, add column drive_folder_link text;
 `;
+
+/**
+ * Trip folders kept up to date: the trip's summary Google Doc (and what it was last written
+ * from, so it's only rewritten when something changed), the folder's name (renamed with the
+ * trip), and what each trip file is (an upload, a copy of another Drive file, or a note).
+ */
+export const TRAVEL_FOLDERS_MIGRATION_ID = "0035_travel_trip_folders";
+
+export const TRAVEL_FOLDERS_MIGRATION_SQL = `
+  alter table trips
+    add column drive_folder_name text,
+    add column summary_doc_id text,
+    add column summary_doc_link text,
+    add column summary_hash text,
+    add column summary_synced_at timestamptz;
+  -- upload (added on the trip page) | copy (of another Drive file) | note (a Google Doc an agent keeps)
+  alter table trip_files add column kind text not null default 'upload';
+`;

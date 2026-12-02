@@ -320,7 +320,13 @@ export type TripView = {
   /** on: places are looked up for the map; locating: how many are still being looked up. */
   maps: { on: boolean; locating: number };
   /** Document checks for the travellers, files kept for the trip, and whether trip folders are set up. */
-  documents?: { checks: DocumentCheck[]; files: TripFile[]; canKeepFiles: boolean };
+  documents?: {
+    checks: DocumentCheck[];
+    files: TripFile[];
+    canKeepFiles: boolean;
+    /** The trip's Drive folder and its summary Doc (kept up to date from the trip), once made. */
+    drive: { folder: string | null; summary: string | null; syncedAt: string | null } | null;
+  };
 };
 /** Where on Google Drive documents or trip folders go (Travel settings). */
 export type DriveLocation = { accountId: string; folderId: string; folderName: string; path: string | null; webViewLink: string | null; how: "picked" | "created" };
@@ -344,7 +350,7 @@ export type TravelDocument = {
   notes: string;
   file: { name: string; mimeType: string; size: number | null; webLink: string | null } | null;
 };
-export type TripFile = { id: string; tripId: string; itemId: string | null; name: string; mimeType: string; size: number | null; webLink: string | null; createdAt: string };
+export type TripFile = { id: string; kind?: "upload" | "copy" | "note"; tripId: string; itemId: string | null; name: string; mimeType: string; size: number | null; webLink: string | null; createdAt: string };
 export type DocumentCheck = { level: "bad" | "warn" | "ok" | "info"; text: string; holder?: string; documentId?: string };
 export type TripInput = Partial<Pick<Trip, "title" | "status" | "destination" | "startDate" | "endDate" | "travellers" | "tags" | "notes">>;
 // --- end travel ---

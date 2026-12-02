@@ -506,14 +506,32 @@ export function TripDocuments({ api, view, run }: { api: Api; view: TripView; ru
           </p>
         ) : (
           <>
+            {docs.drive?.summary && (
+              <p className="row trip-summary-link">
+                <Icon name="file" />
+                <a className="grow" href={docs.drive.summary} target="_blank" rel="noreferrer">
+                  Trip summary
+                </a>
+                <span className="muted small">
+                  Google Doc, kept up to date{docs.drive.syncedAt ? ` · ${new Intl.DateTimeFormat("en-GB", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit", hourCycle: "h23" }).format(new Date(docs.drive.syncedAt))}` : ""}
+                </span>
+              </p>
+            )}
             {docs.files.length > 0 ? (
               <ul className="list">
                 {docs.files.map((f) => (
                   <li key={f.id} className="row">
                     <Icon name="file" />
-                    <a className="grow" onClick={() => void run(() => openTravelFile(api, `/travel/files/${f.id}/file`))}>
-                      {f.name}
-                    </a>
+                    {(f.kind === "note" || f.mimeType.startsWith("application/vnd.google-apps.")) && f.webLink ? (
+                      <a className="grow" href={f.webLink} target="_blank" rel="noreferrer">
+                        {f.name} {f.kind === "note" && <span className="muted small">· note</span>}
+                      </a>
+                    ) : (
+                      <a className="grow" onClick={() => void run(() => openTravelFile(api, `/travel/files/${f.id}/file`))}>
+                        {f.name}
+                        {f.kind === "copy" && <span className="muted small"> · copy</span>}
+                      </a>
+                    )}
                     <button className="ghost icon-btn" aria-label={`Remove ${f.name}`} onClick={() => confirm(`Remove ${f.name}? It goes to the bin in Google Drive.`) && void run(() => api.deleteTripFile(f.id))}>
                       <Icon name="x" />
                     </button>
@@ -521,7 +539,7 @@ export function TripDocuments({ api, view, run }: { api: Api; view: TripView; ru
                 ))}
               </ul>
             ) : (
-              <p className="muted small">Confirmations, tickets and boarding passes for this trip, kept in its own Drive folder.</p>
+              <p className="muted small">Confirmations, tickets and boarding passes for this trip, kept in its own Drive folder. The travel assistant can save copies here from a Drive link, and keep notes.</p>
             )}
             <input
               ref={input}

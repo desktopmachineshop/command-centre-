@@ -24,7 +24,7 @@ describe.skipIf(!DB_URL)("travel documents on Drive (server)", () => {
         CALENDAR_ACCOUNTS: JSON.stringify([{ id: "google", provider: "google", vertical: "personal", calendars: ["primary"] }]),
         GOOGLE_PICKER_API_KEY: "picker-key",
       },
-      overrides: { googleFetch: drive.fetch, calendarFetch: drive.fetch },
+      overrides: { googleFetch: drive.fetch, calendarFetch: drive.fetch, tripFolderDelayMs: 0 },
     });
   });
   afterAll(async () => ctx?.server.stop());
@@ -77,5 +77,25 @@ describe.skipIf(!DB_URL)("travel documents on Drive (server)", () => {
     expect(drive.path(folder.folderId)).toBe("Travel/Trips/Lisbon (2032-04)");
     expect(await (await get(`/api/travel/files/${view.documents.files[0].id}/file`)).text()).toBe("BP");
     expect((await ctx.api(`/api/travel/files/${view.documents.files[0].id}`, { method: "DELETE" })).body).toEqual({ ok: true });
+  });
+
+  it("keeps each trip's Drive folder and summary up to date as the trip changes", async () => {
+    const trip = (await ctx.api("/api/travel/trips", { method: "POST", json: { title: "Dublin", startDate: "2032-12-03", endDate: "2032-12-06" } })).body;
+    const summary = async () => {
+      for (let n = 0; n < 50; n++) {
+        const d = (await ctx.api(`/api/travel/trips/${trip.id}`)).body.documents.drive;
+        if (d?.summary) return d;
+        await new Promise((r) => setTimeout(r, 20));
+      }
+      throw new Error("no summary");
+    };
+    const first = await summary();
+    const docId = first.summary.split("/").pop();
+    const folderId = first.folder.split("/").pop();
+    expect(drive.path(folderId)).toBe("Travel/Trips/Dublin (2032-12)");
+    await ctx.api(`/api/travel/trips/${trip.id}/items`, { method: "POST", json: { kind: "stay", title: "John's house", start: "2032-12-03" } });
+    const text = () => new TextDecoder().decode(drive.files.get(docId)!.bytes);
+    for (let n = 0; n < 50 && !text().includes("John's house"); n++) await new Promise((r) => setTimeout(r, 20));
+    expect(text()).toContain("Stay: John's house");
   });
 });
