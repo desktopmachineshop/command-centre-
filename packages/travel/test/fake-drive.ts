@@ -1,6 +1,6 @@
 /** An in-memory Google Drive (and token endpoint) behind a fetch, for the travel documents tests. */
 export class FakeDrive {
-  files = new Map<string, { id: string; name: string; mimeType: string; parents: string[]; trashed: boolean; bytes?: Uint8Array; unreadable?: boolean; owner?: string }>();
+  files = new Map<string, { id: string; name: string; mimeType: string; parents: string[]; trashed: boolean; bytes?: Uint8Array; unreadable?: boolean; readOnly?: boolean; owner?: string }>();
 
   /** A file shared with Dave by someone else; `unreadable` when this account can't read it (another one can). */
   addShared(name: string, mimeType: string, text: string, opts: { unreadable?: boolean } = {}) {
@@ -14,9 +14,9 @@ export class FakeDrive {
   private n = 0;
 
   /** A folder Dave has (made outside the app), as if picked in Google's picker. */
-  addFolder(name: string, parent = "root") {
-    const id = `f${++this.n}`;
-    this.files.set(id, { id, name, mimeType: "application/vnd.google-apps.folder", parents: [parent], trashed: false });
+  addFolder(name: string, parent = "root", opts: { unreadable?: boolean; readOnly?: boolean } = {}) {
+    const id = `f${++this.n}xxxxxxxxxx`;
+    this.files.set(id, { id, name, mimeType: "application/vnd.google-apps.folder", parents: [parent], trashed: false, ...opts });
     return id;
   }
 
@@ -31,7 +31,7 @@ export class FakeDrive {
   fetchFor = (all: boolean) => (async (input: string | URL | Request, init: RequestInit = {}) => {
     const url = new URL(String(input));
     const method = init.method ?? "GET";
-    const out = (f: any) => Response.json({ id: f.id, name: f.name, mimeType: f.mimeType, webViewLink: `https://drive.test/${f.id}`, trashed: f.trashed, size: f.bytes?.length });
+    const out = (f: any) => Response.json({ id: f.id, name: f.name, mimeType: f.mimeType, webViewLink: `https://drive.test/${f.id}`, trashed: f.trashed, size: f.bytes?.length, capabilities: { canAddChildren: !f.readOnly } });
     if (url.host === "oauth2.googleapis.com") {
       const body = new URLSearchParams(String(init.body));
       this.tokenRequests.push(body);

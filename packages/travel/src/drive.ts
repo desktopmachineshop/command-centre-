@@ -18,6 +18,8 @@ export interface DriveFile {
   webViewLink: string | null;
   size: number | null;
   trashed: boolean;
+  /** For a folder: whether this account can put files in it. */
+  canAdd: boolean;
 }
 
 export const DRIVE_FILE_SCOPE = "https://www.googleapis.com/auth/drive.file";
@@ -25,7 +27,7 @@ const API = "https://www.googleapis.com/drive/v3";
 const UPLOAD = "https://www.googleapis.com/upload/drive/v3";
 const TOKEN_URL = "https://oauth2.googleapis.com/token";
 export const FOLDER_MIME = "application/vnd.google-apps.folder";
-const FIELDS = "id,name,mimeType,webViewLink,size,trashed";
+const FIELDS = "id,name,mimeType,webViewLink,size,trashed,capabilities(canAddChildren)";
 
 /** A file or folder as listed for reading. */
 export interface DriveEntry extends DriveFile {
@@ -80,6 +82,8 @@ const fileOf = (f: any): DriveFile => ({
   webViewLink: f.webViewLink ?? null,
   size: f.size != null ? Number(f.size) : null,
   trashed: !!f.trashed,
+  // Unknown (the field wasn't asked for) counts as yes.
+  canAdd: f.capabilities?.canAddChildren ?? true,
 });
 
 export class DriveClient {

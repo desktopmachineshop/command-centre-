@@ -8,13 +8,19 @@ export const GMAIL_SEND_SCOPE = "https://www.googleapis.com/auth/gmail.send";
 /**
  * Google account (Calendar + Contacts + Drive): the web-redirect version of `pnpm --filter @cc/pa google:auth`.
  * PKCE, access_type=offline and prompt=consent (so a refresh token comes back every time),
- * scopes: openid email + the calendar scopes + contacts + drive.file + gmail.send + drive.readonly (agents
- * read Drive, files shared with Dave included). The email comes from the userinfo endpoint.
+ * scopes: openid email + the calendar scopes + contacts + drive.file + gmail.send + drive (agents read
+ * Drive, files shared with Dave included, and trips use folders he links). The email comes from the
+ * userinfo endpoint.
  */
-/** Lets agents read Google Drive, "Shared with me" included (the Drive tools); never write. */
+/** Read-only Drive (accounts connected before full Drive was asked for may have only this). */
 export const DRIVE_READONLY_SCOPE = "https://www.googleapis.com/auth/drive.readonly";
+/**
+ * All of Drive, read and write: agents read any file (shared ones included), and a trip can use
+ * any folder the account can edit (a friend's shared trip folder) for its summary and copies.
+ */
+export const DRIVE_SCOPE = "https://www.googleapis.com/auth/drive";
 
-export const GOOGLE_SIGNIN_SCOPES = ["openid", "email", ...DEFAULT_AUTH_SCOPES, GMAIL_SEND_SCOPE, DRIVE_READONLY_SCOPE];
+export const GOOGLE_SIGNIN_SCOPES = ["openid", "email", ...DEFAULT_AUTH_SCOPES, GMAIL_SEND_SCOPE, DRIVE_SCOPE];
 
 export const google: ProviderDef = {
   provider: "google",
@@ -38,8 +44,9 @@ export const google: ProviderDef = {
     if (!info.email) throw new OAuthFlowError("Google didn't say which account signed in (the email scope wasn't granted)");
     const granted = tokens.scope.split(/\s+/);
     const sendMail = granted.includes(GMAIL_SEND_SCOPE);
-    const readDrive = granted.includes(DRIVE_READONLY_SCOPE);
-    return { data: { email: info.email, sendMail, readDrive }, secrets: { refreshToken: tokens.refreshToken }, account: info.email };
+    const writeDrive = granted.includes(DRIVE_SCOPE);
+    const readDrive = writeDrive || granted.includes(DRIVE_READONLY_SCOPE);
+    return { data: { email: info.email, sendMail, readDrive, writeDrive }, secrets: { refreshToken: tokens.refreshToken }, account: info.email };
   },
 };
 

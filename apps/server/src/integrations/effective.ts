@@ -435,7 +435,7 @@ export function applyEntries(base: Config, all: EntryInput[]): { config: Config;
       const { clientId, clientSecret } = googleApp(base, entries);
       const refreshToken = str(e.secrets.refreshToken);
       return clientId && clientSecret && refreshToken
-        ? [{ id: e.id, email: str(e.data.email) ?? null, readDrive: typeof e.data.readDrive === "boolean" ? e.data.readDrive : null, credentials: { clientId, clientSecret, refreshToken } }]
+        ? [{ id: e.id, email: str(e.data.email) ?? null, readDrive: typeof e.data.readDrive === "boolean" ? e.data.readDrive : null, writeDrive: typeof e.data.writeDrive === "boolean" ? e.data.writeDrive : null, credentials: { clientId, clientSecret, refreshToken } }]
         : [];
     }),
   );

@@ -729,7 +729,13 @@ export function createServer(config: Config, overrides: Overrides = {}) {
     driveClients.set(accountId, { refreshToken, client });
     return client;
   };
-  const travelDocuments = new TravelDocuments({ db: pool, pa: paStore, drive: travelDrive, timeZone: config.timezone });
+  const travelDocuments = new TravelDocuments({
+    db: pool,
+    pa: paStore,
+    drive: travelDrive,
+    accountIds: () => integrations.current().pa.googleAccounts.map((a) => a.id),
+    timeZone: config.timezone,
+  });
   // Each trip's Drive folder: made with the trip, renamed with it, and its summary Doc rewritten
   // whenever the trip changes (a few seconds after; a sweep every 15 minutes catches to-dos ticked
   // on Today). Agents put copies of files and their notes there too.

@@ -155,7 +155,9 @@ export function travelApiRoutes({ ops, mapsOn = false, documents, folders, drive
     });
     /** Where documents or trip folders go: a picked folder (folderId) or a path the app makes. */
     app.put("/travel/settings/:which{documents|trips}", async (c) => {
-      const body = z.object({ accountId: z.string().min(1), folderId: z.string().max(200).optional(), path: z.string().max(300).optional() }).parse(await c.req.json());
+      const body = z
+        .object({ accountId: z.string().min(1), folderId: z.string().max(200).optional(), link: z.string().max(500).optional(), path: z.string().max(300).optional() })
+        .parse(await c.req.json());
       return c.json(await documents.setLocation(c.req.param("which") as "documents" | "trips", body));
     });
     app.delete("/travel/settings/:which{documents|trips}", async (c) => {
@@ -209,6 +211,19 @@ export function travelApiRoutes({ ops, mapsOn = false, documents, folders, drive
       const trip = await store.getTrip(c.req.param("id"));
       if (!trip) return c.json(notFound, 404);
       return c.json(await documents.tripFolder(trip));
+    });
+    /** Uses a folder Dave already has for the trip, from its link (any connected account that can see it, or the one given). */
+    app.put("/travel/trips/:id/folder", async (c) => {
+      const trip = await store.getTrip(c.req.param("id"));
+      if (!trip) return c.json(notFound, 404);
+      const { link, accountId } = z.object({ link: z.string().trim().min(1).max(500), accountId: z.string().optional() }).parse(await c.req.json());
+      return c.json(await documents.linkTripFolder(trip, link, accountId || null));
+    });
+    /** Forgets the trip's folder (nothing on Drive is deleted). */
+    app.delete("/travel/trips/:id/folder", async (c) => {
+      if (!(await store.getTrip(c.req.param("id")))) return c.json(notFound, 404);
+      await documents.unlinkTripFolder(c.req.param("id"));
+      return c.json({ ok: true });
     });
     app.delete("/travel/files/:id", async (c) => ((await documents.removeTripFile(c.req.param("id"), { keepFile: c.req.query("keepFile") === "1" })) ? c.json({ ok: true }) : c.json(notFound, 404)));
     app.get("/travel/files/:id/file", async (c) => {

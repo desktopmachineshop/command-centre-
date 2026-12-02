@@ -457,7 +457,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env) {
     pa: {
       calendarAccounts,
       // readDrive: whether the sign-in can read Drive (drive.readonly); null when not known (Railway's accounts).
-      googleAccounts: calendarAccounts.map((a) => ({ id: a.id, email: null as string | null, readDrive: null as boolean | null, credentials: a.credentials })),
+      googleAccounts: calendarAccounts.map((a) => ({ id: a.id, email: null as string | null, readDrive: null as boolean | null, writeDrive: null as boolean | null, credentials: a.credentials })),
       googlePickerApiKey: e.GOOGLE_PICKER_API_KEY || (undefined as string | undefined),
     },
     help: {

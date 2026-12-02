@@ -4303,6 +4303,23 @@ button.map-pin:hover:not(:disabled) {
 .doc-check.info svg {
   color: var(--text-3);
 }
+.trip-folder-field {
+  margin-top: var(--sp-4);
+  padding-top: var(--sp-3);
+  border-top: 1px solid var(--border);
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-2);
+}
+.trip-folder-field h4 {
+  margin: 0;
+}
+.trip-folder-field .travel-current {
+  margin: 0;
+}
+.trip-folder-field > button {
+  align-self: flex-start;
+}
 /* --- end travel --- */
 
 /* Pages that build their own title row (Today, Notifications, settings) look like PageHead. */
