@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { TripItem } from "../src/api";
-import { dayColour, dayRoute, flightArc, framePoints, greatCircle, mapPoints, routeSummary, unwrap } from "../src/travel-map";
+import { dayColour, dayRoute, fanOffsets, flightArc, framePoints, greatCircle, mapPoints, pinStacks, routeSummary, unwrap } from "../src/travel-map";
 
 const item = (over: Partial<TripItem>): TripItem => ({
   id: over.title ?? "i",
@@ -116,5 +116,19 @@ describe("trip map", () => {
     expect(routeSummary({ ...drive, kind: "train", routeKm: 190.4, routeMinutes: 95 })).toBe("190 km by rail, about 1 h 35 min");
     expect(routeSummary({ ...drive, routeKm: 4.25, routeMinutes: 120 })).toBe("4.3 km by road, about 2 h");
     expect(routeSummary({ ...drive, routeState: "missing" })).toBeNull();
+  });
+
+  it("finds pins stacked on top of each other, and fans a stack out round its spot", () => {
+    // 0 and 2 overlap, 2 and 3 are close (so all three are one stack), 1 is on its own.
+    expect(pinStacks([{ x: 0, y: 0 }, { x: 100, y: 0 }, { x: 5, y: 5 }, { x: 15, y: 12 }])).toEqual([[0, 2, 3], [1]]);
+    expect(fanOffsets(1)).toEqual([[0, 0]]);
+    const ring = fanOffsets(4);
+    expect(ring[0]).toEqual([0, -28]);
+    expect(ring[1]).toEqual([28, 0]);
+    // Far enough apart to pick one: no two closer than a pin's width.
+    for (const n of [2, 3, 6, 10]) {
+      const f = fanOffsets(n);
+      for (let a = 0; a < n; a++) for (let b = a + 1; b < n; b++) expect(Math.hypot(f[a]![0] - f[b]![0], f[a]![1] - f[b]![1])).toBeGreaterThanOrEqual(26);
+    }
   });
 });

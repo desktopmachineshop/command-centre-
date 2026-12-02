@@ -143,3 +143,30 @@ export function distanceKm(a: { lat: number; lng: number }, b: { lat: number; ln
   const h = Math.sin(((b.lat - a.lat) * rad) / 2) ** 2 + Math.cos(a.lat * rad) * Math.cos(b.lat * rad) * Math.sin(((b.lng - a.lng) * rad) / 2) ** 2;
   return 2 * 6371 * Math.asin(Math.min(1, Math.sqrt(h)));
 }
+
+/**
+ * Pins that sit on top of each other on screen (within `px` of one another, chained): each
+ * stack as the indexes of its pins, in their order. A pin on its own is a stack of one.
+ */
+export function pinStacks(points: { x: number; y: number }[], px = 18): number[][] {
+  const group = points.map((_, i) => i);
+  const find = (i: number): number => (group[i] === i ? i : (group[i] = find(group[i]!)));
+  for (let a = 0; a < points.length; a++) {
+    for (let b = a + 1; b < points.length; b++) {
+      if (Math.hypot(points[a]!.x - points[b]!.x, points[a]!.y - points[b]!.y) < px) group[find(b)] = find(a);
+    }
+  }
+  const stacks = new Map<number, number[]>();
+  points.forEach((_, i) => stacks.set(find(i), [...(stacks.get(find(i)) ?? []), i]));
+  return [...stacks.values()];
+}
+
+/** Where each of `n` stacked pins goes when the stack is fanned out: a ring round the spot, the first at the top, clockwise. */
+export function fanOffsets(n: number): [number, number][] {
+  if (n < 2) return [[0, 0]];
+  const radius = Math.max(26, 7 * n);
+  return Array.from({ length: n }, (_, i) => {
+    const angle = -Math.PI / 2 + (2 * Math.PI * i) / n;
+    return [Math.round(radius * Math.cos(angle)), Math.round(radius * Math.sin(angle))];
+  });
+}

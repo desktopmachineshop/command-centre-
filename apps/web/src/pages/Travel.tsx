@@ -7,6 +7,7 @@ import { go } from "../router";
 import { routeSummary } from "../travel-map";
 import { TravelDocuments, TripDocuments, TripFolderField } from "./TravelDocs";
 import { TripChat } from "./TripChat";
+import { tripThumbnail } from "../map-thumbs";
 
 /** An old address that now lives elsewhere (#/travel/settings → Settings, Travel). */
 function Redirect({ to }: { to: string }) {
@@ -179,6 +180,7 @@ function TripCard({ trip: t }: { trip: TripSummary }) {
   const total = t.packed + t.toPack;
   return (
     <a className="card trip-card" href={`#/travel/${t.id}`}>
+      <TripThumb trip={t} />
       <div className="row between">
         <strong>{t.title}</strong>
         <span className={`tag trip-status ${t.status}`}>{STATUSES.find((s) => s.value === t.status)?.label}</span>
@@ -198,6 +200,33 @@ function TripCard({ trip: t }: { trip: TripSummary }) {
         </div>
       )}
     </a>
+  );
+}
+
+/**
+ * A small map of the trip at the top of its card, zoomed out to fit all of it. Drawn once on a
+ * hidden map (map-thumbs.ts) and kept until the trip's places change; nothing for a trip with
+ * no places yet.
+ */
+function TripThumb({ trip }: { trip: TripSummary }) {
+  const items = trip.mapItems ?? [];
+  const [url, setUrl] = useState<string | null>(null);
+  const [failed, setFailed] = useState(false);
+  useEffect(() => {
+    if (!items.length) return;
+    let gone = false;
+    tripThumbnail(trip.id, items, trip.startDate)
+      .then((u) => !gone && setUrl(u))
+      .catch(() => !gone && setFailed(true));
+    return () => {
+      gone = true;
+    };
+  }, [trip.id, trip.startDate, JSON.stringify(items.map((i) => [i.id, i.placeLat, i.placeLng, i.toLat, i.toLng, i.startsAt, i.day, i.route?.length]))]);
+  if (!items.length || failed) return null;
+  return (
+    <div className="trip-thumb" aria-hidden="true">
+      {url && <img src={url} alt="" />}
+    </div>
   );
 }
 
