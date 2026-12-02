@@ -20,6 +20,14 @@ export class TravelOps {
     private readonly opts: { timeZone: string; now?: () => Date },
   ) {}
 
+  /** Called after any change to trips (their folders on Drive are kept up to date from it). */
+  onChange: (() => void) | null = null;
+
+  /** Something about trips changed. */
+  changed(): void {
+    this.onChange?.();
+  }
+
   /** Starts looking up the trip's new places (doesn't wait for it). */
   locate(tripId: string): void {
     void this.locator?.locate(tripId);

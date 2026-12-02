@@ -3,6 +3,7 @@ import { formatUkDate } from "@cc/pa";
 import { z } from "zod";
 import { runTravelAction, TRAVEL_ACTIONS, type TravelActionType } from "./actions";
 import { DOCUMENT_LABELS, documentChecks, type TravelDocuments } from "./documents";
+import type { TripFolders } from "./folders";
 import { distanceKm, type Geocoder, mapPoints } from "./geo";
 import { itineraryText, type PackingItem, tripLine, tripNights } from "./model";
 import type { TravelOps } from "./ops";
@@ -23,6 +24,8 @@ export interface TravelMcpDeps {
   geocoder?: Geocoder | null;
   /** Documents and trip files on Drive: agents see what is on file and when it expires, never the files. */
   documents?: TravelDocuments | null;
+  /** Each trip's Drive folder: its summary kept up to date, and where agents put copies and notes. */
+  folders?: TripFolders | null;
   /** Files a proposal (the server's ActionService). */
   propose: (p: { vertical: string; taskId: string | null; actionType: string; summary: string; payload: Record<string, unknown> }) => Promise<{ id: string; status: string }>;
 }
@@ -251,6 +254,67 @@ export function createTravelMcpServer(deps: TravelMcpDeps): McpServer {
         ].join("\n"),
       );
     },
+  );
+
+  // Each trip's Google Drive folder. Writes here go straight to Dave's own folder (nothing is sent
+  // to anyone), so they are made directly, as brain notes are, even after reading outside input.
+  const folderTool = async (tripId: string, then: (trip: NonNullable<Awaited<ReturnType<typeof store.getTrip>>>, f: TripFolders) => Promise<string>) => {
+    if (!deps.folders) return fail("Trip folders on Google Drive aren't set up on this server.");
+    const trip = await store.getTrip(tripId);
+    if (!trip) return fail("No trip with that id (list_trips).");
+    try {
+      return text(await then(trip, deps.folders));
+    } catch (err) {
+      return fail((err as Error).message);
+    }
+  };
+
+  server.registerTool(
+    "trip_folder",
+    {
+      description:
+        "A trip's own Google Drive folder: its link, the trip summary document in it (kept up to date from the trip by itself) and the files kept there. Makes the folder if it doesn't exist yet.",
+      inputSchema: { tripId: z.string() },
+    },
+    async ({ tripId }) =>
+      folderTool(tripId, async (trip, f) => {
+        const synced = await f.sync(trip);
+        const files = await deps.documents!.tripFiles(trip.id);
+        return [
+          `Folder: ${synced.folderLink ?? "(no link)"}`,
+          `Trip summary (rewritten from the trip whenever it changes): ${synced.summaryLink ?? "(none)"}`,
+          "Files:",
+          ...(files.length ? files.map((x) => `- ${x.name} [${x.kind}]${x.webLink ? ` ${x.webLink}` : ""} (id ${x.id})`) : ["- none yet"]),
+        ].join("\n");
+      }),
+  );
+
+  server.registerTool(
+    "save_to_trip_folder",
+    {
+      description:
+        "Put a copy of a Google Drive file (a link or id: a booking confirmation in a folder someone shared, say) in the trip's Drive folder, so everything for the trip is in one place. Copies, never moves.",
+      inputSchema: { tripId: z.string(), file: z.string().describe("A Drive file link or id"), name: z.string().max(200).optional().describe("Name for the copy; default the original's") },
+    },
+    async ({ tripId, file, name }) =>
+      folderTool(tripId, async (trip, f) => {
+        const saved = await f.saveCopy(trip, file, name ?? null, caller.createdBy);
+        return `Saved "${saved.name}" in the trip's folder${saved.webLink ? `: ${saved.webLink}` : ""}.`;
+      }),
+  );
+
+  server.registerTool(
+    "write_trip_note",
+    {
+      description:
+        "Write a note as a Google Doc in the trip's Drive folder (headings with #, lists with -, **bold**, [links](https://…)). Writing a note with the same title again replaces it, so use it for documents you keep up to date: plan options, a day-by-day guide, restaurant ideas. The trip summary is already kept by itself.",
+      inputSchema: { tripId: z.string(), title: z.string().trim().min(1).max(120), text: z.string().max(50_000) },
+    },
+    async ({ tripId, title, text: body }) =>
+      folderTool(tripId, async (trip, f) => {
+        const note = await f.writeNote(trip, title, body, caller.createdBy);
+        return `Wrote "${note.name}" in the trip's folder${note.webLink ? `: ${note.webLink}` : ""}.`;
+      }),
   );
 
   // --- Writes ---

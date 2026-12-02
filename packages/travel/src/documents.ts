@@ -56,6 +56,8 @@ export interface TravelDocument {
 
 export interface TripFile {
   id: string;
+  /** upload (from the trip page) | copy (of another Drive file) | note (a Google Doc an agent keeps). */
+  kind: "upload" | "copy" | "note" | "summary";
   tripId: string;
   itemId: string | null;
   name: string;
@@ -119,6 +121,7 @@ function documentOf(r: any): TravelDocument {
 function tripFileOf(r: any): TripFile {
   return {
     id: r.id,
+    kind: r.kind ?? "upload",
     tripId: r.trip_id,
     itemId: r.item_id,
     name: r.name,

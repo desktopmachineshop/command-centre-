@@ -234,6 +234,31 @@ export class DriveClient {
     return fileOf(await res.json());
   }
 
+  /** Copies a file the account can read into `parentId` (a folder it can write to). */
+  async copy(id: string, parentId: string, name?: string): Promise<DriveFile> {
+    const res = await this.call(`${API}/files/${encodeURIComponent(id)}/copy?fields=${FIELDS}&supportsAllDrives=true`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ parents: [parentId], ...(name ? { name: driveName(name) } : {}) }),
+    });
+    return fileOf(await res.json());
+  }
+
+  /**
+   * A Google Doc made from HTML: a new one in `parentId`, or `existingId`'s content (and name)
+   * replaced. Drive converts the HTML to a Doc, keeping headings, lists, tables and links.
+   */
+  async putDoc(parentId: string, name: string, html: string, existingId?: string | null): Promise<DriveFile> {
+    const meta = existingId ? { name: driveName(name) } : { name: driveName(name), parents: [parentId], mimeType: "application/vnd.google-apps.document" };
+    const boundary = `cc${Math.random().toString(36).slice(2)}`;
+    const body = `--${boundary}\r\ncontent-type: application/json; charset=UTF-8\r\n\r\n${JSON.stringify(meta)}\r\n--${boundary}\r\ncontent-type: text/html; charset=UTF-8\r\n\r\n${html}\r\n--${boundary}--`;
+    const url = existingId
+      ? `${UPLOAD}/files/${encodeURIComponent(existingId)}?uploadType=multipart&fields=${FIELDS}&supportsAllDrives=true`
+      : `${UPLOAD}/files?uploadType=multipart&fields=${FIELDS}&supportsAllDrives=true`;
+    const res = await this.call(url, { method: existingId ? "PATCH" : "POST", headers: { "content-type": `multipart/related; boundary=${boundary}` }, body });
+    return fileOf(await res.json());
+  }
+
   /** Moves a file to Drive's bin (recoverable there for 30 days), never deletes it outright. */
   async trash(id: string): Promise<void> {
     try {

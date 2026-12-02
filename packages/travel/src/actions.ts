@@ -178,7 +178,9 @@ function parse<T>(schema: z.ZodType<T>, payload: unknown): T {
 /** Runs a travel action now and describes what it did. */
 export async function runTravelAction(ops: TravelOps, type: TravelActionType, payload: unknown, createdBy: CreatedBy): Promise<string> {
   const a = TRAVEL_ACTIONS[type] as TravelAction<z.ZodTypeAny>;
-  return a.run(ops, parse(a.schema, payload), createdBy);
+  const done = await a.run(ops, parse(a.schema, payload), createdBy);
+  ops.changed();
+  return done;
 }
 
 /** Executors for the ActionService: travel writes that came as proposals (from a task started by outside input). */

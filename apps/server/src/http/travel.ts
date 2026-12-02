@@ -4,6 +4,7 @@ import {
   type DriveClient,
   documentChecks,
   type TravelDocuments,
+  type TripFolders,
   TravelInputError,
   type Upload,
   ItemFields,
@@ -27,6 +28,8 @@ export interface TravelApiDeps {
   mapsOn?: boolean;
   /** Documents and trip files on Google Drive (Travel settings say where). */
   documents?: TravelDocuments;
+  /** Each trip's Drive folder and its summary Doc, kept up to date. */
+  folders?: TripFolders;
   drive?: (accountId: string) => DriveClient | null;
   /** The connected Google accounts, and Google's folder picker when its API key is set. */
   google?: () => { accounts: { id: string; email: string | null }[]; pickerApiKey: string | null; appId: string | null };
@@ -68,10 +71,15 @@ const DocumentFields = z.object({
 });
 
 /** Admin API for the Travel page (mounted under /api after the admin check). A TravelInputError is a 400 (api.ts). */
-export function travelApiRoutes({ ops, mapsOn = false, documents, drive, google }: TravelApiDeps) {
+export function travelApiRoutes({ ops, mapsOn = false, documents, folders, drive, google }: TravelApiDeps) {
   const { store } = ops;
   const app = new Hono();
   const notFound = { error: "not found" };
+  // Any change made here keeps the trips' Drive folders up to date (a few seconds later).
+  app.use("/travel/*", async (c, next) => {
+    await next();
+    if (c.req.method !== "GET" && c.res.status < 400) ops.changed();
+  });
 
   // --- Trips ---
   app.get("/travel/trips", async (c) => c.json(await store.listTrips({ includeDone: c.req.query("done") === "1" })));
@@ -94,7 +102,7 @@ export function travelApiRoutes({ ops, mapsOn = false, documents, drive, google 
       packing,
       jobs,
       maps: { on: mapsOn, locating },
-      documents: { checks: documentChecks(trip, items, docs), files, canKeepFiles: !!settings?.trips },
+      documents: { checks: documentChecks(trip, items, docs), files, canKeepFiles: !!settings?.trips, drive: folders ? await folders.links(trip.id) : null },
     });
   });
   app.patch("/travel/trips/:id", async (c) => {

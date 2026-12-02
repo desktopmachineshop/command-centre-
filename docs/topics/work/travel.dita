@@ -64,6 +64,7 @@
     <prolog><resourceid appname="command-centre" appid="travel.trip-documents"/></prolog>
     <body>
       <p>The trip's <uicontrol>Documents</uicontrol> tab checks everyone going against the documents on file: a passport that runs out before you're back, or under 6 months after (many countries want that much left), no driving licence on a trip with driving, a GHIC or insurance that ends mid-trip. Entry rules differ by country, so check anything flagged against the destination's official requirements.</p>
+      <p>Each trip has its own folder on Google Drive (once Trip folders are set in Settings, Travel), with a <uicontrol>Trip summary</uicontrol> Google Doc: the itinerary by day, bookings and their references, jobs left, packing and document checks. It is rewritten from the trip a few seconds after anything changes, so don't edit it; keep your own notes in another document in the folder. The travel assistant can save copies of bookings there from a Drive link, and keep notes of its own.</p>
       <p>Under <uicontrol>Bookings and tickets</uicontrol>, <uicontrol>Add files</uicontrol> keeps confirmations, tickets and boarding passes in the trip's own folder on Google Drive (made the first time, inside the trip folders location set in Settings, <xref href="#settings">Travel</xref>). <uicontrol>Open folder in Drive</uicontrol> opens it there.</p>
     </body>
   </topic>

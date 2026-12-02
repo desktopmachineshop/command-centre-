@@ -1461,6 +1461,15 @@ the last 4 characters of a number) and reads files from Drive when you open one.
 For keeping documents, the app writes only with the `drive.file` permission: folders and files it
 made, and folders you picked in Google's picker, never the rest of your Drive.
 
+**Trip folders kept up to date.** With Trip folders set, every trip that isn't done gets its own
+folder there as soon as it exists ("Dublin (2027-12)"), renamed with the trip. In it, a
+**trip summary** Google Doc (itinerary by day, bookings and references, jobs left, packing,
+document checks, the folder's files) is rewritten from the trip a few seconds after anything
+changes, and every 15 minutes for changes made elsewhere (a job ticked on Today). Edits made in
+the summary itself are overwritten. Agents can also put copies of Drive files there (a booking
+from a folder someone shared) and keep their own notes as Google Docs. All of this uses the
+`drive.file` permission: the app writes only in folders it made or you picked.
+
 **Agents reading Drive.** Agents can also *read* Google Drive (the `drive` tools: list a folder
 from its link, read Docs, Sheets, PDFs and photos, search), files shared with you included, such
 as a friend's folder of trip bookings. That needs the read-only Drive permission
