@@ -1429,6 +1429,9 @@ a.status:hover {
 .chat {
   display: flex;
   flex-direction: column;
+  /* A width container, so the chat box can lay itself out for the room it has (a desktop window
+     docked to half the screen is phone-narrow inside, beside the full sidebar). */
+  container: chat / inline-size;
   min-height: calc(100dvh - var(--topbar-h) - 2 * var(--sp-6));
 }
 .chat .turns {
@@ -2803,6 +2806,25 @@ a.stat:hover {
   height: 32px;
   min-height: 32px;
   padding: 0 10px;
+}
+/*
+ * A narrow chat on a wide screen (the desktop app docked to one side): the tools no longer fit
+ * beside Send to, attach, mic and Send, and would slide over them. They take a row of their own,
+ * as on a phone.
+ */
+@container chat (max-width: 760px) {
+  .composer .composer-tools,
+  .composer .composer-tools:has(> select.model-picker) {
+    grid-area: auto;
+    grid-column: 1 / -1;
+    grid-row: span 1 / 1;
+    justify-self: stretch;
+    justify-content: flex-start;
+    flex-wrap: wrap;
+  }
+  .composer.is-recording > .composer-tools {
+    display: flex;
+  }
 }
 
 /*
