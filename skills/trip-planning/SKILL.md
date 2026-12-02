@@ -27,6 +27,13 @@ something said earlier, `trip_chat_history` reads the chat back.
   trip done once they are home.
 - Itinerary: `add_trip_items`, `update_trip_item`, `remove_trip_item`. Kinds: flight, train,
   ferry, bus, car, stay, activity, food, note.
+  - **The itinerary is what happens on the trip**: going somewhere, staying somewhere, doing
+    something, eating somewhere. It is drawn on the map. Something Dave has to *do* (check or buy
+    the zoo tickets, book a table, renew a passport, confirm the transfer, check in online) is a
+    job, not an itinerary item: use `add_trip_jobs`, with a due date, even if it is about
+    something on the itinerary. The zoo visit itself is an activity; "check zoo tickets" is a job.
+  - A suggestion not agreed yet is still an itinerary item, with `status` `idea` (a draft: it shows
+    faded, marked Idea), not a job to decide about it.
   - **Times are local where each thing happens**, as `YYYY-MM-DDTHH:MM` with its zone: a flight's
     `start` and `startTz` are the departure airport's, its `end` and `endTz` the arrival's (BRS
     07:10 Europe/London → LIS 10:40 Europe/Lisbon). Without a zone, UK time is assumed.

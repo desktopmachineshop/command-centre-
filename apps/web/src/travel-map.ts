@@ -97,7 +97,7 @@ export function flightArc(a: { lat: number; lng: number }, b: { lat: number; lng
 }
 
 /** What a segment is: a flight (dashed arc), a routed road or rail journey, or a straight hop. */
-export type RouteSegment = { line: [number, number][]; flight: boolean; routed: boolean };
+export type RouteSegment = { line: [number, number][]; flight: boolean; routed: boolean; /** The item whose journey this is; null for a hop between items. */ itemId: string | null };
 
 /** A day's route: each item's own journey (flights as arcs, drives and trains as they really go), and straight hops between items. */
 export function dayRoute(points: MapPoint[]): RouteSegment[] {
@@ -108,7 +108,7 @@ export function dayRoute(points: MapPoint[]): RouteSegment[] {
     const journey = a.item.id === b.item.id && a.end === "place" && b.end === "to";
     const flight = journey && ARC_KINDS.includes(a.item.kind);
     const route = journey && !flight && a.item.route && a.item.route.length > 1 ? a.item.route : null;
-    segs.push({ line: flight ? flightArc(a, b) : route ? unwrap(route) : unwrap([[a.lng, a.lat], [b.lng, b.lat]]), flight, routed: !!route });
+    segs.push({ line: flight ? flightArc(a, b) : route ? unwrap(route) : unwrap([[a.lng, a.lat], [b.lng, b.lat]]), flight, routed: !!route, itemId: journey ? a.item.id : null });
   }
   return segs;
 }
@@ -161,12 +161,25 @@ export function pinStacks(points: { x: number; y: number }[], px = 18): number[]
   return [...stacks.values()];
 }
 
-/** Where each of `n` stacked pins goes when the stack is fanned out: a ring round the spot, the first at the top, clockwise. */
-export function fanOffsets(n: number): [number, number][] {
-  if (n < 2) return [[0, 0]];
-  const radius = Math.max(26, 7 * n);
-  return Array.from({ length: n }, (_, i) => {
-    const angle = -Math.PI / 2 + (2 * Math.PI * i) / n;
-    return [Math.round(radius * Math.cos(angle)), Math.round(radius * Math.sin(angle))];
+/**
+ * Where the other pins of a stack go when it is fanned out: in a row beside the pin that stays
+ * where it was (the one on top, under the pointer), in itinerary order so the numbers read along
+ * the row and end at that pin. `dir` -1 lays them out to its left, 1 to its right. More than
+ * `perRow` go on rows above.
+ */
+export function fanOffsets(others: number, dir: 1 | -1 = -1, perRow = 5, gap = 32): [number, number][] {
+  return Array.from({ length: others }, (_, k) => {
+    const j = others - 1 - k; // 0: next to the pin that stays
+    const row = Math.floor(j / perRow);
+    const col = (j % perRow) + (row === 0 ? 1 : 0);
+    return [col ? dir * col * gap : 0, row ? -row * 30 : 0];
   });
+}
+
+/** The slot-shaped bubble round a fanned stack: its size, and its middle relative to the pin that stayed. */
+export function fanBox(offsets: [number, number][], pad = 19): { width: number; height: number; centre: [number, number] } {
+  const xs = [0, ...offsets.map((o) => o[0])];
+  const ys = [0, ...offsets.map((o) => o[1])];
+  const [x0, x1, y0, y1] = [Math.min(...xs), Math.max(...xs), Math.min(...ys), Math.max(...ys)];
+  return { width: x1 - x0 + 2 * pad, height: y1 - y0 + 2 * pad, centre: [(x0 + x1) / 2, (y0 + y1) / 2] };
 }

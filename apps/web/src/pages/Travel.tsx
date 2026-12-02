@@ -503,13 +503,21 @@ function ItemWhen({ item }: { item: TripItem }) {
   );
 }
 
-function ItemRow({ item, onEdit }: { item: TripItem; onEdit: () => void }) {
+/** Whether the item has a place on the map. */
+const located = (i: TripItem) => (i.placeLat != null && i.placeLng != null) || (i.toLat != null && i.toLng != null);
+
+/**
+ * One itinerary item. With a map beside the itinerary (`onPick`), choosing an item on the map
+ * shows it there and its pencil edits it; otherwise choosing it edits it.
+ */
+function ItemRow({ item, onEdit, onPick, selected }: { item: TripItem; onEdit: () => void; onPick?: () => void; selected?: boolean }) {
   const travel = TRAVEL_KINDS.includes(item.kind);
   const endsLater = item.endLocal && item.startLocal && item.endLocal.slice(0, 10) !== item.startLocal.slice(0, 10);
+  const pick = onPick && located(item) ? onPick : null;
   return (
-    <li className={`trip-item row ${item.status}`}>
+    <li className={`trip-item row ${item.status}${selected ? " is-selected" : ""}`} data-item={item.id}>
       <ItemWhen item={item} />
-      <button type="button" className="ghost grow trip-item-body" onClick={onEdit}>
+      <button type="button" className="ghost grow trip-item-body" onClick={pick ?? onEdit} aria-pressed={pick ? !!selected : undefined} title={pick ? "Show on the map" : undefined}>
         <span className="trip-kind small">{kindLabel(item.kind)}</span>
         <strong>{item.title}</strong>
         {(item.place || item.toPlace) && (
@@ -533,26 +541,73 @@ function ItemRow({ item, onEdit }: { item: TripItem; onEdit: () => void }) {
         {routeSummary(item) && <span className="muted small">{routeSummary(item)}</span>}
         {(item.placeGeo === "missing" || item.toGeo === "missing") && <span className="small overdue">Not found on the map</span>}
       </button>
+      {pick && (
+        <button type="button" className="ghost small trip-item-edit" aria-label={`Edit ${item.title}`} title="Edit" onClick={onEdit}>
+          <Icon name="edit" size={16} />
+        </button>
+      )}
     </li>
   );
 }
 
+const MAP_SHOWN_KEY = "cc.itineraryMap";
+
 function Itinerary({ api, view, run }: { api: Api; view: TripView; run: Run }) {
   const [editing, setEditing] = useState<TripItem | "new" | null>(null);
   const [newDay, setNewDay] = useState<string | undefined>(undefined);
+  const [selected, setSelected] = useState<string | null>(null);
+  const [mapShown, setMapShown] = useState(() => {
+    try {
+      return localStorage.getItem(MAP_SHOWN_KEY) !== "hidden";
+    } catch {
+      return true;
+    }
+  });
+  const showMap = (on: boolean) => {
+    setMapShown(on);
+    try {
+      localStorage.setItem(MAP_SHOWN_KEY, on ? "shown" : "hidden");
+    } catch {
+      /* not remembered: fine */
+    }
+  };
   const { days, undated } = view.itinerary;
+  const hasMap = view.maps.on && view.items.some(located);
+  const withMap = hasMap && mapShown;
   const add = (day?: string) => {
     setNewDay(day);
     setEditing("new");
   };
+  // Picked on the map: bring its row into view.
+  const pickOnMap = (id: string | null) => {
+    setSelected(id);
+    if (id) document.querySelector(`.itinerary li[data-item="${CSS.escape(id)}"]`)?.scrollIntoView({ block: "nearest", behavior: "smooth" });
+  };
+  const row = (i: TripItem) => (
+    <ItemRow key={i.id} item={i} onEdit={() => setEditing(i)} onPick={withMap ? () => setSelected((s) => (s === i.id ? null : i.id)) : undefined} selected={withMap && selected === i.id} />
+  );
   return (
-    <div className="itinerary" data-help-pane="travel.itinerary">
+    <div className={`itinerary${withMap ? " with-map" : ""}`} data-help-pane="travel.itinerary">
       <div className="row between">
         <span className="muted small">Times are local to where each thing happens.</span>
-        <button className="primary" onClick={() => add(view.trip.startDate ?? undefined)}>
-          <Icon name="plus" /> Add
-        </button>
+        <span className="row">
+          {hasMap && (
+            <button className="ghost small" aria-pressed={mapShown} onClick={() => showMap(!mapShown)}>
+              <Icon name="globe" size={16} /> {mapShown ? "Hide map" : "Show map"}
+            </button>
+          )}
+          <button className="primary" onClick={() => add(view.trip.startDate ?? undefined)}>
+            <Icon name="plus" /> Add
+          </button>
+        </span>
       </div>
+      {withMap && (
+        <div className="itinerary-map">
+          <Suspense fallback={<div className="trip-map-canvas" />}>
+            <TripMap api={api} view={view} run={run} compact selected={selected} onSelect={pickOnMap} />
+          </Suspense>
+        </div>
+      )}
       {!days.length && !undated.length && <Empty icon="plane">Nothing on the itinerary yet. Add flights, stays and plans, or set the trip's dates to see its days.</Empty>}
       {days.map((d, n) => (
         <section key={d.day} className="card trip-day">
@@ -572,9 +627,7 @@ function Itinerary({ api, view, run }: { api: Api; view: TripView; run: Run }) {
           )}
           {d.items.length > 0 ? (
             <ul className="list">
-              {d.items.map((i) => (
-                <ItemRow key={i.id} item={i} onEdit={() => setEditing(i)} />
-              ))}
+              {d.items.map(row)}
             </ul>
           ) : (
             !d.staying && <p className="muted small">{n === 0 || n === days.length - 1 ? "Travel day: nothing added yet." : "Free day."}</p>
@@ -585,9 +638,7 @@ function Itinerary({ api, view, run }: { api: Api; view: TripView; run: Run }) {
         <section className="card trip-day">
           <h3>No date yet</h3>
           <ul className="list">
-            {undated.map((i) => (
-              <ItemRow key={i.id} item={i} onEdit={() => setEditing(i)} />
-            ))}
+            {undated.map(row)}
           </ul>
         </section>
       )}
@@ -598,13 +649,39 @@ function Itinerary({ api, view, run }: { api: Api; view: TripView; run: Run }) {
           close={() => setEditing(null)}
           save={(input) => run(() => (editing === "new" ? api.addTripItem(view.trip.id, input as TripItemInput & { kind: TripItemKind; title: string }) : api.updateTripItem(editing.id, input)))}
           remove={editing === "new" ? undefined : () => run(() => api.deleteTripItem(editing.id))}
+          toJob={
+            editing === "new"
+              ? undefined
+              : () =>
+                  run(async () => {
+                    // Due the day it was on.
+                    const due = editing.startLocal?.slice(0, 10) ?? editing.day ?? null;
+                    await api.addTripJob(view.trip.id, editing.title, due);
+                    await api.deleteTripItem(editing.id);
+                  })
+          }
         />
       )}
     </div>
   );
 }
 
-function ItemDialog({ item, day, close, save, remove }: { item: TripItem | null; day?: string; close: () => void; save: (i: TripItemInput) => Promise<void>; remove?: () => Promise<void> }) {
+function ItemDialog({
+  item,
+  day,
+  close,
+  save,
+  remove,
+  toJob,
+}: {
+  item: TripItem | null;
+  day?: string;
+  close: () => void;
+  save: (i: TripItemInput) => Promise<void>;
+  remove?: () => Promise<void>;
+  /** It is something to do, not something that happens: make it one of the trip's jobs instead. */
+  toJob?: () => Promise<void>;
+}) {
   const [f, setF] = useState({
     kind: item?.kind ?? ("activity" as TripItemKind),
     title: item?.title ?? "",
@@ -672,14 +749,21 @@ function ItemDialog({ item, day, close, save, remove }: { item: TripItem | null;
       footer={
         <div className="row between grow">
           {remove ? (
-            <button
-              type="button"
-              className="ghost danger"
-              disabled={busy}
-              onClick={() => confirm(`Remove ${item!.title}?`) && void remove().then(close)}
-            >
-              Remove
-            </button>
+            <span className="row">
+              <button
+                type="button"
+                className="ghost danger"
+                disabled={busy}
+                onClick={() => confirm(`Remove ${item!.title}?`) && void remove().then(close)}
+              >
+                Remove
+              </button>
+              {toJob && (
+                <button type="button" className="ghost" disabled={busy} title="It's something to do before or on the trip, not part of the itinerary" onClick={() => void toJob().then(close)}>
+                  <Icon name="check" size={16} /> Move to jobs
+                </button>
+              )}
+            </span>
           ) : (
             <span />
           )}

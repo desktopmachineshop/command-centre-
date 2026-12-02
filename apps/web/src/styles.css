@@ -4346,6 +4346,105 @@ button.map-pin[data-stack]::after {
 button.map-pin.is-fanned {
   z-index: 3;
 }
+/* The one that stayed put, in the middle of the ring. */
+button.map-pin.is-hub {
+  z-index: 4;
+}
+/* The soft slot-shaped bubble behind a fanned stack, sized to it (TripMap stackPins). */
+.map-fan-disc {
+  z-index: 2;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--surface) 72%, transparent);
+  border: 1px solid color-mix(in srgb, var(--text) 12%, transparent);
+  box-shadow: 0 4px 18px rgb(0 0 0 / 18%);
+  backdrop-filter: blur(2px);
+  animation: fan-disc-in 140ms ease-out;
+}
+@keyframes fan-disc-in {
+  from {
+    opacity: 0;
+    scale: 0.6;
+  }
+}
+/* An itinerary item picked (TripMap selected): its pins on top and ringed, the rest greyed out. */
+button.map-pin.is-dim {
+  filter: grayscale(1);
+  opacity: 0.45;
+}
+button.map-pin.is-selected {
+  z-index: 4;
+  transform-origin: center;
+  box-shadow: 0 0 0 3px var(--accent), 0 2px 8px rgb(0 0 0 / 45%);
+}
+button.map-pin.is-selected.is-fanned,
+button.map-pin.is-dim.is-fanned {
+  z-index: 5;
+  filter: none;
+  opacity: 1;
+}
+/*
+ * The map above the itinerary: it stays in view while the days scroll under it. It sits on a
+ * shelf of page background (up to the top bar) that fades out below it, so the days slide in
+ * underneath it rather than showing round it; where the browser can, each day folds back and
+ * fades as it goes under.
+ */
+.itinerary {
+  --itin-map-h: clamp(220px, 34vh, 380px);
+}
+.itinerary-map {
+  position: sticky;
+  top: var(--topbar-h, 56px);
+  z-index: 2;
+  padding: var(--sp-2) 0 var(--sp-1, 4px);
+  background: var(--bg);
+}
+.itinerary-map::after {
+  content: "";
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: 100%;
+  height: var(--sp-5, 24px);
+  background: linear-gradient(var(--bg), transparent);
+  pointer-events: none;
+}
+.itinerary-map .trip-map-canvas {
+  height: var(--itin-map-h);
+  min-height: 0;
+}
+@supports (animation-timeline: view()) {
+  @media (prefers-reduced-motion: no-preference) {
+    .itinerary.with-map .trip-day {
+      transform-origin: 50% 100%;
+      animation: tuck-under linear both;
+      animation-timeline: view(block calc(var(--topbar-h, 56px) + var(--itin-map-h) + var(--sp-4)) 0px);
+      animation-range: exit 0% exit 100%;
+    }
+  }
+}
+@keyframes tuck-under {
+  from {
+    opacity: 1;
+    transform: perspective(900px) rotateX(0deg);
+  }
+  to {
+    opacity: 0;
+    transform: perspective(900px) rotateX(28deg) scale(0.96);
+  }
+}
+.itinerary.with-map .trip-item {
+  padding-left: var(--sp-2);
+  padding-right: var(--sp-1, 4px);
+}
+.trip-item.is-selected {
+  background: color-mix(in srgb, var(--accent) 10%, transparent);
+  box-shadow: inset 3px 0 0 var(--accent);
+  border-radius: var(--r-md);
+}
+.trip-item-edit {
+  flex: none;
+  align-self: center;
+}
 .map-popup {
   display: flex;
   flex-direction: column;

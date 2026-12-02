@@ -366,7 +366,7 @@ export function createTravelMcpServer(deps: TravelMcpDeps): McpServer {
     "add_trip_items",
     {
       description:
-        "Add to a trip's itinerary: flights, trains, stays, activities, meals, notes. Give times as local where each thing happens, with its zone (a flight: start in the departure zone, end in the arrival zone). Use status idea for suggestions Dave hasn't agreed to.",
+        "Add to a trip's itinerary: flights, trains, stays, activities, meals, notes: what happens on the trip, drawn on its map. Not for things Dave has to do (check or buy tickets, book, renew, confirm): those are jobs, add_trip_jobs. Give times as local where each thing happens, with its zone (a flight: start in the departure zone, end in the arrival zone). Use status idea for suggestions Dave hasn't agreed to (a draft).",
       inputSchema: TRAVEL_ACTIONS["travel.items.add"].schema.shape,
     },
     async (p) => write("travel.items.add", p, `Add ${p.items.length} itinerary item${p.items.length === 1 ? "" : "s"}: ${p.items.map((i) => i.title).join(", ").slice(0, 200)}`),
