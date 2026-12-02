@@ -37,9 +37,11 @@
     <body>
       <p>The trip's days, one card each, with what happens on them and where you're staying that night. Things with no date yet are at the bottom.</p>
       <ul>
-        <li>Choose <uicontrol>Add</uicontrol> (or <uicontrol>+</uicontrol> on a day) for a flight, train, stay, activity or anything else. Choose an item to change or remove it.</li>
+        <li>Choose <uicontrol>Add</uicontrol> (or <uicontrol>+</uicontrol> on a day) for a flight, train, stay, activity or anything else. Choose an item to change or remove it (with the map showing, use its pencil).</li>
+        <li>Once places are on the map, a small map stays at the top while you scroll the days. Choose an item to see it there: the map moves to it and greys out the rest. Choose it again, or the map's fit button, to see the whole trip. <uicontrol>Hide map</uicontrol> puts it away.</li>
         <li>Times are local to where each thing happens. For a flight, set the time and time zone where it leaves, and the time and zone where it lands. A stay's dates are check-in and check-out.</li>
-        <li>Mark something <uicontrol>Idea</uicontrol> while you're deciding, and <uicontrol>Booked</uicontrol> with its booking reference once it is.</li>
+        <li>Mark something <uicontrol>Idea</uicontrol> while you're deciding (a draft: it shows faded), and <uicontrol>Booked</uicontrol> with its booking reference once it is.</li>
+        <li>The itinerary is what happens on the trip. Something to do, such as checking the zoo tickets, is a job: open it and choose <uicontrol>Move to jobs</uicontrol>, and it goes on the trip's jobs, due that day.</li>
       </ul>
     </body>
   </topic>
@@ -47,7 +49,7 @@
     <title>Map</title>
     <prolog><resourceid appname="command-centre" appid="travel.map"/></prolog>
     <body>
-      <p>The trip's places on a map, numbered in order, one colour per day, with each day's route. Drives, buses and trains follow the actual roads and rail lines (worked out a few seconds after both ends are on the map), with their distance and time on the itinerary; flights are dashed curves. Choose a day to see only that day, and a pin for its details and an <uicontrol>Open in Google Maps</uicontrol> link.</p>
+      <p>The trip's places on a map, numbered in order, one colour per day, with each day's route. Drives, buses and trains follow the actual roads and rail lines (worked out a few seconds after both ends are on the map), with their distance and time on the itinerary; flights are dashed curves. Choose a day to see only that day, and a pin for its details and an <uicontrol>Open in Google Maps</uicontrol> link. The buttons at the top right zoom in and out, fit the whole trip (or the day) back in view, and fill the screen.</p>
       <ul>
         <li>Places are found from what you typed in <uicontrol>Where</uicontrol>, <uicontrol>From</uicontrol> and <uicontrol>To</uicontrol>, using OpenStreetMap, a few seconds after you save. A venue name works best with its town (<userinput>Rossio station, Lisbon</userinput>); airport codes like <userinput>LIS</userinput> work too. You can also type coordinates, such as <userinput>38.7139, -9.1394</userinput>.</li>
         <li>Anything that couldn't be found is listed under <uicontrol>Not on the map</uicontrol>. Choose <uicontrol>Pin on map</uicontrol> and tap where it is, or edit the place and choose <uicontrol>Try again</uicontrol>.</li>

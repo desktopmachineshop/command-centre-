@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { TripItem } from "../src/api";
-import { dayColour, dayRoute, fanOffsets, flightArc, framePoints, greatCircle, mapPoints, pinStacks, routeSummary, unwrap } from "../src/travel-map";
+import { dayColour, dayRoute, fanBox, fanOffsets, flightArc, framePoints, greatCircle, mapPoints, pinStacks, routeSummary, unwrap } from "../src/travel-map";
 
 const item = (over: Partial<TripItem>): TripItem => ({
   id: over.title ?? "i",
@@ -73,6 +73,8 @@ describe("trip map", () => {
     const route = dayRoute(pts);
     expect(route.map((r) => r.flight)).toEqual([true, false]);
     expect(route.map((r) => r.routed)).toEqual([false, false]);
+    // The flight is the flight item's own; the hop to lunch belongs to no item.
+    expect(route.map((r) => r.itemId)).toEqual(["Flight", null]);
     expect(route[0]!.line.length).toBeGreaterThan(2);
     expect(route[1]!.line).toEqual([[-9.13, 38.77], [-9.14, 38.71]]);
     expect(dayColour(0)).not.toBe(dayColour(1));
@@ -111,7 +113,7 @@ describe("trip map", () => {
     const route: [number, number][] = [[-9.1379, 38.714], [-9.2, 38.75], [-9.3854, 38.7993]];
     const drive = item({ title: "Drive", kind: "car", startLocal: "2027-04-12T09:00", startsAt: "2027-04-12T08:00:00.000Z", endLocal: "2027-04-12T09:30", placeLat: 38.714, placeLng: -9.1379, toLat: 38.7993, toLng: -9.3854, route, routeState: "found", routeKm: 27.8, routeMinutes: 26 });
     const [seg] = dayRoute(mapPoints([drive]));
-    expect(seg).toEqual({ line: route, flight: false, routed: true });
+    expect(seg).toEqual({ line: route, flight: false, routed: true, itemId: "Drive" });
     expect(routeSummary(drive)).toBe("28 km by road, about 26 min");
     expect(routeSummary({ ...drive, kind: "train", routeKm: 190.4, routeMinutes: 95 })).toBe("190 km by rail, about 1 h 35 min");
     expect(routeSummary({ ...drive, routeKm: 4.25, routeMinutes: 120 })).toBe("4.3 km by road, about 2 h");
@@ -121,14 +123,18 @@ describe("trip map", () => {
   it("finds pins stacked on top of each other, and fans a stack out round its spot", () => {
     // 0 and 2 overlap, 2 and 3 are close (so all three are one stack), 1 is on its own.
     expect(pinStacks([{ x: 0, y: 0 }, { x: 100, y: 0 }, { x: 5, y: 5 }, { x: 15, y: 12 }])).toEqual([[0, 2, 3], [1]]);
-    expect(fanOffsets(1)).toEqual([[0, 0]]);
-    const ring = fanOffsets(4);
-    expect(ring[0]).toEqual([0, -28]);
-    expect(ring[1]).toEqual([28, 0]);
-    // Far enough apart to pick one: no two closer than a pin's width.
-    for (const n of [2, 3, 6, 10]) {
-      const f = fanOffsets(n);
-      for (let a = 0; a < n; a++) for (let b = a + 1; b < n; b++) expect(Math.hypot(f[a]![0] - f[b]![0], f[a]![1] - f[b]![1])).toBeGreaterThanOrEqual(26);
+    // In a row to the left of the pin that stays, in order, the last next to it.
+    expect(fanOffsets(1)).toEqual([[-32, 0]]);
+    expect(fanOffsets(3)).toEqual([[-96, 0], [-64, 0], [-32, 0]]);
+    expect(fanOffsets(2, 1)).toEqual([[64, 0], [32, 0]]);
+    // More than a row's worth: the earliest go on a row above.
+    expect(fanOffsets(7)).toEqual([[-32, -30], [0, -30], [-160, 0], [-128, 0], [-96, 0], [-64, 0], [-32, 0]]);
+    // Far enough apart to pick one, and clear of the pin that stays.
+    for (const n of [1, 2, 5, 6, 12]) {
+      const f: [number, number][] = [[0, 0], ...fanOffsets(n)];
+      for (let a = 0; a < f.length; a++) for (let b = a + 1; b < f.length; b++) expect(Math.hypot(f[a]![0] - f[b]![0], f[a]![1] - f[b]![1])).toBeGreaterThanOrEqual(30);
     }
+    // The bubble: a slot round the row.
+    expect(fanBox(fanOffsets(2))).toEqual({ width: 64 + 38, height: 38, centre: [-32, 0] });
   });
 });

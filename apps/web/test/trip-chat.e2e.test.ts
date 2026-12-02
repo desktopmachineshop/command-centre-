@@ -42,7 +42,7 @@ describe.skipIf(!existsSync(CHROMIUM))("Trip chat (Playwright)", () => {
   });
 
   /** The trip page with the server mocked; `state` is changed by the test as the "server" moves on. */
-  async function open(page: Page, state: { chatTaskId: string | null; items: ReturnType<typeof item>[]; posted: string[]; answered: boolean; list?: boolean }) {
+  async function open(page: Page, state: { chatTaskId: string | null; items: ReturnType<typeof item>[]; posted: string[]; answered: boolean; list?: boolean; maps?: boolean }) {
     await page.addInitScript(() => {
       // A live feed the test can push messages into (window.__push).
       (window as unknown as { WebSocket: unknown }).WebSocket = class {
@@ -83,7 +83,7 @@ describe.skipIf(!existsSync(CHROMIUM))("Trip chat (Playwright)", () => {
       }
       if (path === `/travel/trips/${TRIP}`) {
         const days = ["2027-12-03", "2027-12-04", "2027-12-05"].map((day) => ({ day, items: state.items.filter((i) => i.day === day), staying: null }));
-        return json({ trip, nights: 2, items: state.items, itinerary: { days, undated: [] }, packing: [], jobs: [], maps: { on: false, locating: 0 }, chatTaskId: state.chatTaskId });
+        return json({ trip, nights: 2, items: state.items, itinerary: { days, undated: [] }, packing: [], jobs: [], maps: { on: !!state.maps, locating: 0 }, chatTaskId: state.chatTaskId });
       }
       if (path === `/travel/trips/${TRIP}/chat` && route.request().method() === "POST") {
         state.posted.push((route.request().postDataJSON() as { text: string }).text);
@@ -97,6 +97,14 @@ describe.skipIf(!existsSync(CHROMIUM))("Trip chat (Playwright)", () => {
         return json({ task: task(), event: { id: "e1", source: "chat", kind: "message", payload: { text: state.posted[0] } }, runs, proposals: [] });
       }
       if (path.startsWith(`/tasks/${TASK}/read`)) return json({ ok: true });
+      if (path === `/travel/trips/${TRIP}/jobs` && route.request().method() === "POST") {
+        (state as { jobs?: unknown[] }).jobs = [...((state as { jobs?: unknown[] }).jobs ?? []), route.request().postDataJSON()];
+        return json([], 201);
+      }
+      if (path.startsWith("/travel/items/") && route.request().method() === "DELETE") {
+        state.items = state.items.filter((i) => i.id !== path.split("/").pop());
+        return json({ ok: true });
+      }
       return json({ error: `unmocked ${path}` }, 404);
     });
     await page.goto(`${base}/#/travel${state.list ? "" : `/${TRIP}`}`);
@@ -120,11 +128,68 @@ describe.skipIf(!existsSync(CHROMIUM))("Trip chat (Playwright)", () => {
     await page.waitForTimeout(200);
     const after = await where();
     for (let a = 0; a < 3; a++) for (let b = a + 1; b < 3; b++) expect(Math.hypot(after[a]!.x - after[b]!.x, after[a]!.y - after[b]!.y)).toBeGreaterThan(24);
+    // The one on top (the last) stays under the pointer; the others ring it, on a disc.
+    expect(Math.hypot(after[2]!.x - before[2]!.x, after[2]!.y - before[2]!.y)).toBeLessThan(2);
+    await page.locator(".map-fan-disc").waitFor();
     expect(await page.locator("button.map-pin[data-stack]").count()).toBe(0);
     if (SHOTS) await page.screenshot({ path: `${SHOTS}/map-fanned.png` });
     // Pick one from the ring: its details open.
     await page.getByRole("button", { name: "Book of Kells" }).click();
     await page.locator(".maplibregl-popup").getByText("Book of Kells").waitFor({ timeout: 5000 });
+    await page.close();
+  }, 60_000);
+
+  it("shows the map above the itinerary, framing and highlighting the item chosen", async () => {
+    const page = await browser.newPage({ viewport: { width: 1400, height: 900 } });
+    const at = (id: string, title: string, day: string, lat: number, lng: number) => ({ ...item(id, title, day), place: title, placeLat: lat, placeLng: lng, placeGeo: "found" as const });
+    const state = {
+      chatTaskId: null,
+      items: [at("a", "Trinity College", "2027-12-03", 53.3438, -6.2546), at("b", "Guinness Storehouse", "2027-12-04", 53.3419, -6.2867), at("c", "Howth Head", "2027-12-05", 53.3736, -6.0657)],
+      posted: [] as string[],
+      answered: false,
+      maps: true,
+    };
+    await open(page, state as never);
+    const map = page.locator(".itinerary-map");
+    await map.locator("button.map-pin").first().waitFor({ timeout: 30_000 });
+    // The map and the days are both on the screen.
+    const box = (await map.boundingBox())!;
+    expect(box.height).toBeGreaterThan(200);
+    expect(box.y + box.height).toBeLessThan(900);
+    await page.locator(".trip-item").first().waitFor();
+    // Zoom, fit and full screen controls.
+    for (const c of [".maplibregl-ctrl-zoom-in", "button.map-fit", ".maplibregl-ctrl-fullscreen"]) await map.locator(c).waitFor();
+
+    // Choose Howth Head: the others go grey, it is ringed, and the map moves to it.
+    const pinX = async (name: string) => (await map.getByRole("button", { name, exact: true }).boundingBox())!;
+    const before = await pinX("Trinity College");
+    await page.locator(".trip-item", { hasText: "Howth Head" }).locator(".trip-item-body").click();
+    await expect.poll(() => page.locator(".trip-item.is-selected").count()).toBe(1);
+    await expect.poll(() => map.locator("button.map-pin.is-selected").count()).toBe(1);
+    expect(await map.locator("button.map-pin.is-dim").count()).toBe(2);
+    await page.waitForTimeout(800);
+    const howth = await pinX("Howth Head");
+    expect(Math.abs(howth.x + howth.width / 2 - (box.x + box.width / 2))).toBeLessThan(30);
+    expect(Math.abs((await pinX("Trinity College")).x - before.x)).toBeGreaterThan(30);
+    if (SHOTS) await page.screenshot({ path: `${SHOTS}/itinerary-map-selected.png` });
+    // Scrolled: the map stays put and the days go under it.
+    await page.mouse.move(600, 700);
+    await page.mouse.wheel(0, 260);
+    await page.waitForTimeout(400);
+    const still = (await map.boundingBox())!;
+    expect(still.height).toBeGreaterThan(200);
+    expect(still.y).toBeLessThan(80);
+    if (SHOTS) await page.screenshot({ path: `${SHOTS}/itinerary-map-scrolled.png` });
+
+    // Fit shows the whole trip again, in colour.
+    await map.locator("button.map-fit").click();
+    await expect.poll(() => map.locator("button.map-pin.is-dim").count()).toBe(0);
+    expect(await page.locator(".trip-item.is-selected").count()).toBe(0);
+    // The pencil still edits the item; a to-do on the itinerary moves to the trip's jobs.
+    await page.getByRole("button", { name: "Edit Howth Head" }).click();
+    await page.getByRole("dialog").getByRole("button", { name: "Move to jobs" }).click();
+    await expect.poll(() => (state as { jobs?: unknown[] }).jobs).toEqual([{ text: "Howth Head", due: "2027-12-05" }]);
+    await expect.poll(() => state.items.map((i) => i.id)).toEqual(["a", "b"]);
     await page.close();
   }, 60_000);
 
