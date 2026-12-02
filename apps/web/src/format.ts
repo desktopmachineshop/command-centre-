@@ -41,7 +41,8 @@ export function usd(n: number | null | undefined): string {
  */
 export function askText(prompt: string): string {
   // The voice-mode rules and the text of attached files (server chat-files.ts) are for the agent, not for reading here.
-  const cuts = ["\n\nVOICE MODE:", "\n\nDave attached "].map((m) => prompt.indexOf(m)).filter((i) => i >= 0);
+  // A trip chat's note on which trip it is (server agent-context tripChatNote) is for the agent too.
+  const cuts = ["\n\nVOICE MODE:", "\n\nDave attached ", "\n\nTRIP CHAT:"].map((m) => prompt.indexOf(m)).filter((i) => i >= 0);
   return (cuts.length ? prompt.slice(0, Math.min(...cuts)) : prompt).trim();
 }
 

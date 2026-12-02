@@ -3922,6 +3922,64 @@ body.is-dragging * {
 .trip-page .travel-ask {
   margin-top: var(--sp-6);
 }
+/* A trip's page with its chat (pages/TripChat.tsx): beside the trip on a wide screen, under it on a phone. */
+.shell.page-travel .main:has(.trip-layout) {
+  max-width: calc(1440px + 2 * var(--sp-8));
+}
+.trip-layout {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--sp-6);
+  align-items: start;
+}
+.trip-main {
+  min-width: 0;
+}
+.trip-chat {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-3);
+  min-width: 0;
+  height: min(78dvh, 720px);
+}
+.trip-chat-head {
+  gap: var(--sp-2);
+  margin: 0;
+}
+.trip-chat .thread.is-embedded {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-height: 0;
+  gap: var(--sp-3);
+}
+.trip-chat .thread.is-embedded .turns {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding-right: 4px;
+}
+.trip-chat .task-reply {
+  margin: 0;
+}
+.trip-chat-start {
+  display: flex;
+  flex-direction: column;
+  justify-content: flex-end;
+  gap: var(--sp-3);
+  flex: 1;
+}
+@media (min-width: 1100px) {
+  .trip-layout {
+    grid-template-columns: minmax(0, 1fr) minmax(340px, 420px);
+  }
+  .trip-chat {
+    position: sticky;
+    top: calc(var(--topbar-h, 56px) + var(--sp-4));
+    height: calc(100dvh - var(--topbar-h, 56px) - 2 * var(--sp-6));
+  }
+}
 .trip-grid {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(min(100%, 260px), 1fr));

@@ -306,6 +306,19 @@ export class PgTravelStore {
     await this.db.query(`update trips set jobs_list_id = $2 where id = $1`, [id, listId]);
   }
 
+  /** The task the trip's chat is on, or null before its first message. */
+  async tripChat(id: string): Promise<string | null> {
+    if (!isUuid(id)) return null;
+    const { rows } = await this.db.query(`select chat_task_id from trips where id = $1`, [id]);
+    return (rows[0]?.chat_task_id as string | null | undefined) ?? null;
+  }
+
+  /** Puts the trip's chat on `taskId`, unless someone else did since it was `was` (two first messages at once). */
+  async setTripChat(id: string, taskId: string | null, was: string | null): Promise<boolean> {
+    const r = await this.db.query(`update trips set chat_task_id = $2 where id = $1 and chat_task_id is not distinct from $3`, [id, taskId, was]);
+    return (r.rowCount ?? 0) > 0;
+  }
+
   async deleteTrip(id: string): Promise<boolean> {
     if (!isUuid(id)) return false;
     return ((await this.db.query(`delete from trips where id = $1`, [id])).rowCount ?? 0) > 0;

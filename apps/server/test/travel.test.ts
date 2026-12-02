@@ -70,6 +70,39 @@ describe.skipIf(!DB_URL)("travel (server)", () => {
     expect((await ctx.api("/api/travel/trips")).body.map((t: any) => t.title)).toContain("Cornwall");
   });
 
+  it("keeps each trip's own chat on one task, which carries on with the agent's session and history", async () => {
+    const trip = (await ctx.api("/api/travel/trips", { method: "POST", json: { title: "Dublin" } })).body;
+    expect((await ctx.api(`/api/travel/trips/${trip.id}`)).body.chatTaskId).toBeNull();
+    const first = await ctx.api(`/api/travel/trips/${trip.id}/chat`, { method: "POST", json: { text: "Find us a pub for Friday night" } });
+    expect(first.status).toBe(201);
+    const taskId = first.body.task.id;
+    expect(first.body.task).toMatchObject({ vertical: "personal" });
+    // While the agent is answering, the next message has to wait.
+    expect((await ctx.api(`/api/travel/trips/${trip.id}/chat`, { method: "POST", json: { text: "too soon" } })).status).toBe(409);
+    await ctx.queue.drain();
+    const opening = runner.requests.at(-1)!;
+    expect(opening.prompt).toContain(`Find us a pub for Friday night\n\nTRIP CHAT: Dave wrote this in the chat on the page of his trip "Dublin" (trip id ${trip.id})`);
+    expect(opening.allowedTools).toContain("mcp__travel");
+    expect((await ctx.api(`/api/travel/trips/${trip.id}`)).body.chatTaskId).toBe(taskId);
+
+    // The next message continues the same conversation, resuming the agent's session; it can read the chat back.
+    calls.push({ server: "travel", tool: "trip_chat_history", args: { tripId: trip.id } });
+    const second = await ctx.api(`/api/travel/trips/${trip.id}/chat`, { method: "POST", json: { text: "And breakfast on Saturday" } });
+    expect(second.status).toBe(202);
+    expect(second.body.task.id).toBe(taskId);
+    await ctx.queue.drain();
+    const followUp = runner.requests.at(-1)!;
+    expect(followUp.resumeSessionId).toBe("s");
+    expect(followUp.prompt).toContain("Dave replies: And breakfast on Saturday");
+    const detail = (await ctx.api(`/api/tasks/${taskId}`)).body;
+    expect(detail.runs).toHaveLength(2);
+    const history = detail.runs.find((r: any) => r.result?.includes("trip_chat") || r.result?.includes("Dave:"))?.result ?? "";
+    expect(history).toMatch(/Dave: Find us a pub for Friday night[\s\S]*Dave: And breakfast on Saturday/);
+
+    // A trip that is gone has no chat.
+    expect((await ctx.api("/api/travel/trips/00000000-0000-4000-8000-000000000000/chat", { method: "POST", json: { text: "hi" } })).status).toBe(404);
+  });
+
   it("turns a webhook-triggered task's travel writes into proposals, which approval then applies", async () => {
     const trip = (await ctx.api("/api/travel/trips", { method: "POST", json: { title: "Paris" } })).body;
     calls.push({ server: "travel", tool: "add_trip_items", args: { tripId: trip.id, items: [{ kind: "stay", title: "Hotel du Nord", start: "2030-05-01", end: "2030-05-03", status: "booked", bookingRef: "HN42" }] } });

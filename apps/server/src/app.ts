@@ -90,6 +90,7 @@ import { voiceListenHandler } from "./http/voice-listen";
 import { type VoiceCalendar, VoiceService } from "./voice/service";
 import { type VideoMediaStore, VideoProductions, videoTtsFromConfig } from "./video";
 import { createVideoMcpServer } from "./video-mcp";
+import { tripChatLines, tripChatText } from "./trip-chat";
 import { createDriveMcpServer } from "./drive-mcp";
 import { PgVideoProjectStore } from "./video-projects";
 import { DavinciRenders } from "./davinci";
@@ -749,7 +750,11 @@ export function createServer(config: Config, overrides: Overrides = {}) {
     log: (line) => console.warn(line),
     delayMs: overrides.tripFolderDelayMs,
   });
-  travelOps.onChange = () => tripFolders.schedule();
+  travelOps.onChange = () => {
+    tripFolders.schedule();
+    // The Travel page shows what changed (an agent in the trip's chat, or another device).
+    hub.broadcast({ type: "travel.updated" });
+  };
 
   // --- Voice keys: server speech providers (optional) and the video narration keys ---
   const buildVoice = (c: Config) => ({
@@ -967,6 +972,10 @@ export function createServer(config: Config, overrides: Overrides = {}) {
           geocoder,
           documents: travelDocuments,
           folders: tripFolders,
+          chatHistory: async (tripId, limit) => {
+            const taskId = await travelOps.store.tripChat(tripId);
+            return taskId ? tripChatText(await tripChatLines(pool, taskId, limit)) : null;
+          },
           caller:
             caller.kind === "admin"
               ? { createdBy: "dave", untrustedSource: async () => null }

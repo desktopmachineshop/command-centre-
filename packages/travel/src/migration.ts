@@ -250,3 +250,10 @@ export const TRAVEL_FOLDER_LINKS_MIGRATION_SQL = `
   update trips set drive_folder_how = 'created', drive_folder_writable = true where drive_folder_id is not null;
   alter table trips alter column drive_auto set default true;
 `;
+
+export const TRAVEL_CHAT_MIGRATION_ID = "0037_travel_trip_chat";
+
+/** Each trip's own chat: the task its conversation with the travel agent lives on. */
+export const TRAVEL_CHAT_MIGRATION_SQL = `
+  alter table trips add column chat_task_id uuid;
+`;

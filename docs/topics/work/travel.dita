@@ -16,7 +16,21 @@
     </ol>
     <p>Bookings in a Google Drive folder, your own or one someone shared with you? Paste its link to the assistant: it reads the confirmations and adds them to the itinerary, for you to approve. It needs Drive reading on your Google account: on the <xref href="../system/accounts.dita">Accounts</xref> page, press <uicontrol>Connect</uicontrol> again on the Google account and allow it.</p>
     <p>You can also type into <uicontrol>Ask the travel assistant</uicontrol>, for example <userinput>Plan a week somewhere warm at half term</userinput> or <userinput>We've booked Lisbon 10 to 14 April, flights TP1331 out and TP1336 back</userinput>. The assistant adds the trip for you. It never books or pays for anything.</p>
+    <p>On a trip's page, talk to the travel assistant in its <uicontrol>Trip chat</uicontrol> instead.</p>
   </body>
+  <topic id="chat">
+    <title>Trip chat</title>
+    <prolog><resourceid appname="command-centre" appid="travel.chat"/></prolog>
+    <body>
+      <p>Each trip has its own chat with the travel assistant, beside the trip on a wide screen and under it on a phone. It is one conversation that carries on whenever you come back, weeks later included: the assistant remembers what you asked for and decided, and can read the whole chat back.</p>
+      <ul>
+        <li>Ask it to plan, for example <userinput>Suggest things to do on the free day</userinput>, <userinput>Add our hotel, the Lumiares, 10 to 14 April</userinput> or <userinput>What's still to book?</userinput>. It looks at the trip as it is now before answering, so changes you made yourself count.</li>
+        <li>What it changes (the itinerary, packing, jobs, the map) shows on the page as it happens. Anything that needs your approval shows in the chat, under its answer.</li>
+        <li>You can send the next message once it has answered. Attach a booking confirmation or a photo with the paper clip.</li>
+        <li>To see the chat's cost and details, choose <uicontrol>Open this chat on its own page</uicontrol>.</li>
+      </ul>
+    </body>
+  </topic>
   <topic id="itinerary">
     <title>Itinerary</title>
     <prolog><resourceid appname="command-centre" appid="travel.itinerary"/></prolog>

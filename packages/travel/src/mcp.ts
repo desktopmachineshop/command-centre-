@@ -26,6 +26,8 @@ export interface TravelMcpDeps {
   documents?: TravelDocuments | null;
   /** Each trip's Drive folder: its summary kept up to date, and where agents put copies and notes. */
   folders?: TripFolders | null;
+  /** A trip chat's conversation so far, as text (null: the trip has no chat yet). */
+  chatHistory?: (tripId: string, limit: number) => Promise<string | null>;
   /** Files a proposal (the server's ActionService). */
   propose: (p: { vertical: string; taskId: string | null; actionType: string; summary: string; payload: Record<string, unknown> }) => Promise<{ id: string; status: string }>;
 }
@@ -118,6 +120,20 @@ export function createTravelMcpServer(deps: TravelMcpDeps): McpServer {
         packing.length ? `${packing.filter((p) => p.packed).length} of ${packing.length} packed (packing_list for the items).` : "Empty.",
       ];
       return text(out.filter((l) => l !== null).join("\n"));
+    },
+  );
+
+  server.registerTool(
+    "trip_chat_history",
+    {
+      description:
+        "What was said in a trip's own chat (on its page in the app), oldest first: Dave's messages and the answers. For looking back at what he asked for or decided about the trip earlier.",
+      inputSchema: { tripId: z.string(), limit: z.number().int().min(1).max(200).default(40).describe("How many of the latest messages") },
+    },
+    async ({ tripId, limit }) => {
+      if (!deps.chatHistory) return fail("Trip chats aren't available here.");
+      if (!(await store.getTrip(tripId))) return fail("No trip with that id (list_trips).");
+      return text((await deps.chatHistory(tripId, limit)) ?? "This trip has no chat yet.");
     },
   );
 

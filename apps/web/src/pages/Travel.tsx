@@ -6,6 +6,7 @@ import { type LiveFeed, useLoad } from "../live";
 import { go } from "../router";
 import { routeSummary } from "../travel-map";
 import { TravelDocuments, TripDocuments, TripFolderField } from "./TravelDocs";
+import { TripChat } from "./TripChat";
 
 /** An old address that now lives elsewhere (#/travel/settings → Settings, Travel). */
 function Redirect({ to }: { to: string }) {
@@ -127,7 +128,7 @@ function useRun(reload: () => Promise<unknown>): [Run, string | null] {
 
 function Trips({ api, feed }: { api: Api; feed: LiveFeed }) {
   const [done, setDone] = useState(false);
-  const { data, error, reload } = useLoad(() => api.trips(done), feed, (m) => m.type === "task.updated" && m.task.status !== "running", [done]);
+  const { data, error, reload } = useLoad(() => api.trips(done), feed, (m) => m.type === "travel.updated" || (m.type === "task.updated" && m.task.status !== "running"), [done]);
   const [creating, setCreating] = useState(false);
   return (
     <section className="travel-page">
@@ -343,7 +344,8 @@ function TripDialog({ title, trip, close, save, extra }: { title: string; trip?:
 type Tab = "itinerary" | "map" | "packing" | "jobs" | "documents";
 
 function TripPage({ api, feed, id }: { api: Api; feed: LiveFeed; id: string }) {
-  const { data, error, reload } = useLoad(() => api.trip(id), feed, (m) => m.type === "task.updated" && m.task.status !== "running", [id]);
+  // Reloads whenever a trip changes (the agent in its chat, another device) and when a task finishes.
+  const { data, error, reload } = useLoad(() => api.trip(id), feed, (m) => m.type === "travel.updated" || (m.type === "task.updated" && m.task.status !== "running"), [id]);
   // While places are being looked up for the map, check back now and then (for a minute or two).
   const checks = useRef(0);
   const locating = data?.maps.locating ?? 0;
@@ -378,6 +380,8 @@ function TripPage({ api, feed, id }: { api: Api; feed: LiveFeed; id: string }) {
   const openJobs = data.jobs.filter((j) => !j.done).length;
   return (
     <section className="travel-page trip-page">
+      <div className="trip-layout">
+      <div className="trip-main">
       <a className="small back-link" href="#/travel">
         <Icon name="back" /> All trips
       </a>
@@ -434,7 +438,9 @@ function TripPage({ api, feed, id }: { api: Api; feed: LiveFeed; id: string }) {
           <TripMap api={api} view={data} run={run} />
         </Suspense>
       )}
-      <AskTravel api={api} context={`About the trip "${trip.title}" (trip id ${trip.id}).`} placeholder="Suggest things to do on the free days · add our hotel" />
+      </div>
+      <TripChat api={api} feed={feed} view={data} started={() => void reload()} />
+      </div>
       {editing && (
         <TripDialog
           title="Edit trip"

@@ -75,6 +75,7 @@
   "today.quick-add": "topics/work/today.html#quick-add",
   "today.reminders": "topics/work/today.html#reminders",
   "travel": "topics/work/travel.html",
+  "travel.chat": "topics/work/travel.html#chat",
   "travel.documents": "topics/work/travel.html#documents",
   "travel.itinerary": "topics/work/travel.html#itinerary",
   "travel.jobs": "topics/work/travel.html#jobs",

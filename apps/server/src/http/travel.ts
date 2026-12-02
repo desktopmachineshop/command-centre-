@@ -102,6 +102,8 @@ export function travelApiRoutes({ ops, mapsOn = false, documents, folders, drive
       packing,
       jobs,
       maps: { on: mapsOn, locating },
+      // The task the trip's chat is on (POST /travel/trips/:id/chat), null before its first message.
+      chatTaskId: await store.tripChat(trip.id),
       documents: { checks: documentChecks(trip, items, docs), files, canKeepFiles: !!settings?.trips, drive: folders ? await folders.links(trip.id) : null },
     });
   });

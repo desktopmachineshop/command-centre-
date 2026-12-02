@@ -7,6 +7,20 @@ import type { OrgRole, VerticalRegistry } from "@cc/verticals";
 import { voiceResponseInstructions } from "@cc/voice";
 import type { ActionExecutor } from "./actions";
 
+/** Starts what a trip's chat adds to Dave's first message there (the app shows his words without it). */
+export const TRIP_CHAT_MARK = "\n\nTRIP CHAT:";
+
+/** The trip a chat message was written on (its page's chat), if any. */
+export function tripChatOf(payload: Record<string, unknown>): { id: string; title: string } | null {
+  const t = payload.tripChat as { id?: unknown; title?: unknown } | undefined;
+  return t && typeof t.id === "string" && typeof t.title === "string" ? { id: t.id, title: t.title } : null;
+}
+
+/** What the agent is told about a trip's chat: which trip, and that it is one conversation Dave keeps coming back to. */
+export function tripChatNote(trip: { id: string; title: string }): string {
+  return `${TRIP_CHAT_MARK} Dave wrote this in the chat on the page of his trip "${trip.title}" (trip id ${trip.id}). It is the trip's own chat: one conversation about this trip that he comes back to over weeks, with the itinerary, packing list, jobs, documents and map beside it, updating as you change them. Each time, look at the trip as it is now (get_trip) before answering: Dave may have changed it himself. Make changes with the travel tools rather than describing them, and say briefly what you changed. If you need something said earlier that you don't remember, it is in trip_chat_history.`;
+}
+
 /** The prompt an agent gets for a task, derived from the event that caused it. */
 export function taskPrompt(event: Event): string {
   const p = event.payload;
@@ -16,7 +30,8 @@ export function taskPrompt(event: Event): string {
   if (event.source === "chat" && typeof p.text === "string") {
     // From Drive mode: what Dave had just heard, so "that" and "her" in his words make sense.
     const heard = typeof p.heard === "string" && p.heard ? `\n\n(Said in Drive mode. To work out what he means, just before this Dave heard ${p.heard})` : "";
-    return `${p.text}${heard}${typeof p.filesPrompt === "string" && p.filesPrompt ? `\n\n${p.filesPrompt}` : ""}`;
+    const trip = tripChatOf(p);
+    return `${p.text}${heard}${trip ? tripChatNote(trip) : ""}${typeof p.filesPrompt === "string" && p.filesPrompt ? `\n\n${p.filesPrompt}` : ""}`;
   }
   if (event.source === "cron" && typeof p.prompt === "string") return p.prompt;
   // Email: a readable message plus how to reply (see @cc/email emailPrompt).
