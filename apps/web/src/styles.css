@@ -659,9 +659,9 @@ p.error {
   gap: var(--sp-3);
   min-height: var(--topbar-h);
   padding: 0 var(--sp-8);
-  background: color-mix(in srgb, var(--bg) 82%, transparent);
-  backdrop-filter: saturate(1.4) blur(12px);
-  -webkit-backdrop-filter: saturate(1.4) blur(12px);
+  /* Solid: a see-through bar let scrolled content (the update banner, cards) read through it,
+     and the blur that was meant to hide it doesn't take in every webview (the desktop app). */
+  background: var(--bg);
   border-bottom: 1px solid var(--border);
 }
 .crumbs {
@@ -777,7 +777,7 @@ button.icon-link.help-btn:hover:not(:disabled) {
 .shell.is-phone .topbar {
   padding: env(safe-area-inset-top) max(var(--sp-4), env(safe-area-inset-right)) 0 max(var(--sp-4), env(safe-area-inset-left));
   min-height: calc(var(--topbar-h) + env(safe-area-inset-top));
-  background: color-mix(in srgb, var(--surface) 88%, transparent);
+  background: var(--surface);
 }
 .shell.is-phone .brand {
   font-size: var(--fs-lg);
