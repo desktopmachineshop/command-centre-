@@ -42,7 +42,7 @@ describe.skipIf(!existsSync(CHROMIUM))("Trip chat (Playwright)", () => {
   });
 
   /** The trip page with the server mocked; `state` is changed by the test as the "server" moves on. */
-  async function open(page: Page, state: { chatTaskId: string | null; items: ReturnType<typeof item>[]; posted: string[]; answered: boolean }) {
+  async function open(page: Page, state: { chatTaskId: string | null; items: ReturnType<typeof item>[]; posted: string[]; answered: boolean; list?: boolean }) {
     await page.addInitScript(() => {
       // A live feed the test can push messages into (window.__push).
       (window as unknown as { WebSocket: unknown }).WebSocket = class {
@@ -72,6 +72,15 @@ describe.skipIf(!existsSync(CHROMIUM))("Trip chat (Playwright)", () => {
       if (path === "/stats") return json({ pendingApprovals: 0, costTodayUsd: 0 });
       if (path === "/verticals") return json([{ id: "personal", name: "Personal" }]);
       if (path === "/travel/templates") return json([]);
+      if (path === "/travel/trips") {
+        const fl = (id: string, day: string, from: [number, number], to: [number, number]) => ({ ...item(id, id, day), kind: "flight", place: "x", toPlace: "y", placeLat: from[0], placeLng: from[1], placeGeo: "set", toLat: to[0], toLng: to[1], toGeo: "set", startLocal: `${day}T08:00`, startsAt: `${day}T08:00:00.000Z` });
+        const DUB: [number, number] = [53.4264, -6.2499];
+        const MAN: [number, number] = [53.365, -2.2727];
+        return json([
+          { ...trip, itemCount: 2, packed: 0, toPack: 0, mapItems: [fl("out", "2027-12-03", MAN, DUB), fl("back", "2027-12-05", DUB, MAN)] },
+          { ...trip, id: "44444444-4444-4444-8444-444444444444", title: "Somewhere", destination: null, itemCount: 0, packed: 0, toPack: 0, mapItems: [] },
+        ]);
+      }
       if (path === `/travel/trips/${TRIP}`) {
         const days = ["2027-12-03", "2027-12-04", "2027-12-05"].map((day) => ({ day, items: state.items.filter((i) => i.day === day), staying: null }));
         return json({ trip, nights: 2, items: state.items, itinerary: { days, undated: [] }, packing: [], jobs: [], maps: { on: false, locating: 0 }, chatTaskId: state.chatTaskId });
@@ -90,9 +99,46 @@ describe.skipIf(!existsSync(CHROMIUM))("Trip chat (Playwright)", () => {
       if (path.startsWith(`/tasks/${TASK}/read`)) return json({ ok: true });
       return json({ error: `unmocked ${path}` }, 404);
     });
-    await page.goto(`${base}/#/travel/${TRIP}`);
-    await page.locator(".trip-chat").waitFor({ timeout: 20_000 });
+    await page.goto(`${base}/#/travel${state.list ? "" : `/${TRIP}`}`);
+    await page.locator(state.list ? ".trip-card" : ".trip-chat").first().waitFor({ timeout: 20_000 });
   }
+
+  it("fans out pins stacked on one spot when hovered, so each can be chosen", async () => {
+    const page = await browser.newPage({ viewport: { width: 1200, height: 900 } });
+    const at = (id: string, title: string, day: string) => ({ ...item(id, title, day), place: "Trinity College", placeLat: 53.3438, placeLng: -6.2546, placeGeo: "found" as const });
+    const state = { chatTaskId: null, items: [at("a", "Walking tour", "2027-12-03"), at("b", "Book of Kells", "2027-12-04"), at("c", "Long Room", "2027-12-05"), { ...item("d", "Guinness Storehouse", "2027-12-04"), place: "x", placeLat: 53.3419, placeLng: -6.2867, placeGeo: "found" as const }], posted: [] as string[], answered: false };
+    await open(page, state as never);
+    await page.getByRole("tab", { name: "Map" }).click();
+    const top = page.locator("button.map-pin[data-stack]");
+    await top.waitFor({ timeout: 30_000 });
+    // Once the map has zoomed to the trip, only the three at Trinity College are a stack.
+    await expect.poll(() => top.getAttribute("data-stack"), { timeout: 10_000 }).toBe("3");
+    const where = async () => Promise.all([0, 1, 2].map(async (n) => (await page.getByRole("button", { name: ["Walking tour", "Book of Kells", "Long Room"][n]! }).boundingBox())!));
+    const before = await where();
+    expect(Math.hypot(before[0]!.x - before[1]!.x, before[0]!.y - before[1]!.y)).toBeLessThan(10);
+    await top.hover();
+    await page.waitForTimeout(200);
+    const after = await where();
+    for (let a = 0; a < 3; a++) for (let b = a + 1; b < 3; b++) expect(Math.hypot(after[a]!.x - after[b]!.x, after[a]!.y - after[b]!.y)).toBeGreaterThan(24);
+    expect(await page.locator("button.map-pin[data-stack]").count()).toBe(0);
+    if (SHOTS) await page.screenshot({ path: `${SHOTS}/map-fanned.png` });
+    // Pick one from the ring: its details open.
+    await page.getByRole("button", { name: "Book of Kells" }).click();
+    await page.locator(".maplibregl-popup").getByText("Book of Kells").waitFor({ timeout: 5000 });
+    await page.close();
+  }, 60_000);
+
+  it("shows a little map of each trip that has places on the trips page", async () => {
+    const page = await browser.newPage({ viewport: { width: 1000, height: 700 } });
+    await open(page, { chatTaskId: null, items: [], posted: [], answered: false, list: true });
+    const img = page.locator(".trip-card .trip-thumb img");
+    await img.waitFor({ timeout: 30_000 });
+    expect(await img.getAttribute("src")).toMatch(/^data:image\/jpeg;base64,/);
+    // The trip with no places yet has no map.
+    expect(await page.locator(".trip-card").nth(1).locator(".trip-thumb").count()).toBe(0);
+    if (SHOTS) await page.screenshot({ path: `${SHOTS}/trips-thumbs.png` });
+    await page.close();
+  }, 60_000);
 
   it("sits beside the trip on a wide screen, starts the chat, and shows the agent's change on the page", async () => {
     const page = await browser.newPage({ viewport: { width: 1400, height: 900 } });

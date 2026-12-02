@@ -73,6 +73,9 @@ describe.skipIf(!DB_URL)("travel maps (server)", () => {
     // Pinned by hand: kept, and not looked up.
     const pinned = (await ctx.api(`/api/travel/items/${byTitle.Lost.id}`, { method: "PATCH", json: { placeLat: 38.7, placeLng: -9.1 } })).body;
     expect(pinned).toMatchObject({ placeLat: 38.7, placeGeo: "set" });
+    // The trips list carries the located items, for each card's little map.
+    const listed = (await ctx.api("/api/travel/trips")).body.find((t: any) => t.id === trip.id);
+    expect(listed.mapItems.map((i: any) => i.title).sort()).toEqual(["Hotel Avenida", "Lost", "TP1331"]);
 
     const res = await ctx.server.app.request(`/api/travel/trips/${trip.id}/export/gpx`, { headers: { authorization: `Bearer ${ADMIN}` } });
     expect(res.status).toBe(200);

@@ -3980,6 +3980,21 @@ body.is-dragging * {
     height: calc(100dvh - var(--topbar-h, 56px) - 2 * var(--sp-6));
   }
 }
+/* A trip card's little map (pages/Travel.tsx TripThumb): grey while it's being drawn. */
+.trip-card .trip-thumb {
+  margin: calc(-1 * var(--sp-4)) calc(-1 * var(--sp-4)) var(--sp-2);
+  aspect-ratio: 2 / 1;
+  border-radius: calc(var(--r-lg) - 1px) calc(var(--r-lg) - 1px) 0 0;
+  overflow: hidden;
+  background: var(--surface-2);
+  border-bottom: 1px solid var(--border);
+}
+.trip-card .trip-thumb img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
 .trip-grid {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(min(100%, 260px), 1fr));
@@ -4307,6 +4322,29 @@ button.map-pin.arrive {
 }
 button.map-pin:hover:not(:disabled) {
   filter: brightness(1.1);
+}
+/* Pins stacked on one spot (TripMap stackPins): a count on the top one; fanned out on hover or tap. */
+button.map-pin[data-stack] {
+  position: relative;
+}
+button.map-pin[data-stack]::after {
+  content: attr(data-stack);
+  position: absolute;
+  top: -9px;
+  right: -11px;
+  min-width: 16px;
+  height: 16px;
+  padding: 0 3px;
+  border-radius: 8px;
+  background: #1a1d24;
+  color: #fff;
+  font-size: 10px;
+  line-height: 16px;
+  text-align: center;
+  box-shadow: 0 0 0 1.5px #fff;
+}
+button.map-pin.is-fanned {
+  z-index: 3;
 }
 .map-popup {
   display: flex;

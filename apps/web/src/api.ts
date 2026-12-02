@@ -254,7 +254,13 @@ export type Trip = {
   notes: string;
   jobsListId: string | null;
 };
-export type TripSummary = Trip & { itemCount: number; packed: number; toPack: number };
+export type TripSummary = Trip & {
+  itemCount: number;
+  packed: number;
+  toPack: number;
+  /** Its located itinerary items (routes thinned), for the trips page's thumbnail maps. */
+  mapItems?: TripItem[];
+};
 export type TripItem = {
   id: string;
   tripId: string;

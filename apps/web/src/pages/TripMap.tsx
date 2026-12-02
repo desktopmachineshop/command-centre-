@@ -2,26 +2,15 @@ import type { GeoJSONSource, Map as MapLibreMap, Marker } from "maplibre-gl";
 import { useEffect, useRef, useState } from "react";
 import type { Api, TripItem, TripView } from "../api";
 import { Icon } from "../icons";
-import { dayColour, dayRoute, framePoints, googleMapsUrl, type MapPoint, mapPoints, routeSummary } from "../travel-map";
+import { BLANK_STYLE, isDark, loadMapLib, MAP_STYLE } from "../map-thumbs";
+import { fanOffsets, pinStacks, dayColour, dayRoute, framePoints, googleMapsUrl, type MapPoint, mapPoints, routeSummary } from "../travel-map";
 
 type Run = (fn: () => Promise<unknown>) => Promise<void>;
 type Lib = typeof import("maplibre-gl");
 
-/** OpenFreeMap: free vector tiles from OpenStreetMap data, no key. */
-const STYLE = { light: "https://tiles.openfreemap.org/styles/positron", dark: "https://tiles.openfreemap.org/styles/dark" };
-/** If the tiles can't be reached (offline, blocked), pins and routes still show on a plain background. */
-const BLANK_STYLE = (dark: boolean) => ({
-  version: 8 as const,
-  sources: {},
-  layers: [{ id: "bg", type: "background" as const, paint: { "background-color": dark ? "#1b1f27" : "#eef1f5" } }],
-});
-const isDark = () => {
-  const t = document.documentElement.getAttribute("data-theme");
-  return t ? t === "dark" : matchMedia("(prefers-color-scheme: dark)").matches;
-};
+const STYLE = MAP_STYLE;
 const fmtDay = (day: string) => new Intl.DateTimeFormat("en-GB", { timeZone: "UTC", weekday: "short", day: "numeric", month: "short" }).format(new Date(`${day}T12:00:00Z`));
 
-/** The trip on a map: pins coloured by day, each day's route, places not found yet, and GPX/KML export. */
 /** A chevron pointing right (the way along a line), drawn once for the flight arrows; recoloured per day (SDF). */
 function chevronImage(): { width: number; height: number; data: Uint8Array } {
   const size = 32;
@@ -40,11 +29,104 @@ function chevronImage(): { width: number; height: number; data: Uint8Array } {
   return { width: size, height: size, data: new Uint8Array(ctx.getImageData(0, 0, size, size).data.buffer) };
 }
 
+type Pin = { marker: Marker; el: HTMLElement; popup: import("maplibre-gl").Popup; lngLat: [number, number] };
+
+/**
+ * Pins on top of each other (a place visited on several days, the hotel you leave from and come
+ * back to) show as a stack with its count. Hovering it (or, on a phone, a first tap) fans the
+ * stack out in a ring round the spot so each can be chosen; it folds back when the pointer
+ * leaves, or the map moves. Stacks are worked out again whenever the zoom changes.
+ */
+function stackPins(m: MapLibreMap, pins: Pin[]): () => void {
+  let stacks: number[][] = [];
+  let open: number[] | null = null;
+  let closing: ReturnType<typeof setTimeout> | undefined;
+  const stackOf = (i: number) => stacks.find((s) => s.includes(i)) ?? [i];
+
+  const fold = () => {
+    clearTimeout(closing);
+    if (!open) return;
+    for (const i of open) {
+      pins[i]!.marker.setOffset([0, 0]);
+      pins[i]!.popup.setOffset(16);
+      pins[i]!.el.classList.remove("is-fanned");
+    }
+    open = null;
+    badge();
+  };
+  const fan = (stack: number[]) => {
+    clearTimeout(closing);
+    if (open === stack) return;
+    fold();
+    if (stack.length < 2) return;
+    // Round the middle of the stack, so each pin lands in its place in the ring.
+    const at = stack.map((i) => m.project(pins[i]!.lngLat));
+    const cx = at.reduce((s, p) => s + p.x, 0) / at.length;
+    const cy = at.reduce((s, p) => s + p.y, 0) / at.length;
+    fanOffsets(stack.length).forEach(([dx, dy], k) => {
+      const pin = pins[stack[k]!]!;
+      const off: [number, number] = [cx + dx - at[k]!.x, cy + dy - at[k]!.y];
+      pin.marker.setOffset(off);
+      pin.popup.setOffset([off[0], off[1] - 16]);
+      pin.el.classList.add("is-fanned");
+      pin.el.removeAttribute("data-stack");
+    });
+    open = stack;
+  };
+  /** The count on the top pin of each folded stack. */
+  const badge = () => {
+    for (const p of pins) p.el.removeAttribute("data-stack");
+    for (const s of stacks) if (s.length > 1 && s !== open) pins[s[s.length - 1]!]!.el.setAttribute("data-stack", String(s.length));
+  };
+  const regroup = () => {
+    fold();
+    stacks = pinStacks(pins.map((p) => m.project(p.lngLat)));
+    badge();
+  };
+
+  /** Folds a fanned stack a moment after the pointer leaves it, unless one of its pins' details is open. */
+  const foldSoon = () => {
+    clearTimeout(closing);
+    closing = setTimeout(() => {
+      if (!open?.some((i) => pins[i]!.popup.isOpen())) fold();
+    }, 350);
+  };
+  pins.forEach((pin, i) => {
+    pin.el.addEventListener("mouseenter", () => fan(stackOf(i)));
+    pin.el.addEventListener("mouseleave", foldSoon);
+    pin.popup.on("close", foldSoon);
+    pin.el.addEventListener("click", (e) => {
+      e.stopPropagation();
+      const stack = stackOf(i);
+      // A tap on a folded stack (no hover on a phone) fans it out first.
+      if (stack.length > 1 && open !== stack) return fan(stack);
+      if (pin.popup.isOpen()) pin.popup.remove();
+      else pin.popup.setLngLat(pin.lngLat).addTo(m);
+    });
+  });
+  const moved = () => {
+    if (open && !open.some((i) => pins[i]!.popup.isOpen())) fold();
+  };
+  m.on("movestart", moved);
+  m.on("zoomend", regroup);
+  m.once("moveend", regroup);
+  regroup();
+  return () => {
+    clearTimeout(closing);
+    m.off("movestart", moved);
+    m.off("zoomend", regroup);
+    m.off("moveend", regroup);
+  };
+}
+
+/** The trip on a map: pins coloured by day, each day's route, places not found yet, and GPX/KML export. */
 export function TripMap({ api, view, run }: { api: Api; view: TripView; run: Run }) {
   const box = useRef<HTMLDivElement>(null);
   const lib = useRef<Lib | null>(null);
   const map = useRef<MapLibreMap | null>(null);
   const markers = useRef<Marker[]>([]);
+  /** Stops the last set of pins' stacking (its map listeners). */
+  const unstack = useRef<(() => void) | null>(null);
   const [ready, setReady] = useState(false);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [plain, setPlain] = useState(false);
@@ -63,14 +145,8 @@ export function TripMap({ api, view, run }: { api: Api; view: TripView; run: Run
     let fallback: ReturnType<typeof setTimeout> | undefined;
     (async () => {
       try {
-        // MapLibre does its tile work in a module worker, which Vite bundles separately (?worker&url).
-        const [m, worker] = await Promise.all([
-          import("maplibre-gl"),
-          import("maplibre-gl/dist/maplibre-gl-worker.mjs?worker&url"),
-          import("maplibre-gl/dist/maplibre-gl.css"),
-        ]);
+        const m = await loadMapLib();
         if (gone || !box.current) return;
-        m.setWorkerUrl(worker.default);
         lib.current = m;
         const dark = isDark();
         const created = new m.Map({ container: box.current, style: STYLE[dark ? "dark" : "light"], center: [-3, 50], zoom: 3, attributionControl: { compact: true } });
@@ -133,6 +209,7 @@ export function TripMap({ api, view, run }: { api: Api; view: TripView; run: Run
         paint: { "icon-color": ["get", "colour"] },
       });
     }
+    const pins: Pin[] = [];
     for (const [d, pts] of byDay) {
       pts.forEach((p, n) => {
         const el = document.createElement("button");
@@ -142,9 +219,13 @@ export function TripMap({ api, view, run }: { api: Api; view: TripView; run: Run
         el.textContent = String(n + 1);
         el.setAttribute("aria-label", `${p.item.title}${p.time ? ` at ${p.time}` : ""}`);
         const popup = new L.Popup({ offset: 16, maxWidth: "260px" }).setDOMContent(popupContent(p));
-        markers.current.push(new L.Marker({ element: el }).setLngLat([p.lng, p.lat]).setPopup(popup).addTo(m));
+        const marker = new L.Marker({ element: el }).setLngLat([p.lng, p.lat]).addTo(m);
+        markers.current.push(marker);
+        pins.push({ marker, el, popup, lngLat: [p.lng, p.lat] });
       });
     }
+    unstack.current?.();
+    unstack.current = stackPins(m, pins);
     if (shown.length) {
       // All days: frame the destination, not the flights home; one day: everything on it.
       const frame = day ? shown : framePoints(shown);

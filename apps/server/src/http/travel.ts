@@ -35,6 +35,13 @@ export interface TravelApiDeps {
   google?: () => { accounts: { id: string; email: string | null }[]; pickerApiKey: string | null; appId: string | null };
 }
 
+/** Every so many points of a line, keeping both ends: enough for a thumbnail. */
+function thinLine(line: [number, number][], max: number): [number, number][] {
+  if (line.length <= max) return line;
+  const step = (line.length - 1) / (max - 1);
+  return Array.from({ length: max }, (_, n) => line[Math.round(n * step)]!);
+}
+
 /** Largest document or trip file taken (a scan, a PDF ticket). */
 const MAX_FILE = 25 * 1024 * 1024;
 
@@ -82,7 +89,19 @@ export function travelApiRoutes({ ops, mapsOn = false, documents, folders, drive
   });
 
   // --- Trips ---
-  app.get("/travel/trips", async (c) => c.json(await store.listTrips({ includeDone: c.req.query("done") === "1" })));
+  /** Each trip with its located places and routes (`mapItems`), for the thumbnail maps on the trips page. */
+  app.get("/travel/trips", async (c) => {
+    const trips = await store.listTrips({ includeDone: c.req.query("done") === "1" });
+    const items = await Promise.all(trips.map((t) => store.listItems(t.id)));
+    return c.json(
+      trips.map((t, n) => ({
+        ...t,
+        mapItems: items[n]!
+          .filter((i) => (i.placeLat != null && i.placeLng != null) || (i.toLat != null && i.toLng != null))
+          .map((i) => ({ ...i, route: i.route ? thinLine(i.route, 80) : null })),
+      })),
+    );
+  });
   app.post("/travel/trips", async (c) => c.json(await store.createTrip(TripFields.parse(await c.req.json()), "dave"), 201));
   /** A trip with everything on its page: itinerary by day, packing list, jobs. */
   app.get("/travel/trips/:id", async (c) => {
