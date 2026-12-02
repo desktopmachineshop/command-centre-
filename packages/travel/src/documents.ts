@@ -1,7 +1,22 @@
 import { randomUUID } from "node:crypto";
 import { addDays, addTodos, isDate, type PgPaStore } from "@cc/pa";
 import type { DriveClient, DriveFile } from "./drive";
-import { DriveError, driveIdOf, driveName } from "./drive";
+import { DriveError, driveIdOf, driveName, driveResourceKeyOf } from "./drive";
+
+/**
+ * Why no account could see a folder, account by account: Drive answers "not found" both when it
+ * isn't shared with the account and when the sign-in hasn't allowed Drive, so say which.
+ */
+export function cantSeeFolder(why: { label: string; access: "all" | "read" | "own" | "gone" }[]): string {
+  const lines = why.map(({ label, access }) =>
+    access === "own"
+      ? `${label} hasn't allowed the app into Drive yet: on the Accounts page press Connect on it again, and on Google's screen leave the Drive box ticked.`
+      : access === "gone"
+        ? `${label} isn't connected any more.`
+        : `${label} can use Drive, but this folder isn't shared with it: check it was shared with ${label.includes("@") ? "this address" : "this account"}, not another of yours.`,
+  );
+  return `No connected Google account can see that folder. ${lines.join(" ")}`;
+}
 import type { CreatedBy, Trip, TripItem } from "./model";
 import { isUuid, type Queryable, TravelInputError } from "./store";
 
@@ -230,6 +245,8 @@ export interface TravelDocumentsDeps {
   drive: (accountId: string) => DriveClient | null;
   /** The connected Google accounts' ids, to find the one a linked folder is shared with. */
   accountIds?: () => string[];
+  /** How to name an account in messages (its email). */
+  accountLabel?: (accountId: string) => string;
   timeZone: string;
   now?: () => Date;
 }
@@ -271,10 +288,11 @@ export class TravelDocuments {
     const drive = this.client(to.accountId);
     let folder: DriveFile | null;
     const linked = to.link?.trim() ? driveIdOf(to.link) : null;
+    const key = to.link ? driveResourceKeyOf(to.link) : null;
     if (to.link?.trim() && !linked) throw new TravelInputError("That isn't a Google Drive folder link");
     const id = to.folderId ?? linked;
     if (id) {
-      folder = await this.checkFolder(drive, id, to.link ? "link" : "pick");
+      folder = await this.checkFolder(drive, id, to.link ? "link" : "pick", key, this.deps.accountLabel?.(to.accountId) ?? to.accountId);
       if (!folder.canAdd) throw new TravelInputError(`${folder.name} is read-only for that account: it needs to be able to add files there`);
     } else if (to.path?.trim()) folder = await drive.ensurePath(to.path);
     else throw new TravelInputError("Pick a folder, paste a folder link, or give a path such as Travel/Documents");
@@ -294,14 +312,11 @@ export class TravelDocuments {
   }
 
   /** A folder by id, checked: there, not in the bin, and a folder. */
-  private async checkFolder(drive: DriveClient, id: string, how: "link" | "pick"): Promise<DriveFile> {
-    const folder = await drive.get(id);
+  private async checkFolder(drive: DriveClient, id: string, how: "link" | "pick", key: string | null = null, label = "That account"): Promise<DriveFile> {
+    const folder = await drive.get(id, key);
     if (!folder || folder.trashed) {
-      throw new TravelInputError(
-        how === "pick"
-          ? "That folder can't be reached: pick it again"
-          : "That account can't see that folder. Choose the Google account it's shared with, or press Connect again on the Accounts page to allow Drive.",
-      );
+      if (how === "pick") throw new TravelInputError("That folder can't be reached: pick it again");
+      throw new TravelInputError(cantSeeFolder([{ label, access: await drive.driveAccess().catch(() => "own" as const) }]));
     }
     if (folder.mimeType !== "application/vnd.google-apps.folder") throw new TravelInputError("That's a file, not a folder");
     return folder;
@@ -511,26 +526,29 @@ export class TravelDocuments {
   async linkTripFolder(trip: Trip, link: string, accountId?: string | null): Promise<{ name: string; link: string | null; writable: boolean; accountId: string }> {
     const id = driveIdOf(link);
     if (!id) throw new TravelInputError("That isn't a Google Drive folder link");
+    const key = driveResourceKeyOf(link);
     const ids = accountId ? [accountId] : (this.deps.accountIds?.() ?? []);
     if (!ids.length) throw new DriveSetupError("No Google account is connected (Accounts page)");
     let found: { accountId: string; folder: DriveFile } | null = null;
+    // Why each account couldn't, so the message says what to do.
+    const why: { label: string; access: "all" | "read" | "own" | "gone" }[] = [];
     for (const a of ids) {
       const drive = this.deps.drive(a);
-      if (!drive) continue;
-      const folder = await drive.get(id).catch((err) => {
+      const label = this.deps.accountLabel?.(a) ?? a;
+      if (!drive) {
+        why.push({ label, access: "gone" });
+        continue;
+      }
+      const folder = await drive.get(id, key).catch((err) => {
         if (err instanceof DriveError && (err.status === 403 || err.status === 404)) return null;
         throw err;
       });
       if (folder && !folder.trashed) {
         found = { accountId: a, folder };
         if (folder.canAdd) break;
-      }
+      } else why.push({ label, access: await drive.driveAccess().catch(() => "own" as const) });
     }
-    if (!found) {
-      throw new TravelInputError(
-        "None of the connected Google accounts can see that folder. Connect the account it's shared with, or press Connect again on the Accounts page to allow Drive.",
-      );
-    }
+    if (!found) throw new TravelInputError(cantSeeFolder(why));
     if (found.folder.mimeType !== "application/vnd.google-apps.folder") throw new TravelInputError("That's a file, not a folder");
     await this.db.query(
       `update trips set drive_account = $2, drive_folder_id = $3, drive_folder_link = $4, drive_folder_name = $5, drive_folder_how = 'linked',

@@ -45,8 +45,15 @@ const entryOf = (f: any): DriveEntry => ({
   sharedWithMe: !!f.sharedWithMeTime,
 });
 
-/** Read-only access to all of Drive, "Shared with me" included (asked for when a Google account is connected). */
+/** Read-only access to all of Drive, "Shared with me" included. */
 export const DRIVE_READONLY_SCOPE = "https://www.googleapis.com/auth/drive.readonly";
+/** All of Drive, read and write (asked for when a Google account is connected). */
+export const DRIVE_FULL_SCOPE = "https://www.googleapis.com/auth/drive";
+
+/** The resource key in an older shared link (…?resourcekey=0-abc), or null. */
+export function driveResourceKeyOf(link: string): string | null {
+  return /[?&]resourcekey=([A-Za-z0-9_-]+)/i.exec(link)?.[1] ?? null;
+}
 
 /**
  * The file or folder id in a Drive link (…/folders/ID, …/file/d/ID, …/document/d/ID, …?id=ID), or
@@ -89,6 +96,8 @@ const fileOf = (f: any): DriveFile => ({
 export class DriveClient {
   private readonly fetch: typeof fetch;
   private tokens = new Map<string, { token: string; expiresAt: number }>();
+  /** The permissions the sign-in has, as Google said when it last gave a token (null until then). */
+  private granted: string[] | null = null;
 
   constructor(
     private readonly creds: GoogleCredentials,
@@ -109,8 +118,9 @@ export class DriveClient {
     const body = new URLSearchParams({ client_id: this.creds.clientId, client_secret: this.creds.clientSecret, refresh_token: this.creds.refreshToken, grant_type: "refresh_token" });
     if (scope) body.set("scope", scope);
     const res = await this.fetch(TOKEN_URL, { method: "POST", headers: { "content-type": "application/x-www-form-urlencoded" }, body: body.toString() });
-    const json = (await res.json().catch(() => ({}))) as { access_token?: string; expires_in?: number; error?: string };
+    const json = (await res.json().catch(() => ({}))) as { access_token?: string; expires_in?: number; error?: string; scope?: string };
     if (!res.ok || !json.access_token) throw new DriveError(`Google sign-in failed (${json.error ?? res.status}): reconnect the account on the Accounts page`, 401);
+    if (!scope && json.scope) this.granted = json.scope.split(/\s+/);
     const fresh = { token: json.access_token, expiresAt: Date.now() + ((json.expires_in ?? 3600) - 60) * 1000 };
     this.tokens.set(key, fresh);
     return fresh;
@@ -131,10 +141,27 @@ export class DriveClient {
     return res;
   }
 
-  /** A file or folder by id, or null when it's gone (or the app can't see it). */
-  async get(id: string): Promise<DriveFile | null> {
+  /**
+   * What the sign-in can do on Drive: "all" (read and write anything shared with it), "read"
+   * (read anything), or "own" (only what the app made or was picked), from what Google granted.
+   */
+  async driveAccess(): Promise<"all" | "read" | "own"> {
+    if (!this.granted) {
+      this.tokens.delete("");
+      await this.accessToken();
+    }
+    const g = this.granted ?? [];
+    return g.includes(DRIVE_FULL_SCOPE) ? "all" : g.includes(DRIVE_READONLY_SCOPE) ? "read" : "own";
+  }
+
+  /**
+   * A file or folder by id, or null when it's gone (or the account can't see it). `resourceKey`
+   * is the key older shared links carry (…?resourcekey=…), which Drive wants for those files.
+   */
+  async get(id: string, resourceKey?: string | null): Promise<DriveFile | null> {
     try {
-      return fileOf(await (await this.call(`${API}/files/${encodeURIComponent(id)}?fields=${FIELDS}&supportsAllDrives=true`)).json());
+      const headers: Record<string, string> = resourceKey ? { "x-goog-drive-resource-keys": `${id}/${resourceKey}` } : {};
+      return fileOf(await (await this.call(`${API}/files/${encodeURIComponent(id)}?fields=${FIELDS}&supportsAllDrives=true`, { headers })).json());
     } catch (err) {
       if (err instanceof DriveError && err.status === 404) return null;
       throw err;
