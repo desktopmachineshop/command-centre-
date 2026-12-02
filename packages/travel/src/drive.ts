@@ -34,15 +34,18 @@ export interface DriveEntry extends DriveFile {
   modifiedTime: string | null;
   owner: string | null;
   sharedWithMe: boolean;
+  /** Drive's preview image of the file (any image type, HEIC included), when it has one. */
+  thumbnailLink: string | null;
 }
 
-const ENTRY_FIELDS = "id,name,mimeType,webViewLink,size,trashed,modifiedTime,sharedWithMeTime,owners(displayName,emailAddress)";
+const ENTRY_FIELDS = "id,name,mimeType,webViewLink,size,trashed,modifiedTime,sharedWithMeTime,owners(displayName,emailAddress),thumbnailLink";
 
 const entryOf = (f: any): DriveEntry => ({
   ...fileOf(f),
   modifiedTime: f.modifiedTime ?? null,
   owner: f.owners?.[0]?.displayName ?? f.owners?.[0]?.emailAddress ?? null,
   sharedWithMe: !!f.sharedWithMeTime,
+  thumbnailLink: f.thumbnailLink ?? null,
 });
 
 /** Read-only access to all of Drive, "Shared with me" included. */
@@ -249,6 +252,23 @@ export class DriveClient {
   /** A Google Doc, Sheet or Slides as text, CSV or text (Drive's export). */
   async exportAs(id: string, mimeType: string): Promise<string> {
     return (await this.call(`${API}/files/${encodeURIComponent(id)}/export?mimeType=${encodeURIComponent(mimeType)}`)).text();
+  }
+
+  /** A Google Doc, Sheet or Slides exported as bytes (a PDF, say: pictures and layout included). */
+  async exportBytes(id: string, mimeType: string): Promise<Uint8Array> {
+    return new Uint8Array(await (await this.call(`${API}/files/${encodeURIComponent(id)}/export?mimeType=${encodeURIComponent(mimeType)}`)).arrayBuffer());
+  }
+
+  /**
+   * Drive's preview of a file as a JPEG, up to `size` pixels on its longest side: how photos
+   * in formats a model can't read (HEIC from an iPhone, TIFF) or too big to send are seen.
+   */
+  async preview(entry: { thumbnailLink: string | null }, size = 1600): Promise<{ bytes: Uint8Array; mimeType: string } | null> {
+    if (!entry.thumbnailLink) return null;
+    const url = /=s\d+$/.test(entry.thumbnailLink) ? entry.thumbnailLink.replace(/=s\d+$/, `=s${size}`) : `${entry.thumbnailLink}=s${size}`;
+    const res = await this.call(url).catch(() => null);
+    if (!res) return null;
+    return { bytes: new Uint8Array(await res.arrayBuffer()), mimeType: res.headers.get("content-type")?.split(";")[0] || "image/jpeg" };
   }
 
   /** The file's bytes, as Drive's response (stream it on). */
