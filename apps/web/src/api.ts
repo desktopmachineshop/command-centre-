@@ -319,6 +319,8 @@ export type TripView = {
   jobs: TodoItem[];
   /** on: places are looked up for the map; locating: how many are still being looked up. */
   maps: { on: boolean; locating: number };
+  /** The task the trip's own chat is on, null before its first message. */
+  chatTaskId?: string | null;
   /** Document checks for the travellers, files kept for the trip, and whether trip folders are set up. */
   documents?: {
     checks: DocumentCheck[];
@@ -769,6 +771,8 @@ export function createApi(conn: Connection, onUnauthorized?: () => void) {
     // --- travel ---
     trips: (done = false) => call<TripSummary[]>(`/travel/trips${done ? "?done=1" : ""}`),
     trip: (id: string) => call<TripView>(`/travel/trips/${id}`),
+    /** A message in the trip's own chat: starts it, or carries it on (409 while the agent is still answering). */
+    tripChat: (id: string, text: string, files?: string[]) => post<{ task: Task }>(`/travel/trips/${id}/chat`, { text, ...(files?.length ? { files } : {}) }),
     createTrip: (t: TripInput & { title: string }) => post<Trip>("/travel/trips", t),
     updateTrip: (id: string, t: TripInput) => call<Trip>(`/travel/trips/${id}`, { method: "PATCH", body: JSON.stringify(t) }),
     /** Its jobs on the to-do list go too, unless keepJobs. */

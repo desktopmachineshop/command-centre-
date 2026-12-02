@@ -11,6 +11,15 @@ Each trip lives in the `travel` tools, and Dave sees it on the Travel page: its 
 its packing list (ticked off on his phone) and its jobs before leaving. Keep it there, not only in
 a reply or a brain note.
 
+## The trip's own chat
+
+Each trip's page has a chat with you beside it. A message there says so ("TRIP CHAT: … trip id
+…"), and it is one conversation Dave carries on over weeks: later messages continue the same
+session. Each time, read the trip as it is now (`get_trip`) before answering, because Dave edits
+it too; then make the change with the tools rather than only describing it, and say in a line or
+two what you changed (he sees it appear on the page as you do it). If you have lost track of
+something said earlier, `trip_chat_history` reads the chat back.
+
 ## Tools (MCP server `travel`)
 
 - Trips: `list_trips`, `get_trip` (details, itinerary by day, jobs, packing progress),

@@ -1,5 +1,5 @@
 import { type AgentMessage, cardRefs, isStopped, type Proposal, type Task } from "@cc/core";
-import { useEffect, useState } from "react";
+import { type ReactNode, useEffect, useRef, useState } from "react";
 import type { Api, ChatFile, TaskDetail } from "../api";
 import { ago, askText, emailAsk, readableEmailBody, statusWords, usd } from "../format";
 import { Icon } from "../icons";
@@ -57,7 +57,22 @@ export function threadOf(runs: Run[], proposals: Proposal[]): ThreadStep[] {
  * agent did along the way is one folded line per answer; the task's workings (role, cost, the
  * handover note) are under Details.
  */
-export function TaskView({ api, feed, id }: { api: Api; feed: LiveFeed; id: string }) {
+export function TaskView({
+  api,
+  feed,
+  id,
+  embedded,
+}: {
+  api: Api;
+  feed: LiveFeed;
+  id: string;
+  /**
+   * Shown inside another page (a trip's chat): the conversation scrolls in its own box with the
+   * reply box under it, without the page's back link and details. `missing`: shown instead when
+   * the task is gone; `placeholder`: the reply box's.
+   */
+  embedded?: { missing: ReactNode; placeholder: string };
+}) {
   const { data, error } = useLoad(
     () => api.task(id),
     feed,
@@ -87,8 +102,10 @@ export function TaskView({ api, feed, id }: { api: Api; feed: LiveFeed; id: stri
 
   // The latest answer is at the bottom, above the reply box: open there and follow it as it streams.
   const streamed = Object.values(live).reduce((n, m) => n + m.length, 0);
-  useStickToBottom(`${data?.runs.length ?? 0}:${streamed}:${data?.task.status ?? ""}:${sent ? 1 : 0}`, !!data);
+  const turnsBox = useRef<HTMLDivElement>(null);
+  useStickToBottom(`${data?.runs.length ?? 0}:${streamed}:${data?.task.status ?? ""}:${sent ? 1 : 0}`, !!data, embedded ? turnsBox : undefined);
 
+  if (error && embedded && /not found/i.test(error)) return <>{embedded.missing}</>;
   if (error) return <ErrorBanner>{error}</ErrorBanner>;
   if (!data) return <Skeleton rows={2} />;
   const { task, runs, proposals, event } = data;
@@ -114,8 +131,8 @@ export function TaskView({ api, feed, id }: { api: Api; feed: LiveFeed; id: stri
   };
 
   return (
-    <section className="thread">
-      <div className="thread-head">
+    <section className={embedded ? "thread is-embedded" : "thread"}>
+      {!embedded && <div className="thread-head">
         <a className="back-link" href="#/activity" onClick={(e) => { if (history.length > 1) { e.preventDefault(); history.back(); } }}>
           <Icon name="back" size={16} /> Back
         </a>
@@ -123,9 +140,9 @@ export function TaskView({ api, feed, id }: { api: Api; feed: LiveFeed; id: stri
           <VTag id={task.vertical} />
           <span className={`status ${task.status}`}>{statusWords(task)}</span>
         </span>
-      </div>
+      </div>}
 
-      <div className="turns">
+      <div className="turns" ref={turnsBox}>
         {/* What started it: Dave's own message, or what came in. */}
         {fromChat ? (
           <div className="bubble me">
@@ -219,7 +236,11 @@ export function TaskView({ api, feed, id }: { api: Api; feed: LiveFeed; id: stri
           </div>
         )}
 
-        <details className="thread-details">
+        {embedded ? (
+          <p className="small muted thread-note">
+            <a href={`#/task/${task.id}`}>Open this chat on its own page</a> for its details and cost.
+          </p>
+        ) : <details className="thread-details">
           <summary className="small muted">Details</summary>
           <dl className="small">
             <dt>Handled by</dt>
@@ -245,12 +266,12 @@ export function TaskView({ api, feed, id }: { api: Api; feed: LiveFeed; id: stri
               <Markdown className="msg text" text={data.handover.text} />
             </details>
           )}
-        </details>
+        </details>}
       </div>
 
       {/* The server takes a reply once the task has answered (done, waiting for approval, or failed). */}
       {(task.status === "done" || task.status === "awaiting_approval" || task.status === "failed") && !pendingSent ? (
-        <ReplyBox api={api} taskId={task.id} onSent={(text) => setSent({ text, runs: runs.length })} />
+        <ReplyBox api={api} taskId={task.id} placeholder={embedded?.placeholder} onSent={(text) => setSent({ text, runs: runs.length })} />
       ) : working || pendingSent ? (
         <p className="small muted thread-note">You can reply as soon as it has answered.</p>
       ) : null}
@@ -262,7 +283,7 @@ export function TaskView({ api, feed, id }: { api: Api; feed: LiveFeed; id: stri
  * Carry the conversation on: answer its question, change the plan or ask for more. The task runs
  * again from where it was.
  */
-function ReplyBox({ api, taskId, onSent }: { api: Api; taskId: string; onSent: (text: string) => void }) {
+function ReplyBox({ api, taskId, onSent, placeholder }: { api: Api; taskId: string; onSent: (text: string) => void; placeholder?: string }) {
   const [text, setText] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -292,7 +313,7 @@ function ReplyBox({ api, taskId, onSent }: { api: Api; taskId: string; onSent: (
         busy={busy}
         className="reply-box"
         label="Reply"
-        placeholder="Reply: answer its question, change the plan, or ask for more"
+        placeholder={placeholder ?? "Reply: answer its question, change the plan, or ask for more"}
       />
     </div>
   );

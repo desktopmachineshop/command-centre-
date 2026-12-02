@@ -22,6 +22,24 @@ const isDark = () => {
 const fmtDay = (day: string) => new Intl.DateTimeFormat("en-GB", { timeZone: "UTC", weekday: "short", day: "numeric", month: "short" }).format(new Date(`${day}T12:00:00Z`));
 
 /** The trip on a map: pins coloured by day, each day's route, places not found yet, and GPX/KML export. */
+/** A chevron pointing right (the way along a line), drawn once for the flight arrows; recoloured per day (SDF). */
+function chevronImage(): { width: number; height: number; data: Uint8Array } {
+  const size = 32;
+  const canvas = document.createElement("canvas");
+  canvas.width = canvas.height = size;
+  const ctx = canvas.getContext("2d")!;
+  ctx.strokeStyle = "#000";
+  ctx.lineWidth = 6;
+  ctx.lineCap = "round";
+  ctx.lineJoin = "round";
+  ctx.beginPath();
+  ctx.moveTo(11, 7);
+  ctx.lineTo(22, 16);
+  ctx.lineTo(11, 25);
+  ctx.stroke();
+  return { width: size, height: size, data: new Uint8Array(ctx.getImageData(0, 0, size, size).data.buffer) };
+}
+
 export function TripMap({ api, view, run }: { api: Api; view: TripView; run: Run }) {
   const box = useRef<HTMLDivElement>(null);
   const lib = useRef<Lib | null>(null);
@@ -104,6 +122,16 @@ export function TripMap({ api, view, run }: { api: Api; view: TripView; run: Run
       m.addSource("routes", { type: "geojson", data });
       m.addLayer({ id: "routes", type: "line", source: "routes", filter: ["!", ["get", "flight"]], paint: { "line-color": ["get", "colour"], "line-width": ["case", ["get", "routed"], 4, 3], "line-opacity": ["case", ["get", "routed"], 0.9, 0.7] } });
       m.addLayer({ id: "flights", type: "line", source: "routes", filter: ["get", "flight"], paint: { "line-color": ["get", "colour"], "line-width": 2.5, "line-dasharray": [2, 2] } });
+      // Little chevrons along each flight (› › ›) pointing the way it goes.
+      if (!m.hasImage("chevron")) m.addImage("chevron", chevronImage(), { sdf: true });
+      m.addLayer({
+        id: "flight-arrows",
+        type: "symbol",
+        source: "routes",
+        filter: ["get", "flight"],
+        layout: { "symbol-placement": "line", "symbol-spacing": 60, "icon-image": "chevron", "icon-size": 0.55, "icon-rotation-alignment": "map", "icon-allow-overlap": true, "icon-ignore-placement": true },
+        paint: { "icon-color": ["get", "colour"] },
+      });
     }
     for (const [d, pts] of byDay) {
       pts.forEach((p, n) => {

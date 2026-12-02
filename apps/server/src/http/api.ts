@@ -490,6 +490,51 @@ export function apiRoutes(deps: ApiDeps) {
   if (deps.pa) app.route("/", paApiRoutes(deps.pa));
   // /travel/*: the Travel page.
   if (deps.travel) app.route("/", travelApiRoutes(deps.travel));
+  // travel: each trip's own chat with the travel agent, one conversation kept on a task (trips.chat_task_id).
+  // The first message starts it; later ones continue it, resuming the agent's session, so it keeps the context.
+  const travel = deps.travel;
+  const conversations = deps.voice?.conversations;
+  if (travel && conversations) {
+    app.post("/travel/trips/:id/chat", async (c) => {
+      const body = z.object({ text: z.string().trim().min(1).max(4000), files: ChatFileIds.optional(), agent: AgentChoice.optional() }).parse(await c.req.json());
+      const trip = await travel.ops.store.getTrip(c.req.param("id"));
+      if (!trip) return c.json({ error: "not found" }, 404);
+      if (body.files?.length && !deps.chatFiles) return c.json({ error: "file attachments are not available on this server" }, 400);
+      const attached = body.files?.length && deps.chatFiles ? await deps.chatFiles.context(body.files) : null;
+      const current = await travel.ops.store.tripChat(trip.id);
+      if (current) {
+        try {
+          const task = await conversations.reply(current, body.text, false, attached ?? undefined, body.agent);
+          if (task) {
+            if (attached) await deps.chatFiles!.tag(attached.files.map((f) => f.id), task.vertical);
+            return c.json({ task }, 202);
+          }
+          // The task is gone (deleted with old activity): the chat starts again.
+        } catch (err) {
+          if (err instanceof ReplyStateError) return c.json({ error: "The agent is still answering: send this once it has." }, 409);
+          throw err;
+        }
+      }
+      const result = await pipeline.ingest({
+        source: "chat",
+        vertical: "personal",
+        kind: "message",
+        title: `${trip.title}: ${body.text}`.slice(0, 120),
+        payload: {
+          text: body.text,
+          role: "travel",
+          tripChat: { id: trip.id, title: trip.title },
+          ...(body.agent ? { agent: body.agent } : {}),
+          ...(attached ? { files: attached.files, filesPrompt: attached.prompt } : {}),
+        },
+      });
+      const task = result?.task;
+      if (!task) return c.json({ error: "The message wasn't taken: try again." }, 500);
+      if (attached) await deps.chatFiles!.tag(attached.files.map((f) => f.id), task.vertical);
+      await travel.ops.store.setTripChat(trip.id, task.id, current);
+      return c.json({ task }, 201);
+    });
+  }
   if (deps.learning) app.route("/", learningRoutes({ ...deps.learning, brain, pipeline })); // learning
   if (deps.integrations) app.route("/", integrationRoutes(deps.integrations, deps.claudeSetup, deps.codexSetup));
   if (deps.help) app.route("/", helpRoutes(deps.help));

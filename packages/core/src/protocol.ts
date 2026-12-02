@@ -74,6 +74,8 @@ export const OutboundMessage = z.discriminatedUnion("type", [
   z.object({ type: z.literal("integrations.updated") }),
   // The org (roles, policies) changed on the Org page.
   z.object({ type: z.literal("org.updated") }),
+  // travel: a trip, its itinerary, lists or documents changed (the Travel page reloads).
+  z.object({ type: z.literal("travel.updated") }),
 ]);
 export type OutboundMessage = z.infer<typeof OutboundMessage>;
 

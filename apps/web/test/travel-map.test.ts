@@ -89,16 +89,22 @@ describe("trip map", () => {
     expect(framePoints(tour)).toEqual(tour);
   });
 
-  it("bows a short flight so it reads as a flight, out and back on opposite sides", () => {
+  it("bows a short flight so it reads as a flight, out and back side by side", () => {
     const bristol = { lat: 51.38, lng: -2.72 };
     const lisbon = { lat: 38.77, lng: -9.13 };
     const out = flightArc(bristol, lisbon);
     const back = flightArc(lisbon, bristol);
     expect(out[0]).toEqual([expect.closeTo(-2.72, 6), expect.closeTo(51.38, 6)]);
     expect(out.at(-1)![1]).toBeCloseTo(38.77, 6);
-    // The straight line's middle is at about -5.9° longitude; the arcs bulge either side of it.
+    // The way back goes from Lisbon to Bristol.
+    expect(back[0]![1]).toBeCloseTo(38.77, 6);
+    expect(back.at(-1)![1]).toBeCloseTo(51.38, 6);
+    // Both bulge the same side of the straight line (its middle is at about -5.9° longitude):
+    // side by side, the way back just inside the way out, not mirrored.
     const mid = (line: [number, number][]) => line[Math.floor(line.length / 2)]![0];
-    expect(Math.abs(mid(out) - mid(back))).toBeGreaterThan(2);
+    expect(mid(out)).toBeLessThan(-5.9 - 1);
+    expect(mid(back)).toBeLessThan(-5.9 - 0.5);
+    expect(mid(back)).toBeGreaterThan(mid(out) + 0.5);
   });
 
   it("draws a drive or train along its route, and says how far and how long", () => {
