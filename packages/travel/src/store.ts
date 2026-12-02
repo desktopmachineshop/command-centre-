@@ -481,9 +481,27 @@ export class PgTravelStore {
     return (a.rowCount ?? 0) + (b.rowCount ?? 0) + (c.rowCount ?? 0);
   }
 
-  async cachedPlace(query: string): Promise<{ found: boolean; name: string | null; lat: number | null; lng: number | null; cachedAt: string } | null> {
+  async cachedPlace(query: string): Promise<{ found: boolean; name: string | null; lat: number | null; lng: number | null; provider: string | null; cachedAt: string } | null> {
     const { rows } = await this.db.query(`select * from places where query = $1`, [query]);
-    return rows[0] ? { found: rows[0].found, name: rows[0].name, lat: rows[0].lat, lng: rows[0].lng, cachedAt: iso(rows[0].cached_at)! } : null;
+    return rows[0] ? { found: rows[0].found, name: rows[0].name, lat: rows[0].lat, lng: rows[0].lng, provider: rows[0].provider ?? null, cachedAt: iso(rows[0].cached_at)! } : null;
+  }
+
+  /**
+   * Places given as an Eircode that weren't found, or were "found" outside Ireland (a text
+   * search that matched something else): put back to "not looked up", for the Eircode lookup.
+   * Pinned-by-hand ends are left alone. Safe to run on every start.
+   */
+  async relocateEircodes(): Promise<number> {
+    const eircode = `'(^|[^A-Za-z0-9])([AC-FHKNPRTV-Y][0-9]{2}|D6W) ?[0-9AC-FHKNPRTV-Y]{4}([^A-Za-z0-9]|$)'`;
+    let n = 0;
+    for (const [end, col] of [["place", "place"], ["to", "to_place"]] as const) {
+      const { rowCount } = await this.db.query(
+        `update trip_items set ${end}_geo = null, ${end}_lat = null, ${end}_lng = null
+          where ${col} ~* ${eircode} and (${end}_geo = 'missing' or (${end}_geo = 'found' and not (${end}_lat between 51.2 and 55.5 and ${end}_lng between -10.8 and -5.3)))`,
+      );
+      n += rowCount ?? 0;
+    }
+    return n;
   }
 
   async cachePlace(query: string, hit: { name: string; lat: number; lng: number } | null, provider: string): Promise<void> {

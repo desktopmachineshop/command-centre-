@@ -175,6 +175,8 @@ export interface Overrides {
   /** Travel maps' place lookups (tests use a fake Nominatim, without the one-a-second pace). */
   geocoderFetch?: typeof fetch;
   geocoderIntervalMs?: number;
+  /** Google's Geocoding API, for tests (its requests go through geocoderFetch). */
+  googleGeocodeUrl?: string;
   /** Road and rail routing for travel maps (tests use fakes, without the pace). */
   routingFetch?: typeof fetch;
   routingIntervalMs?: number;
@@ -710,7 +712,16 @@ export function createServer(config: Config, overrides: Overrides = {}) {
   // travel: trips, itineraries, packing lists and templates; a trip's jobs are a section of the personal to-do list.
   const travelOps = new TravelOps(new PgTravelStore(pool, config.timezone), paStore, { timeZone: config.timezone });
   // Maps: itinerary places are looked up in the background (Nominatim, paced and cached in Postgres).
-  const geocoder = config.geocoderUrl ? new Geocoder(travelOps.store, { baseUrl: config.geocoderUrl, fetch: overrides.geocoderFetch, minIntervalMs: overrides.geocoderIntervalMs }) : null;
+  // With a Google Maps key (Accounts, Google OAuth client): Eircodes exactly, and what OpenStreetMap can't find.
+  const geocoder = config.geocoderUrl
+    ? new Geocoder(travelOps.store, {
+        baseUrl: config.geocoderUrl,
+        fetch: overrides.geocoderFetch,
+        minIntervalMs: overrides.geocoderIntervalMs,
+        googleKey: () => integrations.current().pa.googleMapsApiKey,
+        googleUrl: overrides.googleGeocodeUrl,
+      })
+    : null;
   // Then car, bus and train journeys along real roads (OSRM) and rail lines (Transitous), paced and kept on the item.
   const routes =
     config.roadRoutingUrl || config.railRoutingUrl
@@ -1374,7 +1385,11 @@ export function createServer(config: Config, overrides: Overrides = {}) {
       await storage.init(); // storage: index media from before the index, load the cache
       void tidyStorageOnce().catch((err) => console.error("[storage] reorganising by vertical failed (retried at the next start):", err)); // storage: by vertical
       storageServing = true; // storage: from here a backend switch waits for a restart
-      void travelOps.locator?.locate(); // travel: places added while lookups were off or failing
+      // travel: places added while lookups were off or failing, and Eircodes looked up before they were understood.
+      void travelOps.store
+        .relocateEircodes()
+        .catch(() => 0)
+        .then(() => travelOps.locator?.locate());
       if (process.env.NODE_ENV !== "test") {
         // travel: trip folders on Drive, now and every 15 minutes (changes made in the app sync within seconds).
         void tripFolders.sweep();

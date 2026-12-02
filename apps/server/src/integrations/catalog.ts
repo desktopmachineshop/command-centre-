@@ -470,6 +470,12 @@ export const CATALOG: readonly KindDef[] = [
         type: "text",
         help: "Optional. An API key from the same Cloud project, with the Google Picker API enabled: lets Travel settings choose existing Drive folders.",
       },
+      {
+        key: "mapsApiKey",
+        label: "Maps API key",
+        type: "secret",
+        help: "Optional. An API key with the Geocoding API enabled, not limited to websites (the server uses it): Travel finds Irish Eircodes exactly, and places OpenStreetMap can't find. Without it, an Eircode is placed at its area's town.",
+      },
     ],
     affects: ["calendar", "storage", "social"],
     helpUrl: "https://console.cloud.google.com/apis/credentials",

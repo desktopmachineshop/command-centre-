@@ -247,6 +247,7 @@ const Env = z.object({
   GEOCODER_URL: z.string().default("https://nominatim.openstreetmap.org"),
   /** Travel settings: an API key with the Google Picker API, to choose existing Drive folders (the Accounts page can set it too). */
   GOOGLE_PICKER_API_KEY: z.string().optional(),
+  GOOGLE_MAPS_API_KEY: z.string().optional(),
   /** Travel maps: car and bus routes along roads (an OSRM server), or "off" for straight lines. */
   ROAD_ROUTING_URL: z.string().default("https://router.project-osrm.org"),
   /** Travel maps: train routes along rail lines (Transitous, or another MOTIS server), or "off". */
@@ -459,6 +460,8 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env) {
       // readDrive: whether the sign-in can read Drive (drive.readonly); null when not known (Railway's accounts).
       googleAccounts: calendarAccounts.map((a) => ({ id: a.id, email: null as string | null, readDrive: null as boolean | null, writeDrive: null as boolean | null, credentials: a.credentials })),
       googlePickerApiKey: e.GOOGLE_PICKER_API_KEY || (undefined as string | undefined),
+      /** Google Maps Platform key with the Geocoding API: Travel looks up Eircodes, and what OpenStreetMap can't find, there. */
+      googleMapsApiKey: e.GOOGLE_MAPS_API_KEY || (undefined as string | undefined),
     },
     help: {
       docsUrl: e.OPEND_DOCS_URL.replace(/\/+$/, ""),

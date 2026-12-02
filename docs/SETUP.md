@@ -1440,6 +1440,13 @@ Each trip's Map tab (Travel page) shows its itinerary on OpenStreetMap. Nothing 
   Flights are drawn as curves; ferries and walks between items as straight lines.
 - `ROAD_ROUTING_URL` (default `https://router.project-osrm.org`) and `RAIL_ROUTING_URL` (default
   `https://api.transitous.org`): another OSRM or MOTIS server, or `off` for straight lines.
+- **Irish Eircodes** ("W12 KC82") aren't in OpenStreetMap. Without more set-up an Eircode is
+  placed at its routing area's town (W12: Newbridge) and says so. For the exact spot, give the
+  **Google OAuth client** on the Accounts page a **Maps API key**: in Google Cloud Console enable
+  the **Geocoding API**, then Credentials → Create credentials → API key, restricted to the
+  Geocoding API but not to websites (the server calls it). It is also used for anything
+  OpenStreetMap can't find. `GOOGLE_MAPS_API_KEY` sets it from Railway instead. Google charges
+  past a monthly free allowance that a personal trip planner won't come near.
 
 ## Travel documents (Google Drive)
 
