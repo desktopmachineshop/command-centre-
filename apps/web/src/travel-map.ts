@@ -71,22 +71,29 @@ export function unwrap(line: [number, number][]): [number, number][] {
 const ARC_KINDS: TripItemKind[] = ["flight"];
 
 /**
- * A flight's line: the great circle, bowed sideways (to the left of the direction of travel) so
- * that even a short flight reads as a flight, and the way out and the way back don't overlap.
+ * A flight's line, from `a` to `b`: the great circle, bowed sideways so that even a short flight
+ * reads as a flight. Both ways between two airports bow to the same side (north of a west-east
+ * line), the westbound one a little further out, so the way out and the way back run side by side
+ * like a pair of lanes instead of mirroring each other. The map's arrows say which is which.
  */
 export function flightArc(a: { lat: number; lng: number }, b: { lat: number; lng: number }, bow = 0.15): [number, number][] {
-  const gc = greatCircle(a, b, 48);
+  // Worked out west to east (south to north when level), then turned round for a westbound flight.
+  const eastbound = a.lng < b.lng || (a.lng === b.lng && a.lat <= b.lat);
+  const [p, q] = eastbound ? [a, b] : [b, a];
+  const gc = greatCircle(p, q, 48);
   const [x0, y0] = gc[0]!;
   const [x1, y1] = gc[gc.length - 1]!;
   const len = Math.hypot(x1 - x0, y1 - y0);
-  if (len < 1e-9) return gc;
+  if (len < 1e-9) return eastbound ? gc : gc.reverse();
   const nx = -(y1 - y0) / len;
   const ny = (x1 - x0) / len;
-  return gc.map(([x, y], n) => {
+  const height = eastbound ? bow * 0.72 : bow;
+  const line = gc.map(([x, y], n): [number, number] => {
     const t = n / (gc.length - 1);
-    const k = 4 * t * (1 - t) * bow * len;
+    const k = 4 * t * (1 - t) * height * len;
     return [x + nx * k, y + ny * k];
   });
+  return eastbound ? line : line.reverse();
 }
 
 /** What a segment is: a flight (dashed arc), a routed road or rail journey, or a straight hop. */
