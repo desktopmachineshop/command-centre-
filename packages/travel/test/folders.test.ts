@@ -147,7 +147,8 @@ describe.skipIf(!DB_URL)("trip folders Dave links", () => {
   let docs: TravelDocuments;
   let folders: TripFolders;
   // "home" sees only its own folders; "other" (the account a friend shared with) sees everything.
-  const client = (id: string) => (id === "home" || id === "other" ? new DriveClient({ clientId: "c", clientSecret: "s", refreshToken: id }, { fetch: fake.fetchFor(id === "other") }) : null);
+  const client = (id: string) =>
+    id === "home" || id === "other" || id === "fileonly" ? new DriveClient({ clientId: "c", clientSecret: "s", refreshToken: id }, { fetch: fake.fetchFor(id === "other") }) : null;
 
   beforeEach(async () => {
     await pool?.end();
@@ -176,6 +177,10 @@ describe.skipIf(!DB_URL)("trip folders Dave links", () => {
     await pool.query(`update trips set drive_auto = false where id = $1`, [trip.id]);
     const shared = fake.addFolder("2027-12 Dublin", "shared", { unreadable: true });
     await expect(docs.linkTripFolder(trip, "not a link")).rejects.toThrow(/isn't a Google Drive folder link/);
+    // An account whose sign-in hasn't allowed Drive is told apart from one the folder isn't shared with.
+    await expect(docs.linkTripFolder(trip, shared, "fileonly")).rejects.toThrow(/fileonly hasn't allowed the app into Drive yet: on the Accounts page press Connect on it again/);
+    await expect(docs.linkTripFolder(trip, shared, "home")).rejects.toThrow(/home can use Drive, but this folder isn't shared with it/);
+    await expect(docs.linkTripFolder(trip, shared, "gone")).rejects.toThrow(/gone isn't connected any more/);
     const linked = await docs.linkTripFolder(trip, `https://drive.google.com/drive/folders/${shared}?usp=sharing`);
     expect(linked).toMatchObject({ name: "2027-12 Dublin", accountId: "other", writable: true });
     await folders.sweep();
@@ -211,7 +216,7 @@ describe.skipIf(!DB_URL)("trip folders Dave links", () => {
     const mine = fake.addFolder("Family papers");
     expect(await docs.setLocation("documents", { accountId: "home", link: `https://drive.google.com/drive/folders/${mine}` })).toMatchObject({ how: "linked", folderName: "Family papers" });
     const theirs = fake.addFolder("Shared trips", "shared", { unreadable: true });
-    await expect(docs.setLocation("trips", { accountId: "home", link: theirs })).rejects.toThrow(/can't see that folder/);
+    await expect(docs.setLocation("trips", { accountId: "home", link: theirs })).rejects.toThrow(/home can use Drive, but this folder isn't shared with it/);
     const ro = fake.addFolder("Read only", "shared", { unreadable: true, readOnly: true });
     await expect(docs.setLocation("trips", { accountId: "other", link: ro })).rejects.toThrow(/read-only/);
   });

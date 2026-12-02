@@ -1,6 +1,6 @@
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
-import { DriveClient, driveIdOf } from "@cc/travel";
+import { DriveClient, driveIdOf, driveResourceKeyOf } from "@cc/travel";
 import { describe, expect, it } from "vitest";
 import { createDriveMcpServer, type DriveReader } from "../src/drive-mcp";
 
@@ -58,6 +58,8 @@ describe("Drive links", () => {
     expect(driveIdOf("https://docs.google.com/document/d/1AbCdEfGhIjKlMn/edit")).toBe("1AbCdEfGhIjKlMn");
     expect(driveIdOf("https://drive.google.com/open?id=1AbCdEfGhIjKlMn")).toBe("1AbCdEfGhIjKlMn");
     expect(driveIdOf("hello")).toBeNull();
+    expect(driveResourceKeyOf(`https://drive.google.com/drive/folders/${FOLDER_ID}?resourcekey=0-AbC_d-9&usp=sharing`)).toBe("0-AbC_d-9");
+    expect(driveResourceKeyOf(`https://drive.google.com/drive/folders/${FOLDER_ID}`)).toBeNull();
   });
 });
 
@@ -89,9 +91,9 @@ describe("drive tools", () => {
     let call = await connect({ accounts: () => [d.reader("work", null)] });
     const r = await call("drive_list", { folder: FOLDER_ID });
     expect(r.isError).toBe(true);
-    expect(r.text).toMatch(/None of the connected Google accounts \(work@example.com\) can see that/);
+    expect(r.text).toMatch(/No connected Google account can see that\. work@example.com hasn't allowed the app into Drive yet/);
     call = await connect({ accounts: () => [d.reader("home", false)] });
-    expect((await call("drive_list", { folder: FOLDER_ID })).text).toMatch(/press Connect again/);
+    expect((await call("drive_list", { folder: FOLDER_ID })).text).toMatch(/press Connect/);
     call = await connect({ accounts: () => [] });
     expect((await call("drive_read", { file: FOLDER_ID })).text).toMatch(/No Google account is connected/);
     expect((await call("drive_read", { file: "not a link" })).isError).toBe(true);

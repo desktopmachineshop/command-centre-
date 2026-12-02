@@ -36,7 +36,9 @@ export class FakeDrive {
       const body = new URLSearchParams(String(init.body));
       this.tokenRequests.push(body);
       if (body.get("refresh_token") === "revoked") return Response.json({ error: "invalid_grant" }, { status: 400 });
-      return Response.json({ access_token: `at-${body.get("refresh_token")}-${body.get("scope") ?? "all"}`, expires_in: 3600 });
+      // A refresh token starting "fileonly" stands for a sign-in from before Drive was asked for.
+      const granted = body.get("refresh_token")?.startsWith("fileonly") ? "https://www.googleapis.com/auth/drive.file" : "https://www.googleapis.com/auth/drive.file https://www.googleapis.com/auth/drive";
+      return Response.json({ access_token: `at-${body.get("refresh_token")}-${body.get("scope") ?? "all"}`, expires_in: 3600, scope: body.get("scope") ?? granted });
     }
     const fileId = /\/files\/([^/?]+)/.exec(url.pathname)?.[1];
     if (url.pathname.startsWith("/upload/")) {

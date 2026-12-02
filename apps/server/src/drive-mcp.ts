@@ -1,6 +1,6 @@
 import { spawn } from "node:child_process";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
-import { type DriveClient, type DriveEntry, DriveError, driveIdOf } from "@cc/travel";
+import { cantSeeFolder, type DriveClient, type DriveEntry, DriveError, driveIdOf } from "@cc/travel";
 import { z } from "zod";
 
 /** A connected Google account the Drive tools can read with. */
@@ -100,19 +100,18 @@ export function createDriveMcpServer(deps: DriveMcpDeps): McpServer {
   const find = async (linkOrId: string, wanted?: string): Promise<{ entry: DriveEntry; reader: DriveReader } | string> => {
     const id = driveIdOf(linkOrId);
     if (!id) return "That isn't a Google Drive link or file id.";
-    const tried: string[] = [];
+    const tried: { label: string; access: "all" | "read" | "own" | "gone" }[] = [];
     for (const reader of readers(wanted)) {
       try {
         const entry = await reader.client.describe(id);
         if (entry && !entry.trashed) return { entry, reader };
-        tried.push(reader.email ?? reader.id);
       } catch (err) {
-        if (err instanceof DriveError && (err.status === 403 || err.status === 404)) tried.push(reader.email ?? reader.id);
-        else throw err;
+        if (!(err instanceof DriveError && (err.status === 403 || err.status === 404))) throw err;
       }
+      tried.push({ label: reader.email ?? reader.id, access: await reader.client.driveAccess().catch(() => "own" as const) });
     }
     if (!tried.length) return "";
-    return `None of the connected Google accounts (${tried.join(", ")}) can see that. It may be shared with a different account (connect it on the Accounts page), or that account was connected before Drive reading was allowed (press Connect again on it).`;
+    return cantSeeFolder(tried).replace("that folder", "that");
   };
 
   const withFile = async <T>(linkOrId: string, wanted: string | undefined, then: (f: { entry: DriveEntry; reader: DriveReader }) => Promise<T>) => {

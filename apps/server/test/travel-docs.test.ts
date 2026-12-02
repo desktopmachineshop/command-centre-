@@ -104,7 +104,7 @@ describe.skipIf(!DB_URL)("travel documents on Drive (server)", () => {
     const mine = drive.addFolder("Holiday 2019");
     const bad = await ctx.api(`/api/travel/trips/${trip.id}/folder`, { method: "PUT", json: { link: "https://drive.google.com/drive/folders/doesnotexist000" } });
     expect(bad.status).toBe(400);
-    expect(bad.body.error).toMatch(/None of the connected Google accounts can see that folder/);
+    expect(bad.body.error).toMatch(/No connected Google account can see that folder\. google can use Drive, but this folder isn't shared with it/);
     const linked = (await ctx.api(`/api/travel/trips/${trip.id}/folder`, { method: "PUT", json: { link: `https://drive.google.com/drive/folders/${mine}` } })).body;
     expect(linked).toMatchObject({ name: "Holiday 2019", writable: true, accountId: "google" });
     expect((await ctx.api(`/api/travel/trips/${trip.id}`)).body.documents.drive).toMatchObject({ how: "linked", folderName: "Holiday 2019" });

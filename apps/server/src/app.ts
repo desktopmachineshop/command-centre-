@@ -734,6 +734,7 @@ export function createServer(config: Config, overrides: Overrides = {}) {
     pa: paStore,
     drive: travelDrive,
     accountIds: () => integrations.current().pa.googleAccounts.map((a) => a.id),
+    accountLabel: (id) => integrations.current().pa.googleAccounts.find((a) => a.id === id)?.email ?? id,
     timeZone: config.timezone,
   });
   // Each trip's Drive folder: made with the trip, renamed with it, and its summary Doc rewritten
