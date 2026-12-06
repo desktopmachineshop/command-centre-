@@ -161,14 +161,14 @@ describe.skipIf(!DB_URL)("auth (integration)", () => {
   });
 
   describe("session cookie", () => {
-    it("is HttpOnly, SameSite=Lax and lasts 30 days on plain http", async () => {
+    it("is HttpOnly, SameSite=Lax and lasts 90 days on plain http", async () => {
       const res = await login(EMAIL, PASSWORD);
       const cookie = res.cookies[0]!;
       expect(cookie).toMatch(/^cc_session=[A-Za-z0-9_-]{43};/);
       expect(cookie).toContain("HttpOnly");
       expect(cookie).toContain("SameSite=Lax");
       expect(cookie).toContain("Path=/");
-      expect(cookie).toContain(`Max-Age=${30 * 24 * 3600}`);
+      expect(cookie).toContain(`Max-Age=${90 * 24 * 3600}`);
       expect(cookie).not.toContain("Secure");
     });
 
@@ -242,9 +242,9 @@ describe.skipIf(!DB_URL)("auth (integration)", () => {
       await pool.query("update sessions set last_seen_at = now() - interval '2 minutes', expires_at = now() + interval '1 day' where id = $1", [id]);
       const slid = await req("/api/tasks", { cookie });
       expect(slid.status).toBe(200);
-      expect(slid.cookies[0]).toMatch(/^cc_session=.*Max-Age=2592000/);
+      expect(slid.cookies[0]).toMatch(/^cc_session=.*Max-Age=7776000/);
       const { rows } = await pool.query("select expires_at from sessions where id = $1", [id]);
-      expect(new Date(rows[0].expires_at).getTime()).toBeGreaterThan(Date.now() + 29 * 86_400_000);
+      expect(new Date(rows[0].expires_at).getTime()).toBeGreaterThan(Date.now() + 89 * 86_400_000);
 
       await pool.query("update sessions set expires_at = now() - interval '1 second' where id = $1", [id]);
       const expired = await req("/api/tasks", { cookie });

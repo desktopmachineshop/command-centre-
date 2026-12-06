@@ -32,7 +32,8 @@
       </step>
     </steps>
     <result>
-      <p>The app opens on the <xref href="../work/inbox.dita">Inbox</xref>. The session lives in a secure cookie: nothing secret is stored in the browser. You stay signed in on this device until you sign out in <xref href="../system/settings.dita">Settings</xref>, or sign it out from another device.</p>
+      <p>The app opens on the <xref href="../work/inbox.dita">Inbox</xref>. The session lives in a secure cookie: nothing secret is stored in the browser. You stay signed in on this device until you sign out in <xref href="../system/settings.dita">Settings</xref>, sign it out from another device, or don't open the app for 90 days.</p>
+      <p>Being offline never signs you out. With no connection, or while a new version is being deployed and the server doesn't answer, the app opens as it was on this device and catches up once the server answers. Only the server itself saying the session has ended shows the sign-in form; if the form appears because the server can't be reached, it says so and tries again by itself.</p>
     </result>
   </taskbody>
   <concept id="admin-token">

@@ -76,7 +76,7 @@ few hundred MB:
 ## Authentication
 
 You sign in to the app with your **email and password** (plus an optional authenticator code).
-The server keeps you signed in with a session cookie for 30 days, extended each time you use the
+The server keeps you signed in with a session cookie for 90 days, extended each time you use the
 app, so on the phone and PCs you rarely need to sign in again.
 
 ### First-run setup on Railway
@@ -199,7 +199,7 @@ run by hand uses `WORKER_TOKEN` (or `ADMIN_TOKEN` if that isn't set), as before.
 
 - Passwords are hashed with scrypt (N=2^15, r=8, p=1, a random salt per user). The parameters are
   stored with each hash, so they can be raised later: older hashes are upgraded at the next sign-in.
-- The session cookie is `HttpOnly`, `SameSite=Lax`, lasts 30 days from last use and, over https,
+- The session cookie is `HttpOnly`, `SameSite=Lax`, lasts 90 days from last use and, over https,
   is `Secure` and named `__Host-cc_session`. Railway terminates TLS, so https is detected from
   `X-Forwarded-Proto`. Only a SHA-256 of the session token is stored in the database.
 - Requests that change something with the cookie must send `X-CC-Request: 1` (the app always
@@ -426,7 +426,7 @@ past shop emails into the same format.
 
 Open **https://command.desktopmachineshop.com** on your phone and sign in with your email and
 password (and the code from your authenticator app, if two-factor is on). You stay signed in for
-30 days from the last time you used it. No token is stored on the phone; the session is an
+90 days from the last time you used it. No token is stored on the phone; the session is an
 HttpOnly cookie.
 
 ### Install on Android
