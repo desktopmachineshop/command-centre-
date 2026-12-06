@@ -30,6 +30,7 @@
   <concept id="updates">
     <title>Updates</title>
     <conbody>
+      <p>The app keeps a copy of itself on the device, so it opens even with no connection (see <xref href="sign-in.dita">Sign in</xref>). After a deploy it downloads only the parts that changed.</p>
       <p>When a new version is deployed, a banner says <systemoutput>A new version of Command Centre is ready</systemoutput>. Choose <uicontrol>Update</uicontrol>. <wintitle>Settings</wintitle> shows the version you are on, with <uicontrol>Check for updates</uicontrol>.</p>
     </conbody>
   </concept>

@@ -37,6 +37,7 @@ import { createVoiceProviders, type SpeechToText, type TextToSpeech } from "@cc/
 import { createNodeWebSocket } from "@hono/node-ws";
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { serveStatic } from "@hono/node-server/serve-static";
+import { compress } from "hono/compress";
 import { type Context, Hono } from "hono";
 import { sessionFromUpgrade } from "./accounts/http";
 import type { ScryptParams } from "./accounts/password";
@@ -1249,14 +1250,20 @@ export function createServer(config: Config, overrides: Overrides = {}) {
 
   if (config.webDistDir) {
     const root = config.webDistDir;
-    // The entry points must never be cached, or an installed app keeps running an old build.
+    // The entry points must never be cached, or an installed app keeps running an old build. Built
+    // files carry a hash of their contents in their names, so they can be kept for good.
     app.use("/*", async (c, next) => {
       await next();
       const p = c.req.path;
       if (p === "/sw.js" || p === "/version.json" || c.res.headers.get("content-type")?.startsWith("text/html")) {
         c.res.headers.set("cache-control", "no-store");
+      } else if (p.startsWith("/assets/") && c.res.ok) {
+        c.res.headers.set("cache-control", "public, max-age=31536000, immutable");
       }
     });
+    // The app's code, compressed: about a third of the bytes over a phone's connection.
+    app.use("/assets/*", compress());
+    app.use("/sw.js", compress());
     app.use("/*", serveStatic({ root }));
     // Single-page app: unknown paths get index.html so client-side routes work on reload.
     app.get("*", async (c) => c.html(await readFile(join(root, "index.html"), "utf8"), 200, { "cache-control": "no-store" }));

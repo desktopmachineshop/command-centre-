@@ -1,6 +1,9 @@
 import { execSync } from "node:child_process";
+import { readFileSync, writeFileSync } from "node:fs";
+import { join, resolve } from "node:path";
 import react from "@vitejs/plugin-react";
 import { defineConfig, type Plugin } from "vite";
+import { precacheList } from "./scripts/precache";
 
 const server = process.env.CC_SERVER_URL ?? "http://localhost:8080";
 
@@ -25,8 +28,27 @@ const versionFile: Plugin = {
   },
 };
 
+/**
+ * dist/sw.js gets this build's id and the list of every file the app needs, so the service worker
+ * keeps a complete copy and the app opens offline (public/sw.js). Its bytes change with every
+ * build, which is also what makes the browser install the new worker after a deploy.
+ */
+const precache: Plugin = {
+  name: "cc-precache",
+  apply: "build",
+  closeBundle() {
+    const dist = resolve(__dirname, "dist");
+    const files = precacheList(dist);
+    const swPath = join(dist, "sw.js");
+    const sw = readFileSync(swPath, "utf8");
+    const marker = 'const BUILD = "dev";\nconst PRECACHE = [];';
+    if (!sw.includes(marker)) throw new Error("public/sw.js lost its BUILD/PRECACHE placeholder");
+    writeFileSync(swPath, sw.replace(marker, `const BUILD = ${JSON.stringify(BUILD_ID)};\nconst PRECACHE = ${JSON.stringify(files)};`));
+  },
+};
+
 export default defineConfig({
-  plugins: [react(), versionFile],
+  plugins: [react(), versionFile, precache],
   define: { __BUILD_ID__: JSON.stringify(BUILD_ID) },
   // Workers as ES modules: MapLibre starts its tile worker with { type: "module" } (pages/TripMap.tsx).
   worker: { format: "es" },

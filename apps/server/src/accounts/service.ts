@@ -5,7 +5,11 @@ import { AccountStore, normaliseEmail, publicUser, type Session, sessionId, type
 import { IP_POLICY, KeyedMutex, ACCOUNT_POLICY, Throttle } from "./throttle";
 import { generateRecoveryCodes, generateTotpSecret, hashRecoveryCode, otpauthUrl, verifyTotp } from "./totp";
 
-export const SESSION_TTL_MS = 30 * 24 * 60 * 60_000;
+/**
+ * How long a session lasts without use (slid forward on every use). Long, so a device left offline
+ * or unopened for weeks is still signed in when it comes back.
+ */
+export const SESSION_TTL_MS = 90 * 24 * 60 * 60_000;
 /** A session's expiry is slid forward (and the cookie re-sent) at most this often. */
 const TOUCH_EVERY_MS = 60_000;
 /** Concurrent login attempts allowed from one IP. */

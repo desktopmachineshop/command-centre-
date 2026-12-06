@@ -1,36 +1,103 @@
-// Service worker: offline app shell + web push notifications.
+// Service worker: the whole app kept on the device (it opens offline), and web push notifications.
 importScripts("/sw-notify.js"); // notifications
-const SHELL = "cc-shell-v5";
+// Filled in by the build (vite.config.ts, "cc-precache"): this build's id and every file it needs.
+const BUILD = "dev";
+const PRECACHE = [];
+const APP = `cc-app-${BUILD}`;
+/** How long a page load waits for the server before opening the copy kept here. */
+const NAV_TIMEOUT_MS = 3500;
 
 self.addEventListener("install", (event) => {
-  event.waitUntil(caches.open(SHELL).then((c) => c.addAll(["/", "/manifest.webmanifest", "/icon.svg", "/icons/icon-192.png", "/icons/icon-512.png", "/icons/maskable-512.png", "/sw-notify.js"])));
+  event.waitUntil(
+    (async () => {
+      const cache = await caches.open(APP);
+      // Files whose names haven't changed since the last build are already here: copy them
+      // across instead of downloading them again (hashed names change only when the file does).
+      await Promise.all(
+        PRECACHE.map(async (path) => {
+          const fresh = path === "/" || !path.startsWith("/assets/");
+          const kept = fresh ? null : await caches.match(path);
+          if (kept) return cache.put(path, kept);
+          const res = await fetch(path, { cache: "no-cache" });
+          if (!res.ok) throw new Error(`${path}: ${res.status}`);
+          return cache.put(path, res);
+        }),
+      );
+    })(),
+  );
   self.skipWaiting();
 });
 
 self.addEventListener("activate", (event) => {
   event.waitUntil(
-    caches.keys().then((keys) => Promise.all(keys.filter((k) => k !== SHELL).map((k) => caches.delete(k)))),
+    (async () => {
+      // Keep this build and the one before it (a page still open on it may load one of its chunks);
+      // drop older app copies and the old shell cache. Other caches (saved files) are left alone.
+      const apps = (await caches.keys()).filter((k) => k.startsWith("cc-app-") || k.startsWith("cc-shell-"));
+      const keep = new Set([APP, ...(await previousBuild(apps))]);
+      await Promise.all(apps.filter((k) => !keep.has(k)).map((k) => caches.delete(k)));
+      await self.clients.claim();
+    })(),
   );
-  self.clients.claim();
 });
 
+/** The most recently made app cache other than this one (caches.keys lists them in creation order). */
+async function previousBuild(apps) {
+  const others = apps.filter((k) => k !== APP && k.startsWith("cc-app-"));
+  return others.length ? [others[others.length - 1]] : [];
+}
+
 self.addEventListener("fetch", (event) => {
-  const url = new URL(event.request.url);
-  if (event.request.method !== "GET" || url.origin !== self.location.origin) return;
-  if (["/api", "/ws", "/mcp", "/media", "/oauth", "/version.json"].some((p) => url.pathname.startsWith(p))) return;
-  // Network first so deploys show up immediately; cache is the offline fallback.
-  event.respondWith(
-    fetch(event.request)
-      .then((res) => {
-        if (res.ok) {
-          const copy = res.clone();
-          caches.open(SHELL).then((c) => c.put(event.request, copy));
-        }
-        return res;
-      })
-      .catch(() => caches.match(event.request).then((hit) => hit ?? caches.match("/"))),
-  );
+  const req = event.request;
+  const url = new URL(req.url);
+  if (req.method !== "GET" || url.origin !== self.location.origin) return;
+  if (["/api", "/ws", "/mcp", "/media", "/oauth", "/version.json", "/sw.js"].some((p) => url.pathname.startsWith(p))) return;
+  if (req.mode === "navigate") return event.respondWith(page(req));
+  // Built files have the hash of their contents in their names: what's kept here is always right.
+  if (url.pathname.startsWith("/assets/")) return event.respondWith(kept(req));
+  event.respondWith(fresh(req));
 });
+
+/**
+ * A page load: the server's page when it answers in time, else the copy kept here. A 502 while
+ * Railway deploys or a slow, failing network counts as no answer, so the app still opens.
+ */
+async function page(req) {
+  try {
+    const res = await withTimeout(fetch(req), NAV_TIMEOUT_MS);
+    if (res.ok) return res;
+    if (res.status < 500) return res;
+  } catch {
+    // offline or too slow
+  }
+  return (await caches.match("/")) ?? Response.error();
+}
+
+async function kept(req) {
+  const hit = await caches.match(req);
+  if (hit) return hit;
+  const res = await fetch(req);
+  if (res.ok) {
+    const copy = res.clone();
+    caches.open(APP).then((c) => c.put(req, copy));
+  }
+  return res;
+}
+
+/** Icons, the manifest and the like: the server's copy when it answers, else the one kept here. */
+async function fresh(req) {
+  try {
+    const res = await fetch(req);
+    if (res.ok || res.status < 500) return res;
+  } catch {
+    // offline
+  }
+  return (await caches.match(req)) ?? Response.error();
+}
+
+function withTimeout(promise, ms) {
+  return Promise.race([promise, new Promise((_, reject) => setTimeout(() => reject(new Error("timeout")), ms))]);
+}
 
 // --- notifications: categories, tags, actions, badge (pure logic in sw-notify.js) ---
 self.addEventListener("push", (event) => {
@@ -53,7 +120,20 @@ self.addEventListener("notificationclick", (event) => {
   // Reminder buttons (Done, Snooze 1h) act in the background through their pre-signed link.
   const background = self.CCNotify.backgroundAction(event.notification.data, event.action);
   if (background) {
-    event.waitUntil(fetch(background, { method: "POST" }).catch(() => {}));
+    // Offline (or the server down) the action can't be done: say so rather than lose it silently.
+    event.waitUntil(
+      fetch(background, { method: "POST" })
+        .then((res) => {
+          if (!res.ok) throw new Error(String(res.status));
+        })
+        .catch(() =>
+          self.registration.showNotification("Couldn't reach Command Centre", {
+            body: "That wasn't done. Try again when you're back online.",
+            tag: "cc-offline-action",
+            icon: "/icons/icon-192.png",
+          }),
+        ),
+    );
     return;
   }
   // Approve/Reject open the confirm step in the app; nothing is approved from the lock screen.

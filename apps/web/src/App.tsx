@@ -2,7 +2,7 @@ import { type ReactNode, useEffect, useMemo, useRef, useState } from "react";
 import { useHelp } from "./help";
 import { useInstall } from "./install";
 import { checkForUpdate, useUpdate } from "./update";
-import { ApiError, COOKIE_SESSION, type Connection, createApi, loadConnection, saveConnection } from "./api";
+import { COOKIE_SESSION, type Connection, createApi, loadConnection, saveConnection } from "./api";
 import { usd } from "./format";
 import { LiveFeed, useLive, useLoad } from "./live";
 import { Briefing, Notifications } from "./pages/Notifications";
@@ -29,11 +29,12 @@ import { useMedia, useTheme } from "./theme";
 import { setSpeechLexicon } from "./voice/speech";
 import { LessonPlayerProvider, MiniPlayer, useLessonAudio } from "./learning/global-player";
 import { ThemeCycle, ThemeToggle, type VerticalInfo, VerticalsContext } from "./ui";
+import { forgetSignedIn, rememberSignedIn, sessionVerdict, signedInHint } from "./offline/session";
 
 // --- auth: cookie session (or a stored admin token), first-run setup, sign-in ---
 type AuthState =
   | { kind: "checking" }
-  | { kind: "signedOut"; setupRequired: boolean; error?: string; dmsid?: boolean; dmsidCode?: boolean }
+  | { kind: "signedOut"; setupRequired: boolean; error?: string; dmsid?: boolean; dmsidCode?: boolean; unreachable?: boolean }
   | { kind: "signedIn"; conn: Connection };
 
 /** What the server's DMSid callback reports in `/?signin=` (see accounts/http.ts). */
@@ -54,15 +55,24 @@ function takeSigninOutcome(): string | undefined {
   return SIGNIN_OUTCOMES[outcome];
 }
 
-/** Asks the server whether this browser has a session, and if not whether first-run setup is needed. */
-async function checkSession(): Promise<AuthState> {
+/**
+ * Asks the server whether this browser has a session, and if not whether first-run setup is needed.
+ * Only the server saying "not signed in" (401) signs the app out: when it can't be reached
+ * (offline, or a 502 while Railway deploys) a device that was signed in opens as it was, with what
+ * it saved, and catches up when the server answers.
+ */
+export async function checkSession(api = createApi(COOKIE_SESSION)): Promise<AuthState> {
   const outcome = takeSigninOutcome();
-  const api = createApi(COOKIE_SESSION);
   try {
     await api.me();
+    rememberSignedIn();
     return { kind: "signedIn", conn: COOKIE_SESSION };
   } catch (err) {
-    if (!(err instanceof ApiError) || err.status !== 401) return { kind: "signedOut", setupRequired: false, error: "Can't reach the server. Check your connection." };
+    if (sessionVerdict(err) !== "signedOut") {
+      if (signedInHint()) return { kind: "signedIn", conn: COOKIE_SESSION };
+      return { kind: "signedOut", setupRequired: false, unreachable: true, error: "Can't reach the server. Check your connection; this page tries again when it's back." };
+    }
+    forgetSignedIn();
   }
   try {
     const status = await api.authStatus();
@@ -81,6 +91,35 @@ export function App() {
   useEffect(() => {
     if (auth.kind === "checking") void checkSession().then(setAuth);
   }, [auth.kind]);
+  // The sign-in screen shown only because the server couldn't be reached tries again by itself.
+  const unreachable = auth.kind === "signedOut" && auth.unreachable;
+  useEffect(() => {
+    if (!unreachable) return;
+    const retry = () => setAuth({ kind: "checking" });
+    window.addEventListener("online", retry);
+    const t = setInterval(retry, 30_000);
+    return () => {
+      window.removeEventListener("online", retry);
+      clearInterval(t);
+    };
+  }, [unreachable]);
+  // A 401 on some call: ask the server once more before signing out, so one odd answer (or one
+  // that arrives as the network drops) doesn't throw away the page Dave is on.
+  const confirming = useRef(false);
+  const confirmSignedOut = async (conn: Connection) => {
+    if (conn.token || confirming.current) return;
+    confirming.current = true;
+    try {
+      await createApi(conn).me();
+    } catch (err) {
+      if (sessionVerdict(err) === "signedOut") {
+        forgetSignedIn();
+        setAuth({ kind: "checking" });
+      }
+    } finally {
+      confirming.current = false;
+    }
+  };
 
   if (auth.kind === "checking") {
     return (
@@ -102,6 +141,7 @@ export function App() {
         onSignedIn={(c) => {
           // Only the admin-token flow stores anything; a cookie session keeps no secret in the browser.
           saveConnection(c.token ? c : null);
+          if (!c.token) rememberSignedIn();
           setAuth({ kind: "signedIn", conn: c });
         }}
       />
@@ -112,12 +152,13 @@ export function App() {
     <Shell
       conn={conn}
       onUnauthorized={() => {
-        // The session expired or was signed out from another device.
-        if (!conn.token) setAuth({ kind: "checking" });
+        // The session expired or was signed out from another device (confirmed before acting).
+        void confirmSignedOut(conn);
       }}
       onSignOut={async () => {
         if (conn.token) saveConnection(null);
         else await createApi(conn).logout().catch(() => {});
+        forgetSignedIn();
         setAuth({ kind: "checking" });
       }}
     />
