@@ -5,6 +5,7 @@ import { usePaused } from "../offline/online";
 import { useLessonPlayer } from "../learning/player";
 import { localPlace, progressPercent, startingPlace, useLessonAudio } from "../learning/global-player";
 import { chapterAt, clock, SPEEDS } from "../learning/recording";
+import { askedLessonArrived, type DeviceRecording, forgetLessonAsked, noteLessonAsked, recordOnDevice, recordsHere, stopDeviceRecording, useDeviceRecording } from "../learning/device-narrator";
 import { prettyVoice } from "../learning/NarratorPicker";
 import { SkillMap } from "../learning/SkillMap";
 import { estimateMarks, lessonScript, minutesLeft, partAt, type Script } from "../learning/script";
@@ -20,6 +21,7 @@ const hours = (minutes: number) => (minutes < 60 ? `${minutes} min` : `${(minute
 export function Learning({ api, feed, path }: { api: Api; feed: LiveFeed; path?: string }) {
   // A lesson the coach was asked for appears when its task finishes.
   const view = useLoad(api.learning, feed, (m) => m.type === "task.updated" && m.task.status !== "running");
+  useRecordWhatThisDeviceAsked(api, view.data);
   if (path) return <LessonPage api={api} path={path} onChange={view.reload} tracks={view.data?.tracks ?? []} />;
   return (
     <section className="learning-page">
@@ -95,6 +97,7 @@ function TodayCard({ api, view, onChange }: { api: Api; view: LearningView; onCh
       setAsking("busy");
       try {
         setAsking(await api.requestLesson(next.title, next.track));
+        noteLessonAsked(); // this device records it when it arrives
         onChange();
       } catch (e) {
         setAsking(null);
@@ -239,6 +242,7 @@ function SkillTree({ api, tree, onAsked }: { api: Api; tree: SkillTreeView; onAs
     setErr(null);
     try {
       const { taskId } = await api.requestLesson(title, trackId, id);
+        noteLessonAsked(); // this device records it when it arrives
       setAsked((a) => ({ ...a, [id]: taskId }));
       onAsked();
     } catch (e) {
@@ -430,6 +434,7 @@ function Choose({ api, view, onAsked }: { api: Api; view: LearningView; onAsked:
     setErr(null);
     try {
       const { taskId } = await api.requestLesson(s.title, s.track);
+        noteLessonAsked(); // this device records it when it arrives
       setAsked((a) => ({ ...a, [s.title.toLowerCase()]: taskId }));
       onAsked();
     } catch (e) {
@@ -598,6 +603,27 @@ function Library({ view }: { view: LearningView }) {
   );
 }
 
+/**
+ * A lesson this device asked for (in the last day) that has arrived without a recording: record it
+ * here, in the background, rather than on the server.
+ */
+function useRecordWhatThisDeviceAsked(api: Api, view: LearningView | null) {
+  const device = useDeviceRecording();
+  useEffect(() => {
+    if (!view?.narration || !recordsHere(view.narration.narrator)) return;
+    if (device && (device.phase === "voice" || device.phase === "recording" || device.phase === "saving")) return;
+    const listed = [...(view.todays ? [view.todays] : []), ...view.lessons];
+    const arrived = askedLessonArrived(listed);
+    if (!arrived || arrived.status !== "ready" || arrived.audio) return;
+    forgetLessonAsked();
+    const narrator = view.narration.narrator;
+    void api
+      .lesson(arrived.path)
+      .then(({ lesson, body }) => recordOnDevice(api, { path: lesson.path, title: lesson.title, body }, narrator))
+      .catch(() => {});
+  }, [view, device?.phase]);
+}
+
 export { prettyVoice } from "../learning/NarratorPicker";
 
 const prettyNarrator = (id: string) => (id ? prettyVoice(id) : "the server's default voice");
@@ -635,9 +661,16 @@ function LessonPage({ api, path, onChange, tracks }: { api: Api; path: string; o
     }, 4000);
     return () => clearInterval(t);
   }, [busy, path]);
+  // Recorded on this device meanwhile (started from the Learning page): show the recording.
+  const device = useDeviceRecording();
+  useEffect(() => {
+    if (device?.path === path && device.phase === "done") void load();
+  }, [device?.path, device?.phase]);
   if (error) return <p className="error">{error}</p>;
   if (!data || progress === undefined) return <p className="muted">Loading…</p>;
   const record = async () => setNarration(await api.recordLesson(path));
+  const narrator = narration?.narrator ?? "";
+  const recordHere = narration && recordsHere(narrator) ? async () => void (await recordOnDevice(api, { path, title: data.lesson.title, body: data.body }, narrator)) : null;
   return (
     <LessonView
       key={path}
@@ -645,6 +678,7 @@ function LessonPage({ api, path, onChange, tracks }: { api: Api; path: string; o
       config={config}
       narration={narration}
       record={record}
+      recordHere={recordHere}
       lesson={data.lesson}
       body={data.body}
       progress={progress}
@@ -665,6 +699,7 @@ function LessonView({
   config,
   narration,
   record,
+  recordHere,
   lesson,
   body,
   progress,
@@ -675,6 +710,8 @@ function LessonView({
   config: VoiceConfig | null;
   narration: Narration | null;
   record: () => Promise<void>;
+  /** Records it on this device instead (learning/device-narrator.ts), where this device does. */
+  recordHere: (() => Promise<void>) | null;
   lesson: Lesson;
   body: string;
   progress: LessonProgress | null;
@@ -682,6 +719,8 @@ function LessonView({
   onChange: () => void;
 }) {
   const paused = usePaused();
+  const device = useDeviceRecording();
+  const here = device?.path === lesson.path ? device : null;
   const opened = useRef(Date.now());
   const listened: Listened = useRef(() => 0);
   const stop = useRef<() => void>(() => {});
@@ -763,15 +802,21 @@ function LessonView({
           onSync={setSync}
           onFinished={() => void complete("listen")}
           status={
-            recording
-              ? `Being recorded: ${recording.total ? Math.round((recording.done / recording.total) * 100) : 0}%. Until then, the live voice reads it.`
-              : waiting
-                ? "Waiting to be recorded. Until then, the live voice reads it."
-                : narration?.available
-                  ? "Read by this device's voice. Record now has the server make a recording (it takes a few minutes)."
-                  : null
+            here && here.phase !== "done"
+              ? deviceStatus(here)
+              : recording
+                ? `Being recorded: ${recording.total ? Math.round((recording.done / recording.total) * 100) : 0}%. Until then, the live voice reads it.`
+                : waiting
+                  ? "Waiting to be recorded. Until then, the live voice reads it."
+                  : recordHere
+                    ? "Read by this device's voice. Record here makes a recording on this device (it carries on while you use the app); the server can make it instead."
+                    : narration?.available
+                      ? "Read by this device's voice. Record now has the server make a recording (it takes a few minutes)."
+                      : null
           }
-          record={narration?.available && !recording && !waiting ? record : null}
+          busyHere={!!here && (here.phase === "voice" || here.phase === "recording" || here.phase === "saving")}
+          recordHere={recordHere && !recording && !waiting ? recordHere : null}
+          record={narration?.available && !recording && !waiting && !(here && here.phase !== "failed" && here.phase !== "done") ? record : null}
         />
       )}
 
@@ -1189,6 +1234,22 @@ function RecordingCard({
   );
 }
 
+/** What this device's own recording of the lesson is doing, for the listening card. */
+function deviceStatus(d: DeviceRecording): string {
+  switch (d.phase) {
+    case "voice":
+      return d.download !== null
+        ? `Getting this device's voice ready (${Math.round(d.download * 100)}%, a one-off download). Until then, the live voice reads it.`
+        : "Getting this device's voice ready. Until then, the live voice reads it.";
+    case "recording":
+      return `Recording on this device: ${d.total ? Math.round((d.done / d.total) * 100) : 0}%. Until then, the live voice reads it.`;
+    case "saving":
+      return "Saving the recording…";
+    default:
+      return `${d.error ?? "The recording didn't work."} The live voice reads it; the server can record it instead.`;
+  }
+}
+
 /** Before the recording exists: the live voice reads it, paragraph by paragraph (on this page only). */
 function LiveCard({
   api,
@@ -1202,6 +1263,8 @@ function LiveCard({
   onFinished,
   status,
   record,
+  recordHere,
+  busyHere,
 }: {
   api: Api;
   config: VoiceConfig | null;
@@ -1214,6 +1277,8 @@ function LiveCard({
   onFinished: () => void;
   status: string | null;
   record: (() => Promise<void>) | null;
+  recordHere: (() => Promise<void>) | null;
+  busyHere: boolean;
 }) {
   const paused = usePaused();
   const query = useRouteQuery();
@@ -1241,10 +1306,23 @@ function LiveCard({
       {status && (
         <p className="small muted row between wrap" role="status">
           <span>{status}</span>
-          {record && (
-            <button disabled={paused} className="small" onClick={() => void record()}>
-              Record now
+          {busyHere ? (
+            <button className="small ghost" onClick={stopDeviceRecording}>
+              Stop recording
             </button>
+          ) : (
+            <span className="row">
+              {recordHere && (
+                <button disabled={paused} className="small" onClick={() => void recordHere()}>
+                  Record here
+                </button>
+              )}
+              {record && (
+                <button disabled={paused} className={recordHere ? "small ghost" : "small"} onClick={() => void record()}>
+                  {recordHere ? "On the server" : "Record now"}
+                </button>
+              )}
+            </span>
           )}
         </p>
       )}

@@ -59,6 +59,7 @@
   "overview": "topics/overview.html",
   "settings": "topics/system/settings.html",
   "settings.app": "topics/start/install.html",
+  "settings.lessons": "topics/knowledge/learning.html#lesson-audio",
   "settings.password": "topics/system/settings.html#password",
   "settings.sessions": "topics/system/settings.html#sessions",
   "settings.two-factor": "topics/system/settings.html#two-factor",

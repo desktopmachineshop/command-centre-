@@ -1,4 +1,8 @@
+import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { precacheList } from "../scripts/precache";
 import type { Lesson, TripSummary } from "../src/api";
 import { createApi, OfflineError } from "../src/api";
 import { markOnline, onlineState } from "../src/offline/online";
@@ -76,5 +80,17 @@ describe("what's kept for offline", () => {
     };
     expect(overCap(index, new Set(["/media/wanted"]), 250)).toEqual(["/media/old", "/media/mid"]);
     expect(overCap(index, new Set(), 400)).toEqual([]);
+  });
+});
+
+describe("the app kept on the device", () => {
+  it("keeps every built file but the lesson voice's runtime, which downloads only when used", () => {
+    const dist = mkdtempSync(join(tmpdir(), "cc-dist-"));
+    mkdirSync(join(dist, "assets"));
+    mkdirSync(join(dist, "screenshots"));
+    for (const f of ["index.html", "sw.js", "version.json", "manifest.webmanifest", "assets/index-abc.js", "assets/index-abc.js.map", "assets/maplibre-gl-x.js", "assets/kokoro-DH.js", "assets/ort-wasm-simd-threaded.jsep-B0.wasm", "screenshots/wide.png"]) {
+      writeFileSync(join(dist, f), "x");
+    }
+    expect(precacheList(dist)).toEqual(["/", "/assets/index-abc.js", "/assets/maplibre-gl-x.js", "/manifest.webmanifest"]);
   });
 });

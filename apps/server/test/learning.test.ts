@@ -2,6 +2,7 @@ import { chiefOfStaff } from "@cc/verticals";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { activityNote, addRequested, DEFAULT_TRACKS, requestTopic, settleTopics, skipTopic, lessonPercent, ListeningPresence, type Lesson, learningStats, learningTracks, lessonOf, parseTopicLine, parseTopics, refilePrompt, refileRetiredThemes, TOPICS_TEMPLATE, todaysLesson, writeActivityNote } from "../src/learning";
 import { parseSkillTree, SKILL_TREE_TEMPLATE } from "../src/learning-skills";
+import { spawnSync } from "node:child_process";
 import pg from "pg";
 import { PrepStore } from "../src/learning-release";
 import { DB_URL, makeServer, resetDatabase } from "./helpers";
@@ -344,6 +345,29 @@ describe.skipIf(!DB_URL)("learning (server)", () => {
     } finally {
       await pg2.end();
     }
+  });
+
+  it.skipIf(spawnSync("ffmpeg", ["-version"]).status !== 0)("keeps a recording made on one of Dave's devices, for every device", async () => {
+    // A lesson of its own: the tests below follow the first one, whose minutes a recording changes.
+    const path = "learning/lessons/2026-01-05-device-take.md";
+    const raw = "---\ntype: lesson\ntrack: robotics\nstatus: ready\n---\n\n# Made on a phone\n\nHello.\n";
+    expect((await ctx.api("/api/brain/note", { method: "PUT", json: { path, raw, expectedVersion: 0 } })).status).toBe(200);
+    const form = (fields: Record<string, string>, bytes = 24_000 * 2 * 2) => {
+      const f = new FormData();
+      for (const [k, v] of Object.entries(fields)) f.set(k, v);
+      f.set("audio", new Blob([new Uint8Array(bytes)]), "take.pcm");
+      return f;
+    };
+    const fields = { path, voice: "kokoro:bf_emma", format: "pcm", chapters: JSON.stringify([{ title: "Intro", at: 0 }]), marks: JSON.stringify([0]) };
+    const res = await ctx.api("/api/learning/audio", { method: "PUT", body: form(fields) });
+    expect(res.status).toBe(200);
+    expect(res.body.audio).toMatchObject({ seconds: 2, voice: "kokoro:bf_emma", chapters: [{ title: "Intro", at: 0 }] });
+    const listed = (await ctx.api("/api/learning")).body.lessons.find((l: { path: string }) => l.path === path);
+    expect(listed.audio.url).toBe(res.body.audio.url);
+    expect((await ctx.api("/api/learning/audio", { method: "PUT", body: form({ ...fields, path: "people/x.md" }) })).status).toBe(400);
+    expect((await ctx.api("/api/learning/audio", { method: "PUT", body: form({ ...fields, format: "wav" }) })).status).toBe(400);
+    const note = (await ctx.api(`/api/brain/note?path=${encodeURIComponent(path)}`)).body;
+    await ctx.api(`/api/brain/note?path=${encodeURIComponent(path)}&expectedVersion=${note.version}`, { method: "DELETE" });
   });
 
   it("keeps the listening and reading places, each with its own time, and lists them with the lessons", async () => {

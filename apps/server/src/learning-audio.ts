@@ -388,6 +388,48 @@ export const audioOf = (fm: Frontmatter): LessonAudio | null => {
  * Records one lesson and saves it on the lesson note (`audio:`), replacing any earlier take.
  * `onProgress(done, total)` follows the sentences.
  */
+/**
+ * Keeps `mp3` as the lesson's recording: stores the file, sets the note's `audio:` (on the note as
+ * it is now: the coach or Dave may have saved since) and deletes the take it replaces.
+ */
+export async function saveLessonAudio(
+  deps: Pick<NarrationDeps, "brain" | "storage" | "mediaUrl">,
+  path: string,
+  mp3: Buffer,
+  take: Omit<LessonAudio, "id" | "url" | "recorded">,
+  how = "recorded",
+): Promise<LessonAudio> {
+  const slug = path.split("/").pop()!.replace(/\.md$/, "");
+  const blob = await deps.storage.put(Readable.from(mp3), { name: `${slug}.mp3`, contentType: "audio/mpeg", folder: "audio", vertical: "personal", size: mp3.length });
+  const audio: LessonAudio = { id: blob.id, url: deps.mediaUrl(blob.id), ...take, recorded: new Date().toISOString() };
+  const latest = await deps.brain.read(path);
+  if (!latest) {
+    await deps.storage.delete(blob.id).catch(() => {});
+    throw new Error(`no lesson at ${path}`);
+  }
+  const previous = audioOf(latest.frontmatter);
+  const { updated: _u, ...fm } = latest.frontmatter;
+  await deps.brain.write(path, { frontmatter: { ...fm, audio }, body: latest.body }, { author: "system", message: `learning: ${how} (${Math.round(audio.seconds / 60)} min, ${take.voice})` });
+  if (previous && previous.id !== audio.id) await deps.storage.delete(previous.id).catch(() => {});
+  return audio;
+}
+
+/** A recording one of Dave's devices made with its own voice, sent as 16-bit PCM or an audio file. */
+export type DeviceTake = { voice: string; chapters: LessonAudio["chapters"]; marks: number[] };
+
+/**
+ * Keeps a recording a device made (apps/web/src/learning/device-narrator.ts): a few seconds of
+ * ffmpeg here instead of half an hour of the server's own voice. Not listened back: the device
+ * applied the pronunciation list before speaking.
+ */
+export async function saveDeviceRecording(deps: Pick<NarrationDeps, "brain" | "storage" | "mediaUrl" | "ffmpegBin">, path: string, bytes: Uint8Array, format: "pcm" | "file", take: DeviceTake): Promise<LessonAudio> {
+  if (!(await deps.brain.read(path))) throw new Error(`no lesson at ${path}`);
+  const pcm = format === "pcm" ? Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength - (bytes.byteLength % 2)) : await toPcm(bytes, MIX_RATE, deps.ffmpegBin);
+  if (pcm.length < MIX_RATE * 2) throw new Error("that recording is empty");
+  const mp3 = await pcmToMp3(pcm, deps.ffmpegBin);
+  return saveLessonAudio(deps, path, mp3, { voice: take.voice, seconds: Math.round(pcm.length / 2 / MIX_RATE), chapters: take.chapters, marks: take.marks, checked: 0, flagged: [] }, "recorded on a device");
+}
+
 export async function recordLesson(deps: NarrationDeps, path: string, onProgress: (done: number, total: number) => void = () => {}): Promise<LessonAudio> {
   const note = await deps.brain.read(path);
   if (!note) throw new Error(`no lesson at ${path}`);
@@ -459,26 +501,15 @@ export async function recordLesson(deps: NarrationDeps, path: string, onProgress
     onProgress(i + 1, pieces.length);
   }
   const mp3 = await pcmToMp3(Buffer.concat(chunks), deps.ffmpegBin);
-  const slug = path.split("/").pop()!.replace(/\.md$/, "");
-  const blob = await deps.storage.put(Readable.from(mp3), { name: `${slug}.mp3`, contentType: "audio/mpeg", folder: "audio", vertical: "personal", size: mp3.length });
-
-  const audio: LessonAudio = {
-    id: blob.id,
-    url: deps.mediaUrl(blob.id),
+  const audio = await saveLessonAudio(deps, path, mp3, {
     voice: voice || "default",
     seconds: Math.round(samples / MIX_RATE),
     chapters,
     marks,
-    recorded: new Date().toISOString(),
     checked,
     flagged: flagged.slice(0, 40),
-  };
-  // Save on the note as it is now (the coach or Dave may have saved since we read it).
-  const latest = (await deps.brain.read(path)) ?? note;
-  const previous = audioOf(latest.frontmatter);
-  const { updated: _u, ...fm } = latest.frontmatter;
-  await deps.brain.write(path, { frontmatter: { ...fm, audio }, body: latest.body }, { author: "system", message: `learning: recorded (${Math.round(audio.seconds / 60)} min, ${voice || "default voice"})` });
-  if (previous && previous.id !== audio.id) await deps.storage.delete(previous.id).catch(() => {});
+  });
+  const slug = path.split("/").pop()!.replace(/\.md$/, "");
 
   if (flagged.length) {
     // Only names, acronyms and jargon: an ordinary word the recogniser missed is said fine, and
@@ -519,6 +550,13 @@ export class LessonRecorder {
 
   state(): RecorderState {
     return { available: this.ffmpeg !== false, reason: this.ffmpeg === false ? "ffmpeg isn't installed on the server" : null, current: this.current, queued: [...this.queue], lastError: this.lastError };
+  }
+
+  /** Keeps a recording a device made (saveDeviceRecording). */
+  async saveFromDevice(path: string, bytes: Uint8Array, format: "pcm" | "file", take: DeviceTake): Promise<LessonAudio> {
+    const audio = await saveDeviceRecording(this.deps, path, bytes, format, take);
+    this.deps.log?.(`[learning] ${path}: kept a ${Math.round(audio.seconds / 60)} min recording made on a device`);
+    return audio;
   }
 
   /** Records `path` next (again, if it has a recording). */

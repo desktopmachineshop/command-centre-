@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { addToCheck, compareHeard, parseHeardFine, PronunciationList, soundsOff, hasFfmpeg, MIX_RATE, PRONUNCIATION_PATH, PRONUNCIATION_TEMPLATE, recordLesson, spellOut, unknownAcronyms } from "../src/learning-audio";
+import { addToCheck, compareHeard, parseHeardFine, PronunciationList, soundsOff, hasFfmpeg, MIX_RATE, PRONUNCIATION_PATH, PRONUNCIATION_TEMPLATE, recordLesson, saveDeviceRecording, spellOut, unknownAcronyms } from "../src/learning-audio";
 import { spawnSync } from "node:child_process";
 import { parseNote, serializeNote } from "@cc/brain";
 import { parseLexicon } from "@cc/voice/lesson";
@@ -205,5 +205,40 @@ describe.skipIf(!ffmpeg)("recording a lesson (ffmpeg)", () => {
     await recordLesson({ ...deps, storage: { ...deps.storage, put: async () => ({ id: `${"b".repeat(32)}.mp3` }) as never } } as never, path);
     expect(deleted).toEqual([`${"a".repeat(32)}.mp3`]);
     expect(MIX_RATE).toBe(24000);
+  });
+
+  it("keeps a recording a device made, as PCM or as a file, replacing the take before", async () => {
+    const path = "learning/lessons/2026-12-06-device.md";
+    const brain = memoryBrain({ [path]: "---\ntype: lesson\ntrack: robotics\nstatus: ready\n---\n\n# Made here\n\nHello.\n" });
+    const stored: { name: string; bytes: number }[] = [];
+    const deleted: string[] = [];
+    let n = 0;
+    const deps = {
+      brain,
+      storage: {
+        put: async (src: AsyncIterable<Buffer>, o: { name: string }) => {
+          let bytes = 0;
+          for await (const chunk of src) bytes += chunk.length;
+          stored.push({ name: o.name, bytes });
+          return { id: `take-${++n}.mp3` } as never;
+        },
+        delete: async (id: string) => (deleted.push(id), true),
+      },
+      mediaUrl: (id: string) => `/media/${id}`,
+    };
+    const take = { voice: "kokoro:bf_emma", chapters: [{ title: "Made here", at: 0 }], marks: [0, 1.2] };
+    // Three seconds of 16-bit PCM at 24 kHz, as the app sends when it can't make Opus.
+    const pcm = new Uint8Array(MIX_RATE * 2 * 3);
+    const first = await saveDeviceRecording(deps as never, path, pcm, "pcm", take);
+    expect(first).toMatchObject({ url: "/media/take-1.mp3", seconds: 3, voice: "kokoro:bf_emma", marks: [0, 1.2], checked: 0, flagged: [] });
+    expect(stored[0]!.name).toBe("2026-12-06-device.mp3");
+    // Any audio file (the app's Ogg Opus) is converted the same way, and replaces the first take.
+    const file = new Uint8Array(tone("one two three four five six seven eight nine ten eleven twelve thirteen fourteen fifteen sixteen seventeen eighteen nineteen twenty"));
+    const second = await saveDeviceRecording(deps as never, path, file, "file", take);
+    expect(second.seconds).toBe(2);
+    expect(brain.store.get(path)!.frontmatter.audio).toMatchObject({ url: "/media/take-2.mp3" });
+    expect(deleted).toEqual(["take-1.mp3"]);
+    await expect(saveDeviceRecording(deps as never, path, new Uint8Array(100), "pcm", take)).rejects.toThrow("empty");
+    await expect(saveDeviceRecording(deps as never, "learning/lessons/nope.md", pcm, "pcm", take)).rejects.toThrow("no lesson");
   });
 });
