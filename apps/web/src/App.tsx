@@ -204,7 +204,8 @@ function Shell({ conn, onSignOut, onUnauthorized }: { conn: Connection; onSignOu
   useEffect(() => {
     const load = () => void api.pronunciation().then((p) => setSpeechLexicon(p.entries)).catch(() => {});
     load();
-    const t = setInterval(load, 10 * 60_000);
+    // Hourly is plenty: it changes when a word is fixed, and each reconnect reloads the app's data anyway.
+    const t = setInterval(load, 60 * 60_000);
     return () => clearInterval(t);
   }, [api]);
   useEffect(() => {

@@ -1,10 +1,9 @@
 import { spawn } from "node:child_process";
 import { Readable } from "node:stream";
-import { BrainConflictError, type Brain, type Frontmatter, noteTitle } from "@cc/brain";
+import { type Brain, type Frontmatter, noteTitle } from "@cc/brain";
 import type { Storage } from "@cc/storage";
 import { type Lexicon, lessonScript, narrationPieces, parseLexicon, pronounce } from "@cc/voice/lesson";
-import { LESSONS_FOLDER, README_PATH } from "./learning";
-import { skippedChecks } from "./learning-release";
+import { README_PATH } from "./learning";
 
 /**
  * Narrated lessons. A lesson isn't live, so instead of speaking it sentence by sentence on the
@@ -504,21 +503,19 @@ export interface RecorderState {
 }
 
 /**
- * Records lessons in the background: every lesson that is ready and has no recording (newest
- * first), and any Dave asks for again (a new narrator, a fixed pronunciation). One at a time, so
- * the server's own voice still answers Drive mode between sentences.
+ * Records the lessons Dave asks for (a first recording, a new narrator, a fixed pronunciation),
+ * one at a time, so the server's own voice still answers Drive mode between sentences. It doesn't
+ * go looking for lessons to record: that cost half an hour of server CPU and a voice model's
+ * memory every day.
  */
 export class LessonRecorder {
   private readonly queue: string[] = [];
   private current: RecorderState["current"] = null;
   private lastError: RecorderState["lastError"] = null;
   private running = false;
-  private timer: NodeJS.Timeout | null = null;
   private ffmpeg: boolean | null = null;
-  /** Lessons whose recording failed this run, so the sweep doesn't retry them every few minutes. */
-  private readonly failed = new Set<string>();
 
-  constructor(private readonly deps: NarrationDeps & { brain: NarrationDeps["brain"] & { summaries?: (folder: string) => Promise<{ path: string; frontmatter: Frontmatter }[]> } }) {}
+  constructor(private readonly deps: NarrationDeps) {}
 
   state(): RecorderState {
     return { available: this.ffmpeg !== false, reason: this.ffmpeg === false ? "ffmpeg isn't installed on the server" : null, current: this.current, queued: [...this.queue], lastError: this.lastError };
@@ -526,33 +523,8 @@ export class LessonRecorder {
 
   /** Records `path` next (again, if it has a recording). */
   request(path: string): void {
-    this.failed.delete(path);
     if (this.current?.path !== path && !this.queue.includes(path)) this.queue.unshift(path);
     void this.drain();
-  }
-
-  /** Queues every ready lesson without a recording. */
-  async sweep(): Promise<void> {
-    const list = this.deps.brain.summaries ? await this.deps.brain.summaries(LESSONS_FOLDER) : [];
-    const todo = list
-      // Done or skipped lessons aren't worth it; drafts are recorded when the release desk asks (learning-release.ts).
-      .filter((n) => n.frontmatter.status !== "done" && n.frontmatter.status !== "skipped" && n.frontmatter.status !== "draft" && !skippedChecks(n.frontmatter, n.path, new Date()) && !audioOf(n.frontmatter) && !this.failed.has(n.path))
-      .map((n) => n.path)
-      .sort()
-      .reverse();
-    for (const p of todo) if (this.current?.path !== p && !this.queue.includes(p)) this.queue.push(p);
-    await this.drain();
-  }
-
-  start(everyMs = 5 * 60_000): void {
-    this.timer = setInterval(() => void this.sweep().catch((err) => this.deps.log?.(`[learning] sweep: ${(err as Error).message}`)), everyMs);
-    this.timer.unref?.();
-    setTimeout(() => void this.sweep().catch(() => {}), 30_000).unref?.();
-  }
-
-  stop(): void {
-    if (this.timer) clearInterval(this.timer);
-    this.timer = null;
   }
 
   private async drain(): Promise<void> {
@@ -570,11 +542,7 @@ export class LessonRecorder {
         } catch (err) {
           const error = (err as Error).message;
           this.lastError = { path, error };
-          this.failed.add(path);
           this.deps.log?.(`[learning] recording ${path} failed: ${error}`);
-          // A voice still downloading: try again at the next sweep.
-          if ((err as Error).name === "VoiceNotInstalledError" || /not (downloaded|installed)/i.test(error)) this.failed.delete(path);
-          if (err instanceof BrainConflictError) this.failed.delete(path);
         }
       }
     } finally {

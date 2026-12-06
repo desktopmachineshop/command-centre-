@@ -1,10 +1,10 @@
 import { createRequire } from "node:module";
 import { cpus } from "node:os";
-import { Worker } from "node:worker_threads";
 import { MIME } from "../mime";
 import type { Fetch, SynthesisResult, SynthesizeOptions, TextToSpeech } from "../types";
 import { encodeWav } from "../wav";
 import { SPEECH_GATE_SOURCE } from "./gate";
+import { type HostLike, spawnHost, TTS_HOST, type TtsHostMessage } from "./host";
 import { CLEANUP_MODELS, installModel, isInstalled, LOCAL_MODELS, type LocalModel, type LocalModelName, modelPath } from "./models";
 import { DEFAULT_VOICE_ID, findVoice, ttsModelConfig, type VoiceSpec, VOICES } from "./voices";
 
@@ -27,13 +27,8 @@ export interface Sherpa {
   OfflineTts: { createAsync(config: unknown): Promise<SherpaTts> };
 }
 
-/** What the recognition worker needs from a worker thread (a stand-in in tests). */
-export interface WorkerLike {
-  postMessage(message: unknown, transfer?: ArrayBuffer[]): void;
-  on(event: "message", listener: (message: AsrWorkerMessage) => void): unknown;
-  on(event: "error" | "exit", listener: (arg: unknown) => void): unknown;
-  terminate(): Promise<number> | void;
-}
+/** What the recognizer needs from its helper process (a stand-in in tests). */
+export type WorkerLike = HostLike<AsrWorkerMessage>;
 
 export type AsrWorkerMessage =
   | { type: "loaded"; ms: number }
@@ -62,14 +57,19 @@ export interface LocalSpeechOptions {
   idleMs?: number;
   threads?: number;
   fetch?: Fetch;
-  /** For tests: a stand-in for sherpa-onnx-node (the voice). */
+  /**
+   * For tests: a stand-in for sherpa-onnx-node, loading voices in this process. Without it, voices
+   * load in a helper process that exits when idle (./host.ts), so their memory is given back.
+   */
   sherpa?: () => Sherpa;
+  /** For tests: a stand-in for the voice's helper process. */
+  ttsHost?: () => HostLike<TtsHostMessage>;
   /**
    * Neural denoising (GTCRN) before recognition. Off by default: on test recordings it made
    * recognition worse under rustling, while the voice detector alone (always on) didn't.
    */
   denoise?: boolean;
-  /** For tests: a stand-in for the recognition worker thread. */
+  /** For tests: a stand-in for the recognizer's helper process. */
   worker?: (data: { config: unknown }) => WorkerLike;
   log?: (line: string) => void;
 }
@@ -91,11 +91,10 @@ export interface AsrUpdate {
 }
 
 /**
- * The recognizer runs in a worker thread: loading it takes seconds of CPU, and decoding stays
- * off the server's event loop. Plain CommonJS, evaluated as the worker's source.
+ * The recognizer runs in a helper process (./host.ts): loading it takes seconds of CPU, decoding
+ * stays off the server's event loop, and its memory goes back when it exits. Plain CommonJS.
  */
 const ASR_WORKER = `
-const { parentPort, workerData } = require("node:worker_threads");
 ${SPEECH_GATE_SOURCE}
 const started = Date.now();
 let rec;
@@ -192,6 +191,13 @@ export class LocalSpeech {
   private ttsChain: Promise<unknown> = Promise.resolve();
   private readonly idle: Partial<Record<LocalModelName, ReturnType<typeof setTimeout>>> = {};
   private sherpaModule: Sherpa | null = null;
+  /** The voice's helper process, while any voice is loaded (not used with `options.sherpa`). */
+  private host: {
+    w: HostLike<TtsHostMessage>;
+    nextId: number;
+    pending: Map<number, { resolve: (a: { samples: Float32Array; sampleRate: number }) => void; reject: (e: Error) => void }>;
+    loads: Map<string, { resolve: (sampleRate: number) => void; reject: (e: Error) => void }>;
+  } | null = null;
   private installing: Promise<void> | null = null;
   /** The default voice (used when a request names none, or one that isn't downloaded yet). */
   readonly defaultVoice: VoiceSpec;
@@ -399,7 +405,7 @@ export class LocalSpeech {
     };
     const w: WorkerLike =
       this.options.worker?.({ config }) ??
-      (new Worker(ASR_WORKER, { eval: true, workerData: { config, cleanup: this.cleanupPaths(), sherpa: createRequire(import.meta.url).resolve("sherpa-onnx-node") } }) as unknown as WorkerLike);
+      spawnHost<AsrWorkerMessage>(ASR_WORKER, { config, cleanup: this.cleanupPaths(), sherpa: sherpaPath() });
     let ready!: () => void;
     let failed!: (e: Error) => void;
     const loaded = new Promise<void>((res, rej) => {
@@ -456,20 +462,102 @@ export class LocalSpeech {
       return hit;
     }
     const started = Date.now();
-    const tts = this.sherpa()
-      .OfflineTts.createAsync({
-        model: { ...ttsModelConfig(voice, this.options.root), numThreads: Math.min(4, this.threads()) },
-        maxNumSentences: 1,
-      })
-      .then((t) => {
-        this.log(`voice ${key} loaded in ${Date.now() - started} ms (${rssMb()} MB resident)`);
-        return t;
-      });
-    tts.catch(() => this.loaded.delete(key));
+    const config = {
+      model: { ...ttsModelConfig(voice, this.options.root), numThreads: Math.min(4, this.threads()) },
+      maxNumSentences: 1,
+    };
+    const tts = this.options.sherpa
+      ? this.sherpa()
+          .OfflineTts.createAsync(config)
+          .then((t) => {
+            this.log(`voice ${key} loaded in ${Date.now() - started} ms (${rssMb()} MB resident)`);
+            return t;
+          })
+      : this.remoteVoice(key, config);
+    tts.catch(() => {
+      if (this.loaded.get(key) === tts) this.loaded.delete(key);
+    });
     this.loaded.set(key, tts);
     // Keep memory bounded: drop the least recently used voice beyond the limit.
-    while (this.loaded.size > (this.options.maxLoadedVoices ?? 2)) this.loaded.delete(this.loaded.keys().next().value!);
+    while (this.loaded.size > (this.options.maxLoadedVoices ?? 2)) {
+      const oldest = this.loaded.keys().next().value!;
+      this.loaded.delete(oldest);
+      this.host?.w.postMessage({ type: "drop", key: oldest });
+    }
     return tts;
+  }
+
+  /** Loads a voice in the helper process; the result speaks through it. */
+  private remoteVoice(key: string, config: unknown): Promise<SherpaTts> {
+    const h = this.ttsHost();
+    return new Promise<SherpaTts>((resolve, reject) => {
+      h.loads.set(key, {
+        resolve: (sampleRate) =>
+          resolve({
+            sampleRate,
+            generateAsync: (req) => {
+              if (this.host !== h) return Promise.reject(new Error("the voice process restarted"));
+              const id = h.nextId++;
+              return new Promise((res, rej) => {
+                h.pending.set(id, { resolve: res, reject: rej });
+                h.w.postMessage({ type: "generate", id, key, text: req.text, sid: req.sid, speed: req.speed });
+              });
+            },
+          }),
+        reject,
+      });
+      h.w.postMessage({ type: "load", key, config });
+    });
+  }
+
+  private ttsHost() {
+    if (this.host) return this.host;
+    const w = this.options.ttsHost?.() ?? spawnHost<TtsHostMessage>(TTS_HOST, { sherpa: sherpaPath() });
+    const h: NonNullable<LocalSpeech["host"]> = { w, nextId: 1, pending: new Map(), loads: new Map() };
+    w.on("message", (m: TtsHostMessage) => {
+      if (m.type === "loaded") {
+        this.log(`voice ${m.key} loaded in ${m.ms} ms (${m.rss} MB in the voice process; server ${rssMb()} MB)`);
+        h.loads.get(m.key)?.resolve(m.sampleRate);
+        h.loads.delete(m.key);
+      } else if (m.type === "failed") {
+        this.log(`voice ${m.key} failed to load: ${m.message}`);
+        h.loads.get(m.key)?.reject(new Error(m.message));
+        h.loads.delete(m.key);
+      } else if (m.type === "audio") {
+        h.pending.get(m.id)?.resolve({ samples: m.samples, sampleRate: m.sampleRate });
+        h.pending.delete(m.id);
+      } else if (m.type === "error") {
+        h.pending.get(m.id)?.reject(new Error(m.message));
+        h.pending.delete(m.id);
+      }
+    });
+    const gone = (why: string) => {
+      const err = new Error(why);
+      for (const p of h.pending.values()) p.reject(err);
+      for (const l of h.loads.values()) l.reject(err);
+      h.pending.clear();
+      h.loads.clear();
+      if (this.host !== h) return;
+      this.host = null;
+      // Its voices went with it: the next request loads them again in a new process.
+      this.loaded.clear();
+    };
+    w.on("error", (err) => {
+      this.log(`voice process failed: ${(err as Error)?.message ?? err}`);
+      gone("the voice process failed");
+      void w.terminate();
+    });
+    w.on("exit", () => gone("the voice process stopped"));
+    this.host = h;
+    return h;
+  }
+
+  /** Ends the voice's helper process, handing its memory back. */
+  private stopHost() {
+    const h = this.host;
+    if (!h) return;
+    this.host = null;
+    void h.w.terminate();
   }
 
   private sherpa(): Sherpa {
@@ -488,7 +576,10 @@ export class LocalSpeech {
       if (name === "asr") {
         if (this.streams.size) return this.touch("asr");
         if (this.worker) this.dropWorker(this.worker);
-      } else this.loaded.clear();
+      } else {
+        this.loaded.clear();
+        this.stopHost();
+      }
       this.log(`${name === "asr" ? "recognizer" : "voice"} unloaded after idling`);
     }, this.options.idleMs ?? 10 * 60_000);
     t.unref?.();
@@ -498,6 +589,11 @@ export class LocalSpeech {
   private log(line: string) {
     (this.options.log ?? ((l) => console.log(`[voice] ${l}`)))(line);
   }
+}
+
+/** Where sherpa-onnx-node is, for the helper processes to load. */
+function sherpaPath() {
+  return createRequire(import.meta.url).resolve("sherpa-onnx-node");
 }
 
 function rssMb() {

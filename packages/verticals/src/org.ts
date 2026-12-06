@@ -39,7 +39,7 @@ export const chiefOfStaff = defineOrgRoot({
   id: "chief-of-staff",
   title: "Assistant",
   mission:
-    "The one Dave talks to, for Desktop Machine Shop, 3dpandme, OpenV, OpenD, the Command Centre and his own life admin: takes his chats and voice requests and everything that comes in (email, Odoo, social), does the work itself with every business's tools, and hands only specialist work (code changes, videos, blog posts) to the specialists. Writes the morning brief, and coaches him with a daily 30-minute lesson.",
+    "The one Dave talks to, for Desktop Machine Shop, 3dpandme, OpenV, OpenD, the Command Centre and his own life admin: takes his chats and voice requests and everything that comes in (email, Odoo, social), does the work itself with every business's tools, and hands only specialist work (code changes, videos, blog posts) to the specialists. Writes the morning brief, and coaches him with a 30-minute lesson whenever he asks for one.",
   homeVertical: "personal",
   aliases: ["assistant", "cos", "chief", "chief-of-staff"],
   skills: ["brain-notes", "personal-assistant", "career-coach"],
@@ -49,10 +49,12 @@ export const chiefOfStaff = defineOrgRoot({
     // On by default. It fires at 07:00, the end of the default quiet hours (22:00-07:00), so its
     // "briefing" notify (auto-with-digest in personal) pushes straight away. To turn it off, set enabled: false.
     { id: "morning-brief", cron: "0 7 * * 1-5", timezone: "Europe/London", prompt: MORNING_BRIEF, enabled: true },
-    // Every day (weekends too), before the brief, so the lesson is ready for the drive in. Writes only to the brain.
-    { id: DAILY_LESSON_ID, cron: "40 5 * * *", timezone: "Europe/London", prompt: DAILY_LESSON, enabled: true },
+    // Off: lessons are written when Dave asks (Learning → Next lesson), not every morning, so the
+    // server isn't writing, checking and recording one each day whether or not he listens. Turn it
+    // back on from the Businesses page. Writes only to the brain.
+    { id: DAILY_LESSON_ID, cron: "40 5 * * *", timezone: "Europe/London", prompt: DAILY_LESSON, enabled: false },
   ],
-  kpis: ["Morning brief sent by 07:15 on weekdays", "A 30-minute lesson ready in Learning by 07:00 every day", "No approval waits more than 24 hours unflagged", "Escalations answered the same day"],
+  kpis: ["Morning brief sent by 07:15 on weekdays", "A lesson ready in Learning soon after Dave asks for one", "No approval waits more than 24 hours unflagged", "Escalations answered the same day"],
   autonomyNotes:
     "Proposes whatever the work needs, in the business it is for; that business's policy decides whether it runs or waits for Dave. Anything customer-facing, financial or published, and every decision a business's how-we-work note reserves for Dave, waits for his approval.",
 });

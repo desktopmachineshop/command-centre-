@@ -55,6 +55,24 @@ first, and the test is skipped when Chromium is missing.
 6. Keep **one replica**. Live updates, run tokens and sign-in rate limits are held in memory in Phase 0.
 7. **Open the URL and create your account** (first-run setup, below).
 
+### Keeping the Railway bill down
+
+Railway bills memory and CPU by the minute, and the server runs all the time (mail, reminders and
+schedules need it), so what it holds while idle is most of the bill. Its idle footprint should be a
+few hundred MB:
+
+- **The self-hosted voices run in their own process** (`packages/voice/src/local/host.ts`), which
+  exits ten minutes after the last sentence. A voice model loaded in the server's own process never
+  gave its memory back (it climbed from 0.6 to 2 GB over four days), so don't load models there.
+- **Lessons are written and recorded on demand.** The daily 05:40 lesson schedule is off (turn it
+  back on from Businesses), and the server records a lesson only when you choose
+  **Record now**. Otherwise the device you're on reads it.
+- **The task queue sleeps between tasks.** pg-boss is woken by Postgres LISTEN/NOTIFY when a task
+  is queued and otherwise polls every 30 seconds.
+- `MALLOC_ARENA_MAX=2` (in the `Dockerfile`) keeps freed memory from lingering as fragmentation.
+- Set a memory limit on the service (Settings → Resource limits; 2 GB is plenty) as a safety cap.
+- To see where it goes: the service's Metrics tab, and the `[voice] … MB` lines in the logs.
+
 ## Authentication
 
 You sign in to the app with your **email and password** (plus an optional authenticator code).

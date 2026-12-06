@@ -1194,14 +1194,17 @@ export function createServer(config: Config, overrides: Overrides = {}) {
     mediaUrl: (id) => `/media/${id}`,
     log: (line) => console.log(line),
   });
-  // Drafts are checked, recorded, proofed and only then released (./learning-release.ts).
+  // Drafts are checked and then released (./learning-release.ts). The server no longer records
+  // them on its own: narration is the heaviest thing it did (a voice model, the recogniser and
+  // ffmpeg for half an hour a day), so lessons are recorded only when Dave asks
+  // (POST /learning/record) and are otherwise read by the device's own voice.
   const lessonPrep = new PrepStore(pool);
   const releaseDesk = new ReleaseDesk({
     brain,
     store: lessonPrep,
     pipeline,
     taskStatus: async (id) => (await store.getTask(id))?.status ?? null,
-    recorder: lessonRecorder,
+    recorder: null,
     keepImage: imageKeeper(storage, (id) => `/media/${id}`),
     log: (line) => console.log(line),
   });
@@ -1225,7 +1228,7 @@ export function createServer(config: Config, overrides: Overrides = {}) {
         const clientId = c.pa.googleAccounts[0]?.credentials.clientId;
         return { accounts, pickerApiKey: c.pa.googlePickerApiKey ?? null, appId: clientId ? (/^(\d+)-/.exec(clientId)?.[1] ?? null) : null };
       },
-    }, integrations, claudeSetup, codexSetup, agentModels: new AgentModelCatalog(() => agentConfig, overrides.integrationsFetch), org, desktop: desktopDeps, chatFiles, help: config.help, linkPreviews: new LinkPreviews(overrides.researchFetch), davinci, cards, learning: { timeZone: config.timezone, narration: learningNarration, progress: new LessonProgress(pool), listening, prep: lessonPrep } }));
+    }, integrations, claudeSetup, codexSetup, agentModels: new AgentModelCatalog(() => agentConfig, overrides.integrationsFetch), org, desktop: desktopDeps, chatFiles, help: config.help, linkPreviews: new LinkPreviews(overrides.researchFetch), davinci, cards, learning: { timeZone: config.timezone, noteActivity: () => writeActivityNote(brain, pool, new Date(), config.timezone), narration: learningNarration, progress: new LessonProgress(pool), listening, prep: lessonPrep } }));
   app.route(
     "/mcp",
     mcpRoutes({
@@ -1377,7 +1380,6 @@ export function createServer(config: Config, overrides: Overrides = {}) {
       await seedCompetitorRegistries(brain, pool, verticals); // each business's empty competitor registry (./competitors.ts)
       await seedLearning(brain, pool); // learning: the README and starter topic map (./learning.ts)
       if (process.env.NODE_ENV !== "test") {
-        lessonRecorder.start(); // learning: records new lessons in the background
         releaseDesk.start(); // learning: takes drafts through the checks to release
       }
       if (process.env.NODE_ENV !== "test") answeredElsewhere.start(); // email: withdraw suggested replies Dave already sent himself
@@ -1462,7 +1464,6 @@ export function createServer(config: Config, overrides: Overrides = {}) {
       for (const c of crons) c.stop();
       for (const c of scheduleCrons) c.stop();
       for (const c of notificationCrons) c.stop();
-      lessonRecorder.stop();
       releaseDesk.stop();
       answeredElsewhere.stop();
       stopHeartbeat();
