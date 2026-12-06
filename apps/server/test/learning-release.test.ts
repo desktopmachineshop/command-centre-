@@ -73,6 +73,14 @@ describe("the release check (pure)", () => {
     expect(r.problems.some((p) => p.includes("chatbot") && p.includes("dive in"))).toBe(true);
   });
 
+  it("catches the same explanation given at every mention", () => {
+    const r = reviewLesson(lecture({ intro: `${para("network", 12)} The Wevolver, like revolver with a W, guide says so. Later the Wevolver, like revolver with a W, guide adds more. A PLC (programmable logic controller) runs it, and another PLC (programmable logic controller) watches.` }), research());
+    const p = r.problems.find((x) => x.includes("more than once"));
+    expect(p).toContain("like revolver with a w");
+    expect(p).toContain("programmable logic controller");
+    expect(reviewLesson(lecture({ intro: `${para("network", 12)} A PLC (programmable logic controller) runs it, and another PLC watches.` }), research()).problems).toEqual([]);
+  });
+
   it("doesn't mistake engineering for research talk", () => {
     const r = reviewLesson(lecture({ intro: `${para("network", 12)} The controller couldn't access the bus until the header alone had passed, and the register cannot be read while it is busy.` }), research());
     expect(r.problems).toEqual([]);

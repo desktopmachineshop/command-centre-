@@ -41,7 +41,9 @@ out). Terms with capitals match exactly; all-lower-case ones match any case. Sta
 are read the way engineers say them ("IEC 61131-3" as "sixty-one one thirty-one, part 3") without
 an entry. Accent and letter names are the voice's own. This list is used for everything the app says
 aloud, lessons and Converse alike. Only names, acronyms and jargon the voice gets wrong: never an
-ordinary dictionary word ("agent" is fine as it is), and not a name it already says well ("Beckhoff"). The coach adds new
+ordinary dictionary word ("agent" is fine as it is), and not a name it already says well ("Beckhoff").
+Only the respelling, no explanation: a line replaces the word at every mention, so an aside
+("…, like revolver with a W") is said at the first mention only and belongs in the lesson. The coach adds new
 terms as it writes lessons. "To check" lists what the narrator's listen-back flagged: fix the
 spelling here (or move it up) and the next recording uses it. "Heard fine" lists words the
 listen-back flagged that the voice says perfectly well (the recogniser misheard them): they

@@ -60,17 +60,38 @@ export function parseLexicon(body: string): Lexicon {
 const escape = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 
 /**
+ * An entry's respelling and, apart from it, any explanation it carries ("wee-volver, like revolver
+ * with a W", "sill (safety integrity level)"): the explanation is said the first time only. Commas
+ * on their own are pauses ("E L nineteen eighteen, twenty-two hundred"), not explanations. Pure.
+ */
+export function splitGloss(say: string): { say: string; gloss?: string } {
+  const m =
+    /^(.*?\S)\s*([,;:\u2013\u2014]|\s-)\s*((?:like|as in|as|rhymes with|short for|stands for|meaning|which|that is|i\.e\.|e\.g\.)\b.*)$/i.exec(say) ??
+    /^(.*?\S)\s*\(([^)]*)\)\s*$/.exec(say);
+  if (!m) return { say };
+  const gloss = (m.length === 4 ? m[3] : m[2])!.trim();
+  return gloss ? { say: m[1]!.trim(), gloss } : { say };
+}
+
+/**
  * Says each lexicon term its way, whole words only (a plural "s" kept), longest terms first so
  * "TwinCAT 3" wins over "TwinCAT". A term with a capital matches its case exactly; an all
- * lower-case term matches any case. Pure.
+ * lower-case term matches any case. An entry's explanation ("…, like revolver with a W") is said
+ * only at the term's first mention: `said` remembers the terms already explained, so a whole lesson
+ * passes one set through every paragraph. Pure apart from `said`.
  */
-export function applyLexicon(text: string, lexicon: Lexicon | undefined): string {
+export function applyLexicon(text: string, lexicon: Lexicon | undefined, said: Set<string> = new Set()): string {
   if (!lexicon?.size) return text;
   let out = text;
   for (const term of [...lexicon.keys()].sort((a, b) => b.length - a.length)) {
-    const say = lexicon.get(term)!;
+    const { say, gloss } = splitGloss(lexicon.get(term)!);
     const flags = /[A-Z]/.test(term) ? "g" : "gi";
-    out = out.replace(new RegExp(`(?<![\\w-])${escape(term)}(s?)(?![\\w-])`, flags), (_m, s: string) => `${say}${s}`);
+    out = out.replace(new RegExp(`(?<![\\w-])${escape(term)}(s?)(?![\\w-])`, flags), (m: string, s: string, at: number, all: string) => {
+      if (!gloss || said.has(term)) return `${say}${s}`;
+      said.add(term);
+      // A comma closes the aside unless the sentence already pauses or ends there.
+      return `${say}${s}, ${gloss}${/^\s*(?:[,.;:!?)\u2013\u2014]|$)/.test(all.slice(at + m.length)) ? "" : ","}`;
+    });
   }
   return out;
 }
@@ -201,8 +222,8 @@ export function spokenDates(text: string): string {
  * Accent and letter names ("zed" or "zee") are the voice's own. Used for lessons, Converse replies
  * and anything else read aloud. Pure.
  */
-export function pronounce(text: string, lexicon?: Lexicon): string {
-  return spokenYears(spokenDates(standardNumbers(applyLexicon(text, lexicon))));
+export function pronounce(text: string, lexicon?: Lexicon, said?: Set<string>): string {
+  return spokenYears(spokenDates(standardNumbers(applyLexicon(text, lexicon, said))));
 }
 
 /**
@@ -218,6 +239,8 @@ export function lessonScript(body: string, title?: string, lexicon?: Lexicon): S
   const sections: Script["sections"] = [];
   const parts: Part[] = [];
   const blocks: Block[] = [];
+  /** Terms whose explanation has been said: only their first mention in the lesson carries it. */
+  const said = new Set<string>();
   let skip = false;
   let para: string[] = [];
   /** One block of the text; spoken (a part) when it has words to say outside a reading-only section. */
@@ -226,7 +249,7 @@ export function lessonScript(body: string, title?: string, lexicon?: Lexicon): S
     if (!src.trim()) return;
     let part: number | null = null;
     if (say && !skip) {
-      const text = speakable(pronounce(say.join("\n"), lexicon), { maxChars: 6000 });
+      const text = speakable(pronounce(say.join("\n"), lexicon, said), { maxChars: 6000 });
       if (text) {
         if (sections.length === 0) sections.push({ title: title ?? "Introduction", first: parts.length });
         part = parts.length;
