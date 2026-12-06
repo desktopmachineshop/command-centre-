@@ -189,6 +189,8 @@ export class LocalSpeech {
   private readonly voiceInstalls = new Map<string, Promise<void>>();
   private readonly voiceFailures = new Map<string, string>();
   private ttsChain: Promise<unknown> = Promise.resolve();
+  /** Voice requests under way: the voice process isn't ended for idling meanwhile. */
+  private ttsBusy = 0;
   private readonly idle: Partial<Record<LocalModelName, ReturnType<typeof setTimeout>>> = {};
   private sherpaModule: Sherpa | null = null;
   /** The voice's helper process, while any voice is loaded (not used with `options.sherpa`). */
@@ -373,11 +375,17 @@ export class LocalSpeech {
     const voice = spec;
     const speed = Math.min(1.3, Math.max(0.7, opts.speed ?? this.options.speed ?? 1));
     const run = this.ttsChain.then(async () => {
-      const tts = await this.loadVoice(voice);
-      this.touch("tts");
-      const audio = await tts.generateAsync({ text, sid: voice.speaker ?? 0, speed });
-      this.touch("tts");
-      return { ...audio, voice: voice.id };
+      // Busy: the idle timer waits (a load or a long sentence can outlast it).
+      this.ttsBusy++;
+      try {
+        const tts = await this.loadVoice(voice);
+        this.touch("tts");
+        const audio = await tts.generateAsync({ text, sid: voice.speaker ?? 0, speed });
+        return { ...audio, voice: voice.id };
+      } finally {
+        this.ttsBusy--;
+        this.touch("tts");
+      }
     });
     this.ttsChain = run.catch(() => {});
     return run;
@@ -577,6 +585,7 @@ export class LocalSpeech {
         if (this.streams.size) return this.touch("asr");
         if (this.worker) this.dropWorker(this.worker);
       } else {
+        if (this.ttsBusy) return this.touch("tts");
         this.loaded.clear();
         this.stopHost();
       }

@@ -158,9 +158,10 @@ describe("LocalSpeech", () => {
 
 describe("the voice's helper process", () => {
   /** A stand-in voice process: answers load and generate like ./host.ts's TTS_HOST does. */
-  function fakeHost(log: string[]) {
+  /** A voice process the test plays; `delayMs`: how long it takes to answer (a slow load or sentence). */
+  function fakeHost(log: string[], delayMs = 0) {
     const listeners: Record<string, ((m: unknown) => void)[]> = {};
-    const emit = (event: string, m?: unknown) => setTimeout(() => (listeners[event] ?? []).forEach((f) => f(m)), 0);
+    const emit = (event: string, m?: unknown) => setTimeout(() => (listeners[event] ?? []).forEach((f) => f(m)), event === "exit" ? 0 : delayMs);
     return () => ({
       postMessage: (m: { type: string; key?: string; id?: number; text?: string }) => {
         log.push(m.type === "generate" ? `generate ${m.text}` : `${m.type} ${m.key}`);
@@ -191,6 +192,17 @@ describe("the voice's helper process", () => {
     // The next request starts a new process and loads the voice again.
     await speech.synthesize("Back.");
     expect(log.slice(-2)).toEqual([`load ${LOCAL_MODELS.tts.dir}`, "generate Back."]);
+  });
+
+  it("doesn't end the process for idling while a load or a sentence takes longer than the idle time", async () => {
+    const log: string[] = [];
+    const speech = new LocalSpeech({ root: installedRoot(), engine: "kokoro", voice: "bm_george", idleMs: 20, ttsHost: fakeHost(log, 60), log: () => {} });
+    const out = await speech.synthesize("Slow.");
+    expect(out.samples.length).toBe(4);
+    expect(log).toEqual([`load ${LOCAL_MODELS.tts.dir}`, "generate Slow."]);
+    // Once it's done, idling ends it as before.
+    await new Promise((r) => setTimeout(r, 60));
+    expect(log.at(-1)).toBe("terminate");
   });
 
   it("carries audio across a real child process", async () => {
