@@ -284,6 +284,23 @@ export interface Review {
 }
 
 /**
+ * Explanations said more than once in the spoken text: the same aside in brackets ("(programmable
+ * logic controller)") or the same "like …" / "short for …" / "which stands for …" gloss. Once is
+ * useful; every mention is not. Pure.
+ */
+export function repeatedGlosses(spoken: string): string[] {
+  const seen = new Map<string, number>();
+  const asides = /\(([^()]{3,80})\)|,\s*((?:like|as in|rhymes with|short for|which stands for|stands for)\s[^,.;:!?]{3,80})/gi;
+  for (const m of spoken.matchAll(asides)) {
+    const g = (m[1] ?? m[2])!.trim();
+    if (/^\d|^(e\.g\.|i\.e\.|see )/i.test(g) || !/[a-z]{3}/i.test(g)) continue; // figures, years, cross-references
+    const key = g.toLowerCase().replace(/\s+/g, " ");
+    seen.set(key, (seen.get(key) ?? 0) + 1);
+  }
+  return [...seen].filter(([, n]) => n > 1).map(([g]) => g);
+}
+
+/**
  * Reads a draft against the house rules. `research` is the lesson's research note (its
  * `research:` frontmatter), or null if it has none. Pure.
  */
@@ -338,6 +355,8 @@ export function reviewLesson(note: { frontmatter: Frontmatter; body: string }, r
     const q = quote(re);
     if (q) problems.push(`It sounds like a chatbot, not a lecturer: ${q}. Rewrite it in the lecturer's voice (see the skill).`);
   }
+  const glosses = repeatedGlosses(spoken);
+  if (glosses.length) problems.push(`It explains the same term more than once: ${glosses.map((g) => `"${g}"`).join(", ")}. Explain an acronym, name or unusual word (what it stands for, how it sounds) the first time only, then just use it.`);
   if (EMOJI.test(text)) problems.push("It has emoji: a lecture has none.");
   const bangs = (spoken.match(/!/g) ?? []).length;
   if (bangs > 2) problems.push(`It has ${bangs} exclamation marks: a lecturer's enthusiasm is in the material, not the punctuation. Keep two at most.`);
@@ -491,7 +510,7 @@ export function proofPrompt(path: string, title: string, flagged: Prep["flagged"
       .filter((f) => f.terms?.length)
       .slice(0, 25)
       .map((f) => `- "${f.text}" → heard "${f.heard}" (terms: ${f.terms!.join(", ")})`),
-    `For each marked term, in "${PRONUNCIATION_PATH}": if a voice would say it wrong (a product or company name, an acronym, jargon, a unit), add or improve its line under "## Say it like this" (\`- Term: how to say it\`); otherwise list it under "## Heard fine" as \`- word\`. Never respell an ordinary dictionary word: the voice already says them its own way, and the recogniser mishearing one isn't the voice's fault. Take what you've dealt with out of "## To check". Write the note once. Don't change the lesson: it is recorded again from the same text.`,
+    `For each marked term, in "${PRONUNCIATION_PATH}": if a voice would say it wrong (a product or company name, an acronym, jargon, a unit), add or improve its line under "## Say it like this" (\`- Term: how to say it\`); otherwise list it under "## Heard fine" as \`- word\`. A line is the respelling only, never an explanation ("Wevolver: wee-volver", not "…, like revolver with a W"): it replaces the word at every mention. Never respell an ordinary dictionary word: the voice already says them its own way, and the recogniser mishearing one isn't the voice's fault. Take what you've dealt with out of "## To check". Write the note once. Don't change the lesson: it is recorded again from the same text.`,
     "Don't propose any action. Reply in one line: the terms you added.",
   ].join("\n");
 }

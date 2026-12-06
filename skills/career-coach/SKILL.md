@@ -213,6 +213,9 @@ American spellings right itself, but write it British in the first place.
 - Full spoken sentences, short paragraphs (two to five sentences), clear signposts ("There are
   three reasons. The first …"), and a one-sentence recap at the end of each section.
 - Spell out symbols and units the first time ("ten micrometres", "EtherCAT, the fieldbus").
+- **Explain a term once.** Say what an acronym stands for, or how an odd name sounds ("Wevolver,
+  rhymes with revolver"), at its first mention only; after that just use the word. Dave finds a
+  gloss repeated at every mention grating, and the release check sends it back.
 - Never "as you can see" or "in the figure above": a listener can't. Say what matters in the
   text and let the figure show it; the caption (below) is read in the figure's place.
 
@@ -330,6 +333,10 @@ list is only for what isn't in a dictionary. Your part:
   under "Say it like this": the term exactly as written in the lesson, then a respelling that
   sounds right ("EtherCAT: Ether-cat", "INCOSE: In-coze", "Nm: newton metres"). Spell an acronym
   said letter by letter with spaces ("OPC: O P C"); leave out ones said as a word (NASA, RAM).
+- **A line is the respelling and nothing else**: "Wevolver: wee-volver", never "Wevolver:
+  wee-volver, like revolver with a W". The line replaces the word at every mention, everywhere
+  the app speaks, so an explanation in it gets said over and over. (The voice now says such an
+  aside at the first mention only, but the right place for it is the lesson's own text, once.)
 - **Never respell an ordinary dictionary word** ("agent", "schedule", "aluminium", "data"),
   even one the listen-back flagged: the voice says it right, a respelling ("agent: eye-gent")
   makes it wrong. Don't

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { applyLexicon, estimateMarks, lessonScript, narrationPieces, partAt, PAUSES, parseLexicon, pronounce, spokenDates, spokenYears, standardNumbers, yearWords } from "../src/lesson";
+import { applyLexicon, splitGloss, estimateMarks, lessonScript, narrationPieces, partAt, PAUSES, parseLexicon, pronounce, spokenDates, spokenYears, standardNumbers, yearWords } from "../src/lesson";
 
 describe("lessons as speech", () => {
   it("reads the pronunciation note, skipping what's still to check", () => {
@@ -23,6 +23,20 @@ describe("lessons as speech", () => {
     );
     expect(applyLexicon("MM and mm", new Map([["mm", "millimetres"]]))).toBe("millimetres and millimetres");
     expect(applyLexicon("a plc", new Map([["PLC", "P L C"]]))).toBe("a plc");
+  });
+
+  it("says an entry's explanation at the first mention only, across a whole lesson", () => {
+    expect(splitGloss("wee-volver, like revolver with a W")).toEqual({ say: "wee-volver", gloss: "like revolver with a W" });
+    expect(splitGloss("sill (safety integrity level)")).toEqual({ say: "sill", gloss: "safety integrity level" });
+    expect(splitGloss("E L nineteen eighteen, twenty-two hundred")).toEqual({ say: "E L nineteen eighteen, twenty-two hundred" });
+    const lex = new Map([["Wevolver", "wee-volver, like revolver with a W"]]);
+    expect(applyLexicon("The Wevolver guide says so. Wevolver again, and Wevolver.", lex)).toBe(
+      "The wee-volver, like revolver with a W, guide says so. wee-volver again, and wee-volver.",
+    );
+    const script = lessonScript("## One\n\nThe Wevolver guide.\n\n## Two\n\nWevolver again.\n", "T", lex);
+    const spoken = script.parts.map((p) => p.text).join(" ");
+    expect(spoken.match(/revolver with a W/g)).toHaveLength(1);
+    expect(spoken).toContain("wee-volver again");
   });
 
   it("reads standards' numbers the way engineers say them", () => {
