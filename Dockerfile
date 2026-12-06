@@ -53,7 +53,10 @@ COPY docs/topics ./docs/topics
 COPY docs/maps ./docs/maps
 COPY docs/help-contexts.yaml docs/*.md ./docs/
 
+# MALLOC_ARENA_MAX: fewer glibc malloc arenas, so freed memory is handed back instead of
+# lingering as fragmentation (Railway bills resident memory by the minute).
 ENV NODE_ENV=production \
+    MALLOC_ARENA_MAX=2 \
     PORT=8080 \
     DATA_DIR=/data \
     SKILLS_DIR=/app/skills \

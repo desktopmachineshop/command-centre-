@@ -213,10 +213,10 @@ describe("learning (pure)", () => {
     expect(todaysLesson([], "2026-11-22")).toBeNull();
   });
 
-  it("gives the assistant the coach skill, a daily lesson before the brief, and a learning line in the brief", () => {
+  it("gives the assistant the coach skill, a daily lesson schedule that is off (lessons are on demand), and a learning line in the brief", () => {
     expect(chiefOfStaff.skills).toContain("career-coach");
     const daily = chiefOfStaff.schedules.find((s) => s.id === "daily-lesson")!;
-    expect(daily).toMatchObject({ cron: "40 5 * * *", timezone: "Europe/London", enabled: true });
+    expect(daily).toMatchObject({ cron: "40 5 * * *", timezone: "Europe/London", enabled: false });
     expect(daily.prompt).toContain("career-coach");
     expect(daily.prompt).toContain("do not use the mail tools");
     expect(chiefOfStaff.schedules.find((s) => s.id === "morning-brief")!.prompt).toContain("learning line");

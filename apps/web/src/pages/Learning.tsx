@@ -81,18 +81,50 @@ function TrackChip({ track, tracks }: { track: string; tracks: LearningTrack[] }
 
 function TodayCard({ api, view, onChange }: { api: Api; view: LearningView; onChange: () => void }) {
   const l = view.todays;
+  const [asking, setAsking] = useState<"busy" | { taskId: string | null } | null>(null);
+  const [askErr, setAskErr] = useState<string | null>(null);
   if (!l) {
     const next = view.suggestions.requested[0] ?? view.suggestions.fromWork?.[0] ?? view.suggestions.upNext[0];
     const coming = view.preparing?.[0];
+    // Lessons are written when asked for, not every morning (the server's cheaper that way).
+    const writeNext = async () => {
+      if (!next) return;
+      setAskErr(null);
+      setAsking("busy");
+      try {
+        setAsking(await api.requestLesson(next.title, next.track));
+        onChange();
+      } catch (e) {
+        setAsking(null);
+        setAskErr((e as Error).message);
+      }
+    };
     return (
       <article className="card learning-today">
         <p className="muted small">Today's lesson</p>
         <h3>{coming ? coming.title : "No lesson ready yet"}</h3>
         <p className="small">
           {coming
-            ? `Being prepared: ${coming.label.toLowerCase()}. It appears here once it has been checked and recorded.`
-            : `The coach writes one every morning at 05:40.${next ? ` Next up: ${next.title}.` : ""} Pick a topic below to have one written now.`}
+            ? `Being prepared: ${coming.label.toLowerCase()}. It appears here once it has been checked.`
+            : asking && asking !== "busy"
+              ? "The coach is writing it now (a few minutes). It appears here once it has been checked."
+              : next
+                ? `Next up: ${next.title}. The coach writes it when you ask, or pick another topic below.`
+                : "Pick a topic below and the coach writes a lesson on it now."}
         </p>
+        {!coming && next && !(asking && asking !== "busy") && (
+          <p>
+            <button onClick={() => void writeNext()} disabled={asking === "busy"}>
+              {asking === "busy" ? "Asking…" : "Write the next lesson"}
+            </button>
+          </p>
+        )}
+        {asking && asking !== "busy" && asking.taskId && (
+          <p className="small">
+            <a href={`#/task/${asking.taskId}`}>Follow the coach's progress</a>
+          </p>
+        )}
+        {askErr && <p className="error small">{askErr}</p>}
       </article>
     );
   }
@@ -128,7 +160,7 @@ function Preparing({ items, tracks }: { items: PreparingLesson[]; tracks: Learni
   return (
     <article className="card preparing" aria-label="Being prepared">
       <h3>Being prepared</h3>
-      <p className="muted small">Each lesson is checked, recorded and listened back to before it appears. Words that sound wrong are fixed and recorded again.</p>
+      <p className="muted small">Each lesson is checked before it appears; anything that needs fixing goes back to the coach.</p>
       <ul className="list">
         {items.map((p) => (
           <li key={p.path} className="item static">
@@ -155,9 +187,8 @@ function Preparing({ items, tracks }: { items: PreparingLesson[]; tracks: Learni
   );
 }
 const PREP_STEPS: { label: string; stages: PreparingLesson["stage"][] }[] = [
-  { label: "Checked", stages: ["review", "revising"] },
-  { label: "Recorded", stages: ["recording"] },
-  { label: "Pronunciation", stages: ["proofing"] },
+  // Lessons aren't recorded on the way through any more ("recording" and "proofing" only for one already under way).
+  { label: "Checked", stages: ["review", "revising", "recording", "proofing"] },
   { label: "Released", stages: ["released"] },
 ];
 
@@ -732,7 +763,7 @@ function LessonView({
               : waiting
                 ? "Waiting to be recorded. Until then, the live voice reads it."
                 : narration?.available
-                  ? "Not recorded yet. The live voice reads it meanwhile."
+                  ? "Read by this device's voice. Record now has the server make a recording (it takes a few minutes)."
                   : null
           }
           record={narration?.available && !recording && !waiting ? record : null}

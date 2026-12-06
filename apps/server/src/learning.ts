@@ -660,8 +660,9 @@ export async function loadActivity(pool: Pick<Pool, "query">, day: string, timeZ
 }
 
 /**
- * Writes learning/activity/<day>.md for the day before `now`, once; called as the daily lesson
- * fires, so the coach can mine it. A day with nothing in it writes nothing.
+ * Writes learning/activity/<day>.md for the day before `now`, once; called when a lesson is asked
+ * for (and as the daily lesson fires, if it's on), so the coach can mine it for "From your work".
+ * A day with nothing in it writes nothing.
  */
 export async function writeActivityNote(brain: Pick<Brain, "read" | "write">, pool: Pick<Pool, "query">, now: Date, timeZone: string): Promise<string | null> {
   const today = localDay(now, timeZone);
@@ -760,6 +761,8 @@ export interface LearningDeps {
   };
   /** Drafts going through the release checks (absent: none shown as being prepared). */
   prep?: Pick<PrepStore, "open">;
+  /** Notes what Dave dealt with yesterday (writeActivityNote), before a lesson is written; absent in tests. */
+  noteActivity?: () => Promise<unknown>;
   now?: () => Date;
 }
 
@@ -993,6 +996,7 @@ export function learningRoutes(deps: LearningDeps) {
       .parse(await c.req.json());
     const track = trackOf(body.track) || null;
     const title = body.topic.replace(/\s+/g, " ");
+    await deps.noteActivity?.().catch((err) => console.error("[learning] activity note:", (err as Error).message));
     await editTopics((t) => requestTopic(t, { track: track ?? "", title, why: body.why ?? "" }), "dave", "learning: requested a topic");
     const result = await deps.pipeline.ingest({
       source: "chat",

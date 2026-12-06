@@ -29,7 +29,9 @@ export class PgBossTaskQueue implements TaskQueue {
      */
     private readonly expireInSeconds = 3600,
   ) {
-    this.boss = new PgBoss(connectionString);
+    // LISTEN/NOTIFY wakes the worker the moment a task is queued, so polling is only a slow
+    // backstop (every 30 s instead of every 2 s): far fewer idle queries on an always-on server.
+    this.boss = new PgBoss({ connectionString, useListenNotify: true });
     this.boss.on("error", (err) => console.error("[queue]", err));
   }
 
@@ -37,9 +39,9 @@ export class PgBossTaskQueue implements TaskQueue {
     if (this.started) return;
     await this.boss.start();
     const expireInSeconds = Math.min(Math.ceil(this.expireInSeconds), 24 * 3600);
-    await this.boss.createQueue(QUEUE, { retryLimit: 1, retryDelay: 60, expireInSeconds });
-    // createQueue leaves an existing queue as it was; bring its expiry in line with the current timeout.
-    await this.boss.updateQueue(QUEUE, { expireInSeconds });
+    await this.boss.createQueue(QUEUE, { retryLimit: 1, retryDelay: 60, expireInSeconds, notify: true });
+    // createQueue leaves an existing queue as it was; bring its expiry (and wake-ups) in line.
+    await this.boss.updateQueue(QUEUE, { expireInSeconds, notify: true });
     this.started = true;
   }
 
@@ -49,7 +51,7 @@ export class PgBossTaskQueue implements TaskQueue {
   }
 
   async work(handler: (taskId: string) => Promise<void>): Promise<void> {
-    await this.boss.work<{ taskId: string }>(QUEUE, { localConcurrency: this.concurrency, batchSize: 1 }, async (jobs) => {
+    await this.boss.work<{ taskId: string }>(QUEUE, { localConcurrency: this.concurrency, batchSize: 1, notifyPollingIntervalSeconds: 30 }, async (jobs) => {
       for (const job of jobs) await handler(job.data.taskId);
     });
   }

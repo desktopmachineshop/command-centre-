@@ -158,7 +158,7 @@ describe("org tree", () => {
       mcpServers: ["brain", "pa", "mail"],
       schedules: [
         { id: "morning-brief", cron: "0 7 * * 1-5", timezone: "Europe/London", enabled: true },
-        { id: "daily-lesson", cron: "40 5 * * *", timezone: "Europe/London", enabled: true },
+        { id: "daily-lesson", cron: "40 5 * * *", timezone: "Europe/London", enabled: false },
       ],
       stats: { openTasks: 2, doneTasks: 5, pendingApprovals: 2 },
     });

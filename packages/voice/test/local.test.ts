@@ -3,6 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { encodeWav, int16ToFloat, SentenceAssembler, speechPieces } from "../src/index";
+import { spawnHost, type TtsHostMessage } from "../src/local/host";
 import { type AsrWorkerMessage, CLEANUP_MODELS, DEFAULT_VOICE_ID, findVoice, ttsModelConfig, VoiceNotInstalledError, VOICES, installModel, isInstalled, KOKORO_VOICES, LOCAL_MODELS, LocalSpeech, LocalTextToSpeech, SpeechGate, type WorkerLike } from "../src/local/index";
 
 describe("wav", () => {
@@ -152,6 +153,58 @@ describe("LocalSpeech", () => {
       { text: "One.", sid: KOKORO_VOICES.bm_george, speed: 1.3 },
       { text: "Two.", sid: KOKORO_VOICES.bf_emma, speed: 1.3 },
     ]);
+  });
+});
+
+describe("the voice's helper process", () => {
+  /** A stand-in voice process: answers load and generate like ./host.ts's TTS_HOST does. */
+  function fakeHost(log: string[]) {
+    const listeners: Record<string, ((m: unknown) => void)[]> = {};
+    const emit = (event: string, m?: unknown) => setTimeout(() => (listeners[event] ?? []).forEach((f) => f(m)), 0);
+    return () => ({
+      postMessage: (m: { type: string; key?: string; id?: number; text?: string }) => {
+        log.push(m.type === "generate" ? `generate ${m.text}` : `${m.type} ${m.key}`);
+        if (m.type === "load") emit("message", { type: "loaded", key: m.key!, ms: 1, sampleRate: 24000, rss: 600 } satisfies TtsHostMessage);
+        if (m.type === "generate") emit("message", { type: "audio", id: m.id!, samples: new Float32Array(4), sampleRate: 24000 } satisfies TtsHostMessage);
+      },
+      on: (event: string, f: (m: never) => void) => {
+        (listeners[event] ??= []).push(f as (m: unknown) => void);
+      },
+      terminate: () => {
+        log.push("terminate");
+        emit("exit");
+      },
+    });
+  }
+
+  it("loads the voice in its own process, speaks through it, and ends the process when idle", async () => {
+    const log: string[] = [];
+    const speech = new LocalSpeech({ root: installedRoot(), engine: "kokoro", voice: "bm_george", idleMs: 20, ttsHost: fakeHost(log), log: () => {} });
+    const out = await speech.synthesize("Hello.");
+    expect(out.samples.length).toBe(4);
+    expect(out.sampleRate).toBe(24000);
+    await speech.synthesize("Again.");
+    // One load, two sentences: the voice stays loaded between them.
+    expect(log).toEqual([`load ${LOCAL_MODELS.tts.dir}`, "generate Hello.", "generate Again."]);
+    await new Promise((r) => setTimeout(r, 60));
+    expect(log.at(-1)).toBe("terminate");
+    // The next request starts a new process and loads the voice again.
+    await speech.synthesize("Back.");
+    expect(log.slice(-2)).toEqual([`load ${LOCAL_MODELS.tts.dir}`, "generate Back."]);
+  });
+
+  it("carries audio across a real child process", async () => {
+    const host = spawnHost<{ samples: Float32Array; n: number }>(`parentPort.on("message", (m) => parentPort.postMessage({ samples: new Float32Array(m.n).fill(0.5), n: workerData.n }));`, { n: 7 });
+    const reply = await new Promise<{ samples: Float32Array; n: number }>((resolve) => {
+      host.on("message", resolve);
+      host.postMessage({ n: 3 });
+    });
+    expect(reply.samples).toBeInstanceOf(Float32Array);
+    expect([...reply.samples]).toEqual([0.5, 0.5, 0.5]);
+    expect(reply.n).toBe(7);
+    const exited = new Promise((r) => host.on("exit", r));
+    await host.terminate();
+    await exited;
   });
 });
 
