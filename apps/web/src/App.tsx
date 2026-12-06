@@ -30,6 +30,9 @@ import { setSpeechLexicon } from "./voice/speech";
 import { LessonPlayerProvider, MiniPlayer, useLessonAudio } from "./learning/global-player";
 import { ThemeCycle, ThemeToggle, type VerticalInfo, VerticalsContext } from "./ui";
 import { forgetSignedIn, rememberSignedIn, sessionVerdict, signedInHint } from "./offline/session";
+import { markOnline, useOnline } from "./offline/online";
+import { clearSaved, pruneSaved } from "./offline/store";
+import { clearKeptFiles, warmOffline } from "./offline/warm";
 
 // --- auth: cookie session (or a stored admin token), first-run setup, sign-in ---
 type AuthState =
@@ -114,6 +117,8 @@ export function App() {
     } catch (err) {
       if (sessionVerdict(err) === "signedOut") {
         forgetSignedIn();
+        void clearSaved();
+        void clearKeptFiles();
         setAuth({ kind: "checking" });
       }
     } finally {
@@ -159,6 +164,9 @@ export function App() {
         if (conn.token) saveConnection(null);
         else await createApi(conn).logout().catch(() => {});
         forgetSignedIn();
+        // What was kept for offline goes with the session.
+        await clearSaved();
+        await clearKeptFiles();
         setAuth({ kind: "checking" });
       }}
     />
@@ -234,13 +242,32 @@ function Shell({ conn, onSignOut, onUnauthorized }: { conn: Connection; onSignOu
   const help = useHelp(conn, `${page}/${id ?? ""}`);
 
   useEffect(() => {
+    let warming: ReturnType<typeof setTimeout> | undefined;
     feed.onStatus = (connected) => {
       setOnline(connected);
+      if (connected) markOnline();
+      // Connected: once things settle, keep what's likely wanted offline (every few hours at most).
+      clearTimeout(warming);
+      if (connected) warming = setTimeout(() => void warmOffline(api), 15_000);
       // A deploy restarts the server, so a reconnect is the moment a new version may be out.
       if (connected) void checkForUpdate();
     };
-    return () => feed.close();
+    const wake = () => feed.wake();
+    window.addEventListener("online", wake);
+    return () => {
+      clearTimeout(warming);
+      window.removeEventListener("online", wake);
+      feed.close();
+    };
   }, [feed]);
+  // Offline, pages show what was kept on this device; back online, every page loads afresh.
+  const net = useOnline();
+  const wasOffline = useRef(false);
+  useEffect(() => {
+    if (net.online && wasOffline.current) feed.resyncNow();
+    wasOffline.current = !net.online;
+  }, [net.online, feed]);
+  useEffect(() => void pruneSaved(), []);
   // The pronunciation list for this device's own voice (the server's voice applies it itself).
   useEffect(() => {
     const load = () => void api.pronunciation().then((p) => setSpeechLexicon(p.entries)).catch(() => {});
@@ -268,6 +295,7 @@ function Shell({ conn, onSignOut, onUnauthorized }: { conn: Connection; onSignOu
   // The Inbox's badge is everything waiting in it: approvals, what didn't finish, messages for him.
   const { waiting } = useWaiting(api, feed);
   const badges: Record<string, number> = { inbox: waiting ? waitingCount(waiting) : pending, approvals: pending, notifications: unread };
+  const liveLabel = !net.online ? "Offline" : online ? "Live" : "Reconnecting…";
 
   let body;
   switch (page) {
@@ -414,14 +442,26 @@ function Shell({ conn, onSignOut, onUnauthorized }: { conn: Connection; onSignOu
               >
                 <Icon name="help" />
               </button>
-              <span className="live" title={online ? "Live" : "Reconnecting"} role="status" aria-label={online ? "Live" : "Reconnecting"}>
-                <span className={`dot ${online ? "on" : ""}`} />
-                {!phone && <span className="small muted">{online ? "Live" : "Reconnecting…"}</span>}
+              <span className="live" title={liveLabel} role="status" aria-label={liveLabel}>
+                <span className={`dot ${online && net.online ? "on" : ""}`} />
+                {!phone && <span className="small muted">{liveLabel}</span>}
               </span>
               {phone ? <ThemeCycle value={theme} onChange={setTheme} /> : <ThemeToggle value={theme} onChange={setTheme} />}
             </div>
           </header>
           <main className="main">
+            {!net.online && (
+              <div className="install-banner card offline-banner" role="status" aria-label="Offline" data-help-key="offline">
+                <Icon name="alert" />
+                <div className="grow">
+                  <strong>Offline</strong>
+                  <div className="small muted">
+                    {net.savedAt ? `Showing what was saved ${savedWhen(net.savedAt)}.` : "Showing what was saved on this device."} Changes are paused until you're back
+                    online; new notifications arrive then.
+                  </div>
+                </div>
+              </div>
+            )}
             {update.available && (
               <div className="install-banner card" role="region" aria-label="Update available">
                 <Icon name="refresh" />
@@ -491,6 +531,13 @@ function Shell({ conn, onSignOut, onUnauthorized }: { conn: Connection; onSignOu
     </VerticalsContext.Provider>
     </LessonPlayerProvider>
   );
+}
+
+/** "at 10:42", or "on 3 Dec at 10:42" for an older copy. */
+export function savedWhen(iso: string, now = new Date()): string {
+  const d = new Date(iso);
+  const time = d.toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" });
+  return d.toDateString() === now.toDateString() ? `at ${time}` : `on ${d.toLocaleDateString("en-GB", { day: "numeric", month: "short" })} at ${time}`;
 }
 
 /**

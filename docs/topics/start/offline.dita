@@ -1,0 +1,35 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE concept PUBLIC "-//OASIS//DTD DITA Concept//EN" "concept.dtd">
+<concept id="offline">
+  <title>Using the app offline</title>
+  <shortdesc>With no connection, or while a new version is being deployed, the app still opens and shows what was saved on this device. Nothing can be changed until the connection is back, and new notifications arrive then.</shortdesc>
+  <prolog>
+    <resourceid appname="command-centre" appid="offline"/>
+  </prolog>
+  <conbody>
+    <p>Each page you open is saved on the device as it loads. When the server can't be reached, pages show that saved copy, and a banner says <systemoutput>Showing what was saved</systemoutput> with how long ago. The top bar says <systemoutput>Offline</systemoutput> instead of <systemoutput>Live</systemoutput>.</p>
+    <section id="kept">
+      <title>What is kept ahead of time</title>
+      <p>While the app is open and connected, every few hours it also saves, in the background:</p>
+      <ul>
+        <li>the <xref href="../work/inbox.dita">Inbox</xref>, <wintitle>Today</wintitle>, <wintitle>Notifications</wintitle> and <wintitle>Activity</wintitle> as they first open;</li>
+        <li>the list of <wintitle>Brain</wintitle> notes (notes themselves are kept once you have opened them);</li>
+        <li>trips that are under way or start within two months, with their files, and your travel documents with their scans;</li>
+        <li>the <wintitle>Learning</wintitle> page and the newest lessons you haven't finished, with their recordings, so they play in the car with no signal.</li>
+      </ul>
+      <p>Saved files are capped at about 300 MB on each device; the oldest go first. A page you have never opened on this device, and that isn't in the list above, says it wasn't saved and loads once you are back online.</p>
+    </section>
+    <section id="read-only">
+      <title>Read-only while offline</title>
+      <p>Buttons that would change something (sending a message, approving, ticking a to-do, editing a note, marking a lesson done) are greyed out until the connection is back. Nothing is queued to send later. A reminder's <uicontrol>Done</uicontrol> or <uicontrol>Snooze</uicontrol> pressed on a notification while offline shows <systemoutput>Couldn't reach Command Centre</systemoutput>, so you know it wasn't done.</p>
+    </section>
+    <section id="back-online">
+      <title>Back online</title>
+      <p>As soon as the server answers, the banner goes, every page loads afresh and the buttons work again. Notifications sent while you were offline are delivered then.</p>
+    </section>
+    <section id="privacy">
+      <title>Signing out clears it</title>
+      <p>Signing out removes everything saved for offline from the device, files included. Being offline never signs you out (see <xref href="sign-in.dita">Sign in</xref>).</p>
+    </section>
+  </conbody>
+</concept>

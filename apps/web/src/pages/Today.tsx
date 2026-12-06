@@ -2,6 +2,7 @@ import { createContext, type FormEvent, type ReactNode, useContext, useEffect, u
 import type { Api, BusinessList, CalendarEvent, Contact, Reminder, TodayView, TodoItem, TodoSection } from "../api";
 import { LinkCards, LinkedText } from "../links";
 import { type LiveFeed, useLoad } from "../live";
+import { PAUSED_TITLE, usePaused } from "../offline/online";
 import { go, useRouteQuery } from "../router";
 import { type DragSource, type DropAction, dragHandle } from "../sortable";
 import { Dialog, VerticalsContext } from "../ui";
@@ -851,6 +852,7 @@ function ItemRow({ item: i, index, focus }: { item: TodoItem; index: number | nu
   const { api, run, view, remind, move, due } = useLists();
   const verticals = useContext(VerticalsContext);
   const [editing, setEditing] = useState(false);
+  const paused = usePaused();
   const r = i.reminder;
   const fired = r && (r.status === "sent" || Date.parse(r.snoozedUntil ?? r.dueAt) <= Date.now());
   const overdue = !!i.dueDate && i.dueDate < view.day;
@@ -862,7 +864,7 @@ function ItemRow({ item: i, index, focus }: { item: TodoItem; index: number | nu
   return (
     <li className={`todo-row row ${i.done ? "is-done" : ""}`} data-drag-row {...drop}>
       {!i.done ? <Handle label={`Drag ${i.text}`} source={() => ({ kind: "item", id: i.id, vertical: i.vertical, listId: i.listId, index })} /> : <span className="drag-space" />}
-      <input type="checkbox" checked={i.done} aria-label={i.done ? `Not done: ${i.text}` : `Done: ${i.text}`} onChange={() => run(() => api.setItemDone(i.id, !i.done))} />
+      <input type="checkbox" checked={i.done} disabled={paused} title={paused ? PAUSED_TITLE : undefined} aria-label={i.done ? `Not done: ${i.text}` : `Done: ${i.text}`} onChange={() => run(() => api.setItemDone(i.id, !i.done))} />
       <span className="grow todo-text">
         {editing ? (
           <InlineEdit value={i.text} save={save} cancel={() => setEditing(false)} />

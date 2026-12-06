@@ -3,6 +3,7 @@ import type { Api, ChatFile } from "./api";
 import { formatBytes } from "./format";
 import { Icon } from "./icons";
 import { ErrorBanner } from "./ui";
+import { PAUSED_TITLE, usePaused } from "./offline/online";
 import { joinDictation, useDictation } from "./voice/dictation";
 import { Waveform } from "./voice/Waveform";
 
@@ -85,6 +86,7 @@ export function Composer({
   const sendWhenDone = useRef(false);
   const formRef = useRef<HTMLFormElement>(null);
   const pickRef = useRef<HTMLInputElement>(null);
+  const paused = usePaused();
   const [attachments, setAttachments] = useState<Attachment[]>([]);
   const [fileError, setFileError] = useState<string | null>(null);
   const [dragging, setDragging] = useState(false);
@@ -175,7 +177,7 @@ export function Composer({
       dictation.stop();
       return;
     }
-    if (busy) return;
+    if (busy || paused) return;
     if (uploading) return setFileError("Wait for the files to finish uploading, then send.");
     if (attachments.some((a) => a.state === "failed")) return setFileError("Remove the files that didn't upload (or attach them again), then send.");
     const files = ready.map((a) => a.file!);
@@ -285,9 +287,9 @@ export function Composer({
             <Icon name={dictation.listening ? "check" : "mic"} size={16} />
           </button>
         )}
-        <button className="primary send" aria-label="Send" disabled={busy}>
+        <button className="primary send" aria-label="Send" disabled={busy || paused} title={paused ? PAUSED_TITLE : undefined}>
           <Icon name="send" size={16} />
-          {busy ? "Sending…" : uploading ? "Uploading…" : "Send"}
+          {busy ? "Sending…" : uploading ? "Uploading…" : paused ? "Offline" : "Send"}
         </button>
       </form>
     </>

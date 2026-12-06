@@ -75,6 +75,55 @@ describe.skipIf(!ready)("offline in the browser (Playwright)", () => {
     await context.close();
   });
 
+  it("shows what was saved, read-only, with no connection, and catches up once back", async () => {
+    const { context, page } = await signedInPage();
+    const save = await context.request.put(`${net.url}/api/brain/note`, {
+      headers: { "x-cc-request": "1" },
+      data: { path: "offline/packing.md", raw: "# Packing\n\nPassport, charger, the blue jumper.", expectedVersion: 0 },
+    });
+    expect(save.ok()).toBe(true);
+    const note = `${net.url}/#/brain/${encodeURIComponent("offline/packing.md")}`;
+    await page.goto(note);
+    await page.getByText("the blue jumper").waitFor({ timeout: 15_000 });
+
+    await context.setOffline(true);
+    await page.reload();
+    await shell(page);
+    // The note as it was saved, the banner saying so, and the buttons that change things paused.
+    await page.getByText("the blue jumper").waitFor({ timeout: 15_000 });
+    await expect.poll(() => page.locator(".offline-banner").textContent()).toContain("Changes are paused");
+    expect(await page.getByRole("button", { name: "Edit" }).isDisabled()).toBe(true);
+    expect(await page.getByRole("button", { name: "Delete" }).isDisabled()).toBe(true);
+    // Something never opened before says it wasn't saved, rather than "Failed to fetch".
+    await page.goto(`${net.url}/#/brain/${encodeURIComponent("never/opened.md")}`);
+    await page.getByText("wasn't saved on this device").waitFor({ timeout: 15_000 });
+
+    await context.setOffline(false);
+    await page.goto(note);
+    await expect.poll(() => page.locator(".offline-banner").count(), { timeout: 20_000 }).toBe(0);
+    expect(await page.getByRole("button", { name: "Edit" }).isDisabled()).toBe(false);
+    await context.close();
+  });
+
+  it("plays a kept recording offline, a part at a time as a media player asks", async () => {
+    const { context, page } = await signedInPage();
+    // What warmOffline keeps (apps/web/src/offline/warm.ts): here, a made-up recording.
+    await page.evaluate(`caches.open("cc-files").then((c) => c.put("/media/lesson-take", new Response("0123456789", { headers: { "content-type": "audio/ogg" } })))`);
+    await context.setOffline(true);
+    const got = (await page.evaluate(`Promise.all([
+      fetch("/media/lesson-take").then(async (r) => [r.status, await r.text()]),
+      fetch("/media/lesson-take", { headers: { range: "bytes=2-5" } }).then(async (r) => [r.status, await r.text(), r.headers.get("content-range")]),
+      fetch("/media/lesson-take", { headers: { range: "bytes=-3" } }).then(async (r) => [r.status, await r.text()]),
+    ])`)) as unknown[];
+    expect(got).toEqual([
+      [200, "0123456789"],
+      [206, "2345", "bytes 2-5/10"],
+      [206, "789"],
+    ]);
+    await context.setOffline(false);
+    await context.close();
+  });
+
   it("opens signed in while the server answers 502 (a deploy), and catches up afterwards", async () => {
     const { context, page } = await signedInPage();
     await context.route("**/api/**", (route) => route.fulfill({ status: 502, body: "Bad Gateway" }));

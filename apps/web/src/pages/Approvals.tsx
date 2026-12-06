@@ -3,6 +3,7 @@ import { type FormEvent, useState } from "react";
 import type { Api } from "../api";
 import { actionLabel, ago } from "../format";
 import { Icon } from "../icons";
+import { usePaused } from "../offline/online";
 import { type LiveFeed, useLoad } from "../live";
 import { go, routeQuery } from "../router";
 import { SocialProposalBody, useSocialAccounts } from "../social";
@@ -77,7 +78,10 @@ function messageOf(p: Proposal): string | null {
  * can be left out (rejected) first; the batch decision covers the items still waiting.
  */
 function BatchCard({ api, items }: { api: Api; items: Proposal[] }) {
-  const [busy, setBusy] = useState(false);
+  const [working, setBusy] = useState(false);
+  // Offline the server can't be asked: the buttons wait, like while a request is out.
+  const paused = usePaused();
+  const busy = working || paused;
   const [error, setError] = useState<string | null>(null);
   const first = items[0]!;
   const batchId = first.batchId!;
@@ -158,7 +162,10 @@ function BatchCard({ api, items }: { api: Api; items: Proposal[] }) {
  * with its own credentials, after Dave confirms.
  */
 function ConfirmAction({ api, unit, action }: { api: Api; unit: Proposal[]; action: "approve" | "reject" }) {
-  const [busy, setBusy] = useState(false);
+  const [working, setBusy] = useState(false);
+  // Offline the server can't be asked: the buttons wait, like while a request is out.
+  const paused = usePaused();
+  const busy = working || paused;
   const [error, setError] = useState<string | null>(null);
   const proposal = unit[0]!;
   const batchId = proposal.batchId;
@@ -199,7 +206,10 @@ function ConfirmAction({ api, unit, action }: { api: Api; unit: Proposal[]; acti
 const RECORD_KEYS = ["id", "ids", "model", "product_id", "order_id", "partner_id"];
 
 export function ProposalCard({ api, proposal, shownKinds = [] }: { api: Api; proposal: Proposal; /** Card kinds the answer above already shows (a thread doesn't draw the same record twice). */ shownKinds?: readonly string[] }) {
-  const [busy, setBusy] = useState(false);
+  const [working, setBusy] = useState(false);
+  // Offline the server can't be asked: the buttons wait, like while a request is out.
+  const paused = usePaused();
+  const busy = working || paused;
   const [error, setError] = useState<string | null>(null);
   /** Editing the payload, or writing feedback for the agent. */
   const [mode, setMode] = useState<"view" | "edit" | "changes">("view");
@@ -312,7 +322,7 @@ export function ProposalCard({ api, proposal, shownKinds = [] }: { api: Api; pro
           <span className="actions">
             <button className="primary" disabled={busy} onClick={() => act(api.retryProposal)} title="Run this action again, as it is">
               <Icon name="refresh" size={16} />
-              {busy ? "Trying…" : "Try again"}
+              {working ? "Trying…" : "Try again"}
             </button>
           </span>
         )}

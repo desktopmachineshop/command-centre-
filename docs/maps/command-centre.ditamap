@@ -12,6 +12,7 @@
   <topichead navtitle="Get started">
     <topicref href="../topics/start/sign-in.dita"/>
     <topicref href="../topics/start/install.dita"/>
+    <topicref href="../topics/start/offline.dita"/>
     <topicref href="../topics/start/find-your-way.dita"/>
     <topicref href="../topics/concepts/how-it-works.dita"/>
   </topichead>
