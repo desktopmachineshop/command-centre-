@@ -3,6 +3,7 @@ import { type Api, ApiError, type BrainNote, type BrainNoteVersion } from "../ap
 import { ago } from "../format";
 import { Icon } from "../icons";
 import { Markdown } from "../markdown";
+import { PAUSED_TITLE, usePaused } from "../offline/online";
 import { go } from "../router";
 import { Empty, ErrorBanner, PageHead, Skeleton } from "../ui";
 
@@ -12,6 +13,7 @@ const noteHref = (path: string) => `#/brain/${encodeURIComponent(path)}`;
 
 /** Browse, search, edit and restore notes in the brain (Postgres; agents share the same notes). */
 export function Brain({ api, path }: { api: Api; path?: string }) {
+  const paused = usePaused();
   const [query, setQuery] = useState("");
   const [results, setResults] = useState<{ path: string; title: string; snippet?: string }[] | null>(null);
   /** Every note path, shown as a folder tree when not searching. */
@@ -166,7 +168,7 @@ export function Brain({ api, path }: { api: Api; path?: string }) {
     <section>
       <PageHead title="Brain" sub="Long-term notes shared with the agents. Edit them here; every save is kept in the note's history.">
         {!draft && (
-          <button className="primary" onClick={() => setDraft({ path: "", raw: "", version: 0 })}>
+          <button className="primary" disabled={paused} title={paused ? PAUSED_TITLE : undefined} onClick={() => setDraft({ path: "", raw: "", version: 0 })}>
             <Icon name="plus" size={18} /> New note
           </button>
         )}
@@ -192,13 +194,13 @@ export function Brain({ api, path }: { api: Api; path?: string }) {
               Version {note.version} · {note.updatedBy} · {ago(note.updatedAt)}
             </p>
             <div className="row wrap note-actions">
-              <button className="ghost" onClick={() => setDraft({ path: note.path, raw: note.raw ?? note.body, version: note.version })}>
+              <button className="ghost" disabled={paused} title={paused ? PAUSED_TITLE : undefined} onClick={() => setDraft({ path: note.path, raw: note.raw ?? note.body, version: note.version })}>
                 <Icon name="edit" size={16} /> Edit
               </button>
               <button className="ghost" onClick={history ? () => (setHistory(null), setOld(null)) : showHistory} aria-expanded={!!history}>
                 <Icon name="clock" size={16} /> History
               </button>
-              <button className="ghost danger" onClick={remove}>
+              <button className="ghost danger" disabled={paused} title={paused ? PAUSED_TITLE : undefined} onClick={remove}>
                 <Icon name="trash" size={16} /> Delete
               </button>
             </div>

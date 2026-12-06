@@ -3,6 +3,7 @@ import { type ReactNode, useEffect, useRef, useState } from "react";
 import type { Api, ChatFile, TaskDetail } from "../api";
 import { ago, askText, emailAsk, readableEmailBody, statusWords, usd } from "../format";
 import { Icon } from "../icons";
+import { usePaused } from "../offline/online";
 import { type LiveFeed, useLive, useLoad } from "../live";
 import { ErrorBanner, Skeleton, VTag } from "../ui";
 import { ProposalList } from "./Approvals";
@@ -88,7 +89,10 @@ export function TaskView({
   useEffect(() => {
     void api.markTaskRead(id).catch(() => {});
   }, [api, id, data?.task.status]);
-  const [busy, setBusy] = useState(false);
+  const [acting, setBusy] = useState(false);
+  // Offline the server can't be asked: the buttons wait, like while a request is out.
+  const paused = usePaused();
+  const busy = acting || paused;
   const [actionError, setActionError] = useState<string | null>(null);
   /** A reply just sent, shown until the run that answers it appears. */
   const [sent, setSent] = useState<{ text: string; runs: number } | null>(null);

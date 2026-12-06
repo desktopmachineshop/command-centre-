@@ -37,7 +37,7 @@ const precache: Plugin = {
   name: "cc-precache",
   apply: "build",
   closeBundle() {
-    const dist = resolve(__dirname, "dist");
+    const dist = resolve(import.meta.dirname, "dist");
     const files = precacheList(dist);
     const swPath = join(dist, "sw.js");
     const sw = readFileSync(swPath, "utf8");

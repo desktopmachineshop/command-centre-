@@ -50,6 +50,7 @@
   "notification-settings.verticals": "topics/system/notification-settings.html#verticals",
   "notifications": "topics/work/notifications.html",
   "notifications.briefing": "topics/work/notifications.html#briefing",
+  "offline": "topics/start/offline.html",
   "org": "topics/business/org.html",
   "org.edit": "topics/business/org.html#edit",
   "org.history": "topics/business/org.html#history",

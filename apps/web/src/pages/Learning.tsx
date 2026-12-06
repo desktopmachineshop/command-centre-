@@ -1,6 +1,7 @@
 import { type FormEvent, useEffect, useMemo, useRef, useState } from "react";
 import type { Api, LearningStats, LearningSuggestion, LearningTrack, LearningView, Lesson, LessonAudio, LessonProgress, Narration, PreparingLesson, SkillStatus, SkillTreeView, SkillView, VoiceConfig, VoiceList } from "../api";
 import { Icon } from "../icons";
+import { usePaused } from "../offline/online";
 import { useLessonPlayer } from "../learning/player";
 import { localPlace, progressPercent, startingPlace, useLessonAudio } from "../learning/global-player";
 import { chapterAt, clock, SPEEDS } from "../learning/recording";
@@ -80,6 +81,7 @@ function TrackChip({ track, tracks }: { track: string; tracks: LearningTrack[] }
 }
 
 function TodayCard({ api, view, onChange }: { api: Api; view: LearningView; onChange: () => void }) {
+  const paused = usePaused();
   const l = view.todays;
   const [asking, setAsking] = useState<"busy" | { taskId: string | null } | null>(null);
   const [askErr, setAskErr] = useState<string | null>(null);
@@ -114,7 +116,7 @@ function TodayCard({ api, view, onChange }: { api: Api; view: LearningView; onCh
         </p>
         {!coming && next && !(asking && asking !== "busy") && (
           <p>
-            <button onClick={() => void writeNext()} disabled={asking === "busy"}>
+            <button onClick={() => void writeNext()} disabled={asking === "busy" || paused}>
               {asking === "busy" ? "Asking…" : "Write the next lesson"}
             </button>
           </p>
@@ -147,7 +149,7 @@ function TodayCard({ api, view, onChange }: { api: Api; view: LearningView; onCh
         <button className="big" onClick={() => go(lessonHref(l.path))}>
           <Icon name="learn" /> Read
         </button>
-        <button className="ghost small skip-btn" onClick={() => void api.skipLesson(l.path).then(onChange)} title="Not interested: skip this lesson">
+        <button disabled={paused} className="ghost small skip-btn" onClick={() => void api.skipLesson(l.path).then(onChange)} title="Not interested: skip this lesson">
           Skip
         </button>
       </div>
@@ -295,6 +297,7 @@ function SkillTree({ api, tree, onAsked }: { api: Api; tree: SkillTreeView; onAs
 
 /** One skill: its mark, what it is, its lessons, and Make this lesson while it's open. */
 function SkillRow({ s, asked, onAsk }: { s: SkillView; asked: Record<string, string | null>; onAsk: () => void }) {
+  const paused = usePaused();
   const mark = SKILL_MARK[s.status];
   const sent = s.id in asked;
   return (
@@ -327,7 +330,7 @@ function SkillRow({ s, asked, onAsk }: { s: SkillView; asked: Record<string, str
             <span className="small muted">Asked</span>
           )
         ) : (
-          <button className="small" onClick={onAsk}>
+          <button disabled={paused} className="small" onClick={onAsk}>
             Make this lesson
           </button>
         ))}
@@ -409,6 +412,7 @@ function Scoreboard({ stats }: { stats: LearningStats }) {
 
 /** Today's alternatives (requested and up next), and a box to ask for any topic. */
 function Choose({ api, view, onAsked }: { api: Api; view: LearningView; onAsked: () => void }) {
+  const paused = usePaused();
   const [asked, setAsked] = useState<Record<string, string | null>>({});
   const [topic, setTopic] = useState("");
   const [track, setTrack] = useState("");
@@ -489,7 +493,7 @@ function Choose({ api, view, onAsked }: { api: Api; view: LearningView; onAsked:
             <span className="small muted">Finding new topics…</span>
           )
         ) : (
-          <button className="ghost small" onClick={() => void freshen()} title="Have the coach come up with a fresh set of topics">
+          <button disabled={paused} className="ghost small" onClick={() => void freshen()} title="Have the coach come up with a fresh set of topics">
             <Icon name="refresh" size={14} /> New topics
           </button>
         )}
@@ -519,8 +523,8 @@ function Choose({ api, view, onAsked }: { api: Api; view: LearningView; onAsked:
                     )
                   ) : (
                     <>
-                      <button onClick={() => void ask(s)}>Make this lesson</button>
-                      <button className="ghost small" onClick={() => void skip(s)} title="Not interested: never write this one">
+                      <button disabled={paused} onClick={() => void ask(s)}>Make this lesson</button>
+                      <button disabled={paused} className="ghost small" onClick={() => void skip(s)} title="Not interested: never write this one">
                         Skip
                       </button>
                     </>
@@ -541,7 +545,7 @@ function Choose({ api, view, onAsked }: { api: Api; view: LearningView; onAsked:
             </option>
           ))}
         </select>
-        <button className="primary" disabled={topic.trim().length < 2}>
+        <button className="primary" disabled={topic.trim().length < 2 || paused}>
           Ask
         </button>
       </form>
@@ -677,6 +681,7 @@ function LessonView({
   tracks: LearningTrack[];
   onChange: () => void;
 }) {
+  const paused = usePaused();
   const opened = useRef(Date.now());
   const listened: Listened = useRef(() => 0);
   const stop = useRef<() => void>(() => {});
@@ -810,7 +815,7 @@ function LessonView({
         {lesson.status === "skipped" ? (
           <div className="row between">
             <span className="muted">Skipped. It won't be offered again, and the coach steers clear of the topic.</span>
-            <button className="small" onClick={() => void api.reopenLesson(lesson.path).then(onChange)}>
+            <button disabled={paused} className="small" onClick={() => void api.reopenLesson(lesson.path).then(onChange)}>
               Undo skip
             </button>
           </div>
@@ -822,7 +827,7 @@ function LessonView({
               {lesson.minutesSpent ? ` · ${lesson.minutesSpent} min` : ""}
               {lesson.rating ? ` · ${"★".repeat(lesson.rating)}` : ""}
             </span>
-            <button className="small" onClick={() => void api.reopenLesson(lesson.path).then(onChange)}>
+            <button disabled={paused} className="small" onClick={() => void api.reopenLesson(lesson.path).then(onChange)}>
               Not done
             </button>
           </div>
@@ -838,11 +843,11 @@ function LessonView({
               ))}
             </div>
             <div className="row learning-actions">
-              <button className="primary" onClick={() => void complete("read")}>
+              <button disabled={paused} className="primary" onClick={() => void complete("read")}>
                 Mark as read
               </button>
-              <button onClick={() => void complete("listen")}>Mark as listened</button>
-              <button
+              <button disabled={paused} onClick={() => void complete("listen")}>Mark as listened</button>
+              <button disabled={paused}
                 className="ghost"
                 onClick={() => {
                   stop.current();
@@ -999,6 +1004,7 @@ function RecordingCard({
   rerecording: boolean;
   progress: { done: number; total: number } | null;
 }) {
+  const paused = usePaused();
   const p = useLessonAudio();
   const marks = useMemo(() => (audio.marks?.length === script.parts.length ? audio.marks : estimateMarks(script.parts, audio.seconds)), [audio, script]);
   const mine = p.loaded?.path === lesson.path;
@@ -1163,7 +1169,7 @@ function RecordingCard({
                   Re-recording{progress?.total ? `: ${Math.round((progress.done / progress.total) * 100)}%` : "…"}
                 </span>
               ) : (
-                <button className="small" onClick={() => void rerecord()}>
+                <button disabled={paused} className="small" onClick={() => void rerecord()}>
                   Re-record
                 </button>
               ))}
@@ -1209,6 +1215,7 @@ function LiveCard({
   status: string | null;
   record: (() => Promise<void>) | null;
 }) {
+  const paused = usePaused();
   const query = useRouteQuery();
   const player = useLessonPlayer(api, config, lesson.path, script.parts, lesson.title, narrator);
   listened.current = player.minutesListened;
@@ -1235,7 +1242,7 @@ function LiveCard({
         <p className="small muted row between wrap" role="status">
           <span>{status}</span>
           {record && (
-            <button className="small" onClick={() => void record()}>
+            <button disabled={paused} className="small" onClick={() => void record()}>
               Record now
             </button>
           )}

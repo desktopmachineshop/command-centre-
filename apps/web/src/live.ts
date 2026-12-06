@@ -1,6 +1,7 @@
 import type { OutboundMessage } from "@cc/core";
 import { useEffect, useRef, useState } from "react";
 import type { Api } from "./api";
+import { OfflineError } from "./offline/online";
 
 type Listener = (msg: OutboundMessage) => void;
 
@@ -122,6 +123,16 @@ export class LiveFeed {
     for (const l of this.resyncListeners) l();
   }
 
+  /** Every page loads its data again now (the app was offline and showed saved copies). */
+  resyncNow() {
+    this.resync();
+  }
+
+  /** The device says it's back online: connect now rather than wait out the backoff. */
+  wake() {
+    if (!this.connected) this.reconnectNow();
+  }
+
   private setStatus(connected: boolean) {
     if (this.connected === connected) return;
     this.connected = connected;
@@ -169,14 +180,20 @@ export function useLoad<T>(load: () => Promise<T>, feed: LiveFeed, when: (m: Out
   const loadRef = useRef(load);
   loadRef.current = load;
 
+  const shown = useRef(false);
   const reload = () =>
     loadRef
       .current()
       .then((d) => {
+        shown.current = true;
         setData(d);
         setError(null);
       })
-      .catch((e: Error) => setError(e.message));
+      .catch((e: Error) => {
+        // Offline with something already on screen: keep showing it (the banner says it's saved).
+        if (e instanceof OfflineError && shown.current) return;
+        setError(e.message);
+      });
 
   useEffect(() => {
     void reload();

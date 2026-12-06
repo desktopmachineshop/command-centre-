@@ -51,6 +51,9 @@ self.addEventListener("fetch", (event) => {
   const req = event.request;
   const url = new URL(req.url);
   if (req.method !== "GET" || url.origin !== self.location.origin) return;
+  // Files kept for offline (src/offline/warm.ts): trip documents, lesson recordings.
+  if (TRAVEL_FILE.test(url.pathname)) return event.respondWith(fileOrKept(req));
+  if (url.pathname.startsWith("/media/")) return event.respondWith(keptOrFile(req));
   if (["/api", "/ws", "/mcp", "/media", "/oauth", "/version.json", "/sw.js"].some((p) => url.pathname.startsWith(p))) return;
   if (req.mode === "navigate") return event.respondWith(page(req));
   // Built files have the hash of their contents in their names: what's kept here is always right.
@@ -93,6 +96,52 @@ async function fresh(req) {
     // offline
   }
   return (await caches.match(req)) ?? Response.error();
+}
+
+// --- files kept for offline ---
+/** Kept by the app (src/offline/warm.ts); this worker only reads it. */
+const FILES = "cc-files";
+const TRAVEL_FILE = /^\/api\/travel\/(documents|files)\/[^/]+\/file$/;
+
+/** A trip document: the server's copy when it answers (it may have changed), else the kept one. */
+async function fileOrKept(req) {
+  try {
+    const res = await fetch(req);
+    if (res.ok || res.status < 500) return res;
+  } catch {
+    // offline
+  }
+  return (await keptFile(req)) ?? Response.error();
+}
+
+/** A recording (/media/<id>, never changes): the kept copy when there is one, else the server's. */
+async function keptOrFile(req) {
+  return (await keptFile(req)) ?? fetch(req);
+}
+
+/** The kept copy, as asked for: the whole file, or the bytes a media player's Range header wants. */
+async function keptFile(req) {
+  const cache = await caches.open(FILES);
+  const hit = await cache.match(req.url, { ignoreVary: true });
+  if (!hit) return null;
+  const range = /^bytes=(\d*)-(\d*)$/.exec(req.headers.get("range") ?? "");
+  if (!range) return hit;
+  const blob = await hit.blob();
+  const size = blob.size;
+  const start = range[1] === "" ? Math.max(0, size - Number(range[2])) : Number(range[1]);
+  const end = range[1] !== "" && range[2] !== "" ? Math.min(Number(range[2]), size - 1) : size - 1;
+  if (start >= size || start > end) {
+    return new Response(null, { status: 416, headers: { "content-range": `bytes */${size}` } });
+  }
+  return new Response(blob.slice(start, end + 1), {
+    status: 206,
+    headers: {
+      "content-type": hit.headers.get("content-type") ?? blob.type,
+      "content-range": `bytes ${start}-${end}/${size}`,
+      "content-length": String(end - start + 1),
+      "accept-ranges": "bytes",
+    },
+  });
 }
 
 function withTimeout(promise, ms) {

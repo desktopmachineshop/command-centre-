@@ -1,3 +1,5 @@
+import { isGatewayError, markOffline, markOnline, OfflineError } from "./offline/online";
+import { keepsOffline, savedResponse, saveResponse } from "./offline/store";
 import type { AgentChoice, AgentProvider, Event, Job, SetupRoleId, OrgConfig, OrgConfigVersion, OrgTree, Proposal, Task, VerticalManifest, WorkerNode, AgentMessage, AgentRun, VoiceResponse } from "@cc/core";
 import type { NotificationCategory, NotificationDevice, NotificationPrefs, NotificationPriority, StoredNotification } from "@cc/core";
 import type { CardResult } from "@cc/core";
@@ -621,6 +623,8 @@ export type NextApproval = {
  * `onUnauthorized` runs when the server answers 401 to a signed-in call (session
  * expired or revoked elsewhere), so the app can go back to the sign-in screen.
  */
+export { OfflineError } from "./offline/online";
+
 export function createApi(conn: Connection, onUnauthorized?: () => void) {
   const base = conn.baseUrl.replace(/\/$/, "");
   /** Auth for raw (non-JSON) requests: the session cookie plus CSRF header, or the admin token. */
@@ -633,23 +637,49 @@ export function createApi(conn: Connection, onUnauthorized?: () => void) {
     if (res.status === 401) onUnauthorized?.();
     return new ApiError(res.status, body?.error ?? res.statusText, body);
   };
+  /**
+   * A JSON call. Reads are kept on the device (offline/store.ts); when the server can't be reached
+   * (no connection, or a 502/503/504 while Railway deploys) a read answers with the kept copy and
+   * the app goes offline (offline/online.ts). A change tried then fails with OfflineError.
+   */
   const call = async <T>(path: string, init: RequestInit = {}): Promise<T> => {
-    const res = await fetch(`${base}/api${path}`, {
-      ...init,
-      // The session cookie rides along; X-CC-Request is the server's CSRF check for cookie requests.
-      credentials: "include",
-      headers: {
-        ...(conn.token ? { authorization: `Bearer ${conn.token}` } : {}),
-        "content-type": "application/json",
-        "x-cc-request": "1",
-        ...init.headers,
-      },
-    });
+    const read = !init.method || init.method === "GET";
+    const keep = read && keepsOffline(path);
+    const fallback = async (): Promise<{ data: T } | null> => {
+      const saved = keep ? await savedResponse<T>(path) : null;
+      markOffline(saved?.at);
+      return saved ? { data: saved.data } : null;
+    };
+    let res: Response;
+    try {
+      res = await fetch(`${base}/api${path}`, {
+        ...init,
+        // The session cookie rides along; X-CC-Request is the server's CSRF check for cookie requests.
+        credentials: "include",
+        headers: {
+          ...(conn.token ? { authorization: `Bearer ${conn.token}` } : {}),
+          "content-type": "application/json",
+          "x-cc-request": "1",
+          ...init.headers,
+        },
+      });
+    } catch (err) {
+      const kept = await fallback();
+      if (kept) return kept.data;
+      throw new OfflineError(read ? "read" : "change");
+    }
+    if (isGatewayError(res.status)) {
+      const kept = await fallback();
+      if (kept) return kept.data;
+      throw new OfflineError(read ? "read" : "change");
+    }
     const body = await res.json().catch(() => null);
     if (!res.ok) {
       if (res.status === 401 && !path.startsWith("/auth/login") && !path.startsWith("/auth/setup") && !path.startsWith("/auth/dmsid")) onUnauthorized?.();
       throw new ApiError(res.status, body?.error ?? res.statusText, body);
     }
+    markOnline();
+    if (keep) void saveResponse(path, body);
     return body as T;
   };
   const post = <T>(path: string, json?: unknown, headers?: Record<string, string>) =>
