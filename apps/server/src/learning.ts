@@ -753,7 +753,7 @@ export interface LearningDeps {
   listening?: Pick<ListeningPresence, "set" | "active">;
   /** Narrated recordings (learning-audio.ts); absent where recording is off (tests). */
   narration?: {
-    recorder: Pick<LessonRecorder, "request" | "state">;
+    recorder: Pick<LessonRecorder, "request" | "state" | "saveFromDevice">;
     narrator: () => Promise<string>;
     setNarrator: (voice: string) => Promise<void>;
     /** The pronunciation list, for the app's own (browser) voice. */
@@ -766,10 +766,21 @@ export interface LearningDeps {
   now?: () => Date;
 }
 
+/** A device's recording, at most: a long lesson as 16-bit PCM is about 3 MB a minute. */
+const DEVICE_AUDIO_MAX_BYTES = 200 * 1024 * 1024;
+
 const LessonPath = z
   .string()
   .min(1)
   .refine((p) => p.startsWith(LESSONS_FOLDER) && p.endsWith(".md") && !p.includes(".."), "not a lesson");
+
+const DeviceTakeSchema = z.object({
+  path: LessonPath,
+  voice: z.string().min(1).max(100),
+  format: z.enum(["pcm", "file"]),
+  chapters: z.array(z.object({ title: z.string().max(300), at: z.number().min(0) })).max(500),
+  marks: z.array(z.number().min(0)).max(20_000),
+});
 
 /** The prompt a lesson request from the Learning page hands the assistant. */
 export function lessonRequestPrompt(topic: string, track: TrackId | null, skill: string | null = null): string {
@@ -891,6 +902,31 @@ export function learningRoutes(deps: LearningDeps) {
     if (!(await deps.brain.read(path))) return c.json({ error: "no such lesson" }, 404);
     deps.narration.recorder.request(path);
     return c.json(await narrationState(), 202);
+  });
+
+  /**
+   * A recording made on one of Dave's devices with its own copy of the narrator's voice
+   * (multipart: path, voice, chapters and marks as JSON, and the audio as 16-bit PCM at 24 kHz
+   * or any audio file). The server only converts it to MP3 and keeps it, for every device.
+   */
+  app.put("/learning/audio", async (c) => {
+    if (!deps.narration) return c.json({ error: "recording is off on this server" }, 400);
+    const size = Number(c.req.header("content-length") ?? 0);
+    if (size > DEVICE_AUDIO_MAX_BYTES) return c.json({ error: "that recording is too big" }, 413);
+    const form = await c.req.formData();
+    const file = form.get("audio");
+    if (!(file instanceof Blob) || file.size > DEVICE_AUDIO_MAX_BYTES) return c.json({ error: "no recording sent" }, 400);
+    const json = (name: string) => {
+      try {
+        return JSON.parse(String(form.get(name) ?? "null")) as unknown;
+      } catch {
+        return null;
+      }
+    };
+    const take = DeviceTakeSchema.parse({ path: form.get("path"), voice: form.get("voice"), format: form.get("format"), chapters: json("chapters"), marks: json("marks") });
+    if (!(await deps.brain.read(take.path))) return c.json({ error: "no such lesson" }, 404);
+    const audio = await deps.narration.recorder.saveFromDevice(take.path, new Uint8Array(await file.arrayBuffer()), take.format, take);
+    return c.json({ audio });
   });
 
   app.get("/learning/lesson", async (c) => {

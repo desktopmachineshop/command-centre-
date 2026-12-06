@@ -897,6 +897,20 @@ export function createApi(conn: Connection, onUnauthorized?: () => void) {
       call<LessonProgress>("/learning/progress", { method: "PUT", body: JSON.stringify({ path, ...place }), keepalive: opts.keepalive }),
     setNarrator: (voice: string) => call<Narration>("/learning/narrator", { method: "PUT", headers: { "content-type": "application/json" }, body: JSON.stringify({ voice }) }),
     recordLesson: (path: string) => post<Narration>("/learning/record", { path }),
+    /** A recording this device made (learning/device-narrator.ts): the server keeps it as MP3, for every device. */
+    uploadLessonAudio: async (take: { path: string; voice: string; format: "pcm" | "file"; chapters: LessonAudio["chapters"]; marks: number[]; audio: Blob }, signal?: AbortSignal) => {
+      const form = new FormData();
+      form.set("path", take.path);
+      form.set("voice", take.voice);
+      form.set("format", take.format);
+      form.set("chapters", JSON.stringify(take.chapters));
+      form.set("marks", JSON.stringify(take.marks));
+      form.set("audio", take.audio, take.format === "pcm" ? "lesson.pcm" : "lesson.ogg");
+      // No content-type: the browser sets the multipart boundary itself.
+      const res = await fetch(`${base}/api/learning/audio`, { ...authed({}), method: "PUT", body: form, signal });
+      if (!res.ok) throw await failed(res);
+      return ((await res.json()) as { audio: LessonAudio }).audio;
+    },
     requestLesson: (topic: string, track?: string, skill?: string) => post<{ taskId: string | null }>("/learning/request", { topic, ...(track ? { track } : {}), ...(skill ? { skill } : {}) }),
     /** Asks the coach for a fresh set of topics to pick from. */
     suggestTopics: () => post<{ taskId: string | null }>("/learning/suggest", {}),

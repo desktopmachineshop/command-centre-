@@ -17,6 +17,7 @@
         <li>trips that are under way or start within two months, with their files, and your travel documents with their scans;</li>
         <li>the <wintitle>Learning</wintitle> page and the newest lessons you haven't finished, with their recordings, so they play in the car with no signal.</li>
       </ul>
+      <p>Settings under <uicontrol>General</uicontrol> has an <uicontrol>Offline</uicontrol> card: how much room the files take, <uicontrol>Save for offline now</uicontrol> (before a flight, say) and <uicontrol>Clear what's saved</uicontrol>.</p>
       <p>Saved files are capped at about 300 MB on each device; the oldest go first. A page you have never opened on this device, and that isn't in the list above, says it wasn't saved and loads once you are back online.</p>
     </section>
     <section id="read-only">

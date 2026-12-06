@@ -6,6 +6,8 @@ import type { LiveFeed } from "../live";
 import { go } from "../router";
 import { VoicePicker } from "../voice/VoicePicker";
 import { NarratorPicker } from "../learning/NarratorPicker";
+import { LessonAudioSettings } from "../learning/LessonAudioSettings";
+import { OfflineSettings } from "../offline/OfflineSettings";
 import { DriveSettings } from "../voice/drivePrefs";
 import { Icon } from "../icons";
 import { PageHead } from "../ui";
@@ -132,6 +134,7 @@ export function Settings({ api, feed, onSignOut, tab }: { api: Api; feed: LiveFe
           Manage accounts <Icon name="chevron" size={16} />
         </a>
       </div>
+      <OfflineSettings api={api} />
         </div>
       )}
       {current === "notifications" && (
@@ -167,6 +170,7 @@ export function Settings({ api, feed, onSignOut, tab }: { api: Api; feed: LiveFe
           </div>
         )}
       </div>
+      <LessonAudioSettings narration={narration} />
       <div className="card">
         <div className="card-head">
           <Icon name="drive" />

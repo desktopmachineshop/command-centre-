@@ -85,6 +85,29 @@ function samePath(url: string): string | null {
   }
 }
 
+/** Keeps one file for offline now (a recording this device just made), within the cap. */
+export async function keepFileNow(url: string): Promise<void> {
+  const path = samePath(url);
+  if (!path || typeof caches === "undefined") return;
+  try {
+    const cache = await caches.open(FILES);
+    const index = readIndex();
+    await keepFile(cache, path, index);
+    for (const old of overCap(index, new Set([path]))) {
+      await cache.delete(old);
+      delete index[old];
+    }
+    writeIndex(index);
+  } catch {
+    // kept next time warmOffline runs
+  }
+}
+
+/** How much is kept for offline on this device, in bytes (Settings). */
+export function keptFilesBytes(): number {
+  return Object.values(readIndex()).reduce((n, f) => n + f.bytes, 0);
+}
+
 let running = false;
 
 /** Fetches it all, if it hasn't been done in the last few hours (or `force`). Never throws. */
