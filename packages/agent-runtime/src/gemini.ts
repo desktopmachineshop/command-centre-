@@ -5,6 +5,7 @@ import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
 import { developerInstructions } from "./codex";
+import { callFileTool, FILE_TOOLS, FILES_SERVER, type FileRules, fileRules } from "./local-files";
 import type { AgentRunner, AgentRunRequest, AgentRunResult, McpServerConfig, OnAgentMessage } from "./runner";
 
 /** Gemini session ids are given out as `gemini:<id>`, so no other runner tries to resume one. */
@@ -56,9 +57,10 @@ const MAX_TOOL_OUTPUT = 60_000;
  * directly (no CLI). It takes the same requests as the other runners:
  *
  * - The tools are the MCP servers `allowedTools` names (`mcp__brain`, or single tools
- *   `mcp__brain__search`), called by the runner itself. There is no shell, file access or web
- *   search: a request that needs the shell ("Bash") fails at once as not available here, so a
- *   route moves it to the next agent.
+ *   `mcp__brain__search`), called by the runner itself, and the files Claude's rules in
+ *   allowedTools grant (`Read(//dir/**)`, `Write(...)`: the scratch folder, attached files,
+ *   skills; ./local-files.ts). There is no shell or web search: a request that needs the shell
+ *   ("Bash") fails at once as not available here, so a route moves it to the next agent.
  * - The system prompt and the run's skills go in as the system instruction (as for Codex).
  * - `maxTurns` bounds the model calls; the timeout bounds the run.
  * - Conversations are saved under `sessionsDir` as `gemini:<id>` so a reply can resume one.
@@ -103,8 +105,9 @@ export class GeminiRunner implements AgentRunner {
     const connections: McpConnection[] = [];
     let result: string | null = null;
     try {
-      const tools = await this.tools(request, allowed, connections);
-      const system = developerInstructions(request, false);
+      const rules = fileRules(allowed);
+      const tools = await this.tools(request, allowed, connections, rules);
+      const system = developerInstructions(request, !!rules);
       // A role's Claude model name ("sonnet") means nothing here.
       const model = request.model && !/claude|sonnet|opus|haiku|fable|gpt|codex/i.test(request.model) ? request.model : this.model;
       const maxTurns = request.maxTurns ?? 30;
@@ -164,7 +167,7 @@ export class GeminiRunner implements AgentRunner {
   }
 
   /** The MCP tools the run may use, keyed by the function name Gemini sees. */
-  private async tools(request: AgentRunRequest, allowed: string[], connections: McpConnection[]) {
+  private async tools(request: AgentRunRequest, allowed: string[], connections: McpConnection[], rules: FileRules | null) {
     const out = new Map<string, { declaration: Record<string, unknown>; mcpName: string; tool: string; connection: McpConnection }>();
     for (const [server, config] of Object.entries(request.mcpServers ?? {})) {
       const whole = allowed.includes(`mcp__${server}`);
@@ -185,6 +188,15 @@ export class GeminiRunner implements AgentRunner {
           connection,
           declaration: { name: fn, description: (tool.description ?? "").slice(0, 4000), parametersJsonSchema: cleanSchema(tool.inputSchema) },
         });
+      }
+    }
+    if (rules) {
+      const server = request.mcpServers?.[FILES_SERVER] ? `local_${FILES_SERVER}` : FILES_SERVER;
+      const connection = filesConnection(rules, request.cwd);
+      for (const tool of FILE_TOOLS) {
+        const mcpName = `mcp__${server}__${tool.name}`;
+        const fn = functionName(mcpName, out);
+        out.set(fn, { mcpName, tool: tool.name, connection, declaration: { name: fn, description: tool.description, parametersJsonSchema: tool.inputSchema } });
       }
     }
     return out;
@@ -233,6 +245,18 @@ export class GeminiRunner implements AgentRunner {
       console.error(`[${this.name}] couldn't save the conversation:`, (err as Error).message);
     }
   }
+}
+
+/** The file tools, called in this process. */
+function filesConnection(rules: FileRules, cwd: string | undefined): McpConnection {
+  return {
+    listTools: async () => FILE_TOOLS.map((t) => ({ ...t })),
+    callTool: async (name, args) => {
+      const { text, isError } = await callFileTool(rules, cwd, name, args);
+      return { content: [{ type: "text", text }], isError };
+    },
+    close: async () => {},
+  };
 }
 
 /** The API's error, worded so the fallback can tell a limit or a bad key from anything else. */

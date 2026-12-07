@@ -1,4 +1,4 @@
-import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -88,9 +88,34 @@ describe("CodexRunner", () => {
     expect(setting(args, "sandbox_mode")).toBe('"workspace-write"');
     expect(setting(args, "web_search")).toBe('"live"');
     expect(setting(args, "mcp_servers.actions")).toBe(
-      '{ url = "http://x/mcp/actions", http_headers = { Authorization = "Bearer t\\"1" }, enabled_tools = ["propose"], tool_timeout_sec = 600 }',
+      '{ url = "http://x/mcp/actions", http_headers = { Authorization = "Bearer t\\"1" }, enabled_tools = ["propose"], default_tools_approval_mode = "approve", tool_timeout_sec = 600 }',
     );
-    expect(setting(args, "mcp_servers.local")).toBe('{ command = "node", args = ["s.js"], env = { A = "1" }, tool_timeout_sec = 600 }');
+    expect(setting(args, "mcp_servers.local")).toBe('{ command = "node", args = ["s.js"], env = { A = "1" }, default_tools_approval_mode = "approve", tool_timeout_sec = 600 }');
+  });
+
+  it("lets live search open pages for WebFetch", () => {
+    expect(setting(new CodexRunner().buildArgs({ prompt: "p", allowedTools: ["WebFetch"] }), "web_search")).toBe('"live"');
+  });
+
+  it("serves the run's file rules as a files MCP server when there is no shell, and stops it after", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "codex-scratch-"));
+    const file = join(dir, "notes", "draft.md");
+    const result = await new CodexRunner({ bin: fake, env: { ...env("files"), FAKE_CODEX_FILE: file } }).run({
+      prompt: "first draft",
+      allowedTools: ["Skill", `Read(/${dir}/**)`, `Write(/${dir}/**)`, `Edit(/${dir}/**)`],
+    });
+    expect(result.status).toBe("succeeded");
+    const seen = JSON.parse(result.result!);
+    expect(seen.tools).toEqual(["read", "list", "write", "edit"]);
+    expect(seen.read).toBe("first draft");
+    expect(readFileSync(file, "utf8")).toBe("first draft");
+    expect(seen).toMatchObject({ outside: expect.stringMatching(/don't have read access/), outsideError: true });
+
+    // Approved in advance like every allowed server; with a shell, Codex's own sandbox does files instead.
+    const args = new CodexRunner().buildArgs({ prompt: "p" }, { url: "http://127.0.0.1:1/mcp", token: "t" });
+    expect(setting(args, "mcp_servers.files")).toBe('{ url = "http://127.0.0.1:1/mcp", http_headers = { Authorization = "Bearer t" }, default_tools_approval_mode = "approve", tool_timeout_sec = 60 }');
+    const shell = await new CodexRunner({ bin: fake, env: env("args") }).run({ prompt: "x", allowedTools: ["Bash", `Write(/${dir}/**)`] });
+    expect(JSON.parse(shell.result!).args.some((a: string) => a.startsWith("mcp_servers.files="))).toBe(false);
   });
 
   it("attaches images to the prompt, before the session id and the stdin marker", () => {
