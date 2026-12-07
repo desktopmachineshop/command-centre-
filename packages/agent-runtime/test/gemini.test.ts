@@ -1,4 +1,4 @@
-import { mkdtempSync, readdirSync } from "node:fs";
+import { mkdtempSync, readdirSync, readFileSync, realpathSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { AgentMessage } from "@cc/core";
@@ -58,6 +58,21 @@ describe("GeminiRunner", () => {
     // The tool's answer goes back as a function response.
     expect(api.bodies[1].contents.at(-1)).toEqual({ role: "user", parts: [{ functionResponse: { name: "mcp__brain__search", response: { result: "found for pumps" } } }] });
     expect(messages.map((m) => m.type)).toEqual(["system", "tool_use", "tool_result", "text"]);
+  });
+
+  it("reads and writes the files its rules allow, as Claude would", async () => {
+    const dir = realpathSync(mkdtempSync(join(tmpdir(), "gemini-scratch-")));
+    const file = join(dir, "draft.md");
+    const api = fakeApi([{ body: call("mcp__files__write", { path: file, content: "draft one" }) }, { body: call("mcp__files__read", { path: "/etc/hostname" }) }, { body: text("Saved.") }]);
+    const result = await new GeminiRunner({ apiKey: "k", fetch: api.f }).run({ prompt: "save a draft", allowedTools: ["Skill", `Read(/${dir}/**)`, `Write(/${dir}/**)`] });
+    expect(result).toMatchObject({ status: "succeeded", result: "Saved." });
+    expect(readFileSync(file, "utf8")).toBe("draft one");
+    expect(api.bodies[0].tools[0].functionDeclarations.map((d: { name: string }) => d.name)).toEqual(["mcp__files__read", "mcp__files__list", "mcp__files__write", "mcp__files__edit"]);
+    expect(api.bodies[2].contents.at(-1).parts[0].functionResponse.response.error).toMatch(/don't have read access/);
+    // No rules, no file tools.
+    const none = fakeApi([{ body: text("ok") }]);
+    await new GeminiRunner({ apiKey: "k", fetch: none.f }).run({ prompt: "hi", allowedTools: ["Skill"] });
+    expect(none.bodies[0].tools).toBeUndefined();
   });
 
   it("says it isn't connected without a key, and isn't available for shell tasks", async () => {

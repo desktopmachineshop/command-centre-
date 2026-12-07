@@ -1,8 +1,9 @@
 import { spawn } from "node:child_process";
-import { readdirSync, readFileSync } from "node:fs";
+import { readdirSync, readFileSync, realpathSync } from "node:fs";
 import { join } from "node:path";
 import { createInterface } from "node:readline";
 import type { AgentMessage } from "@cc/core";
+import { FILES_SERVER, type FilesEndpoint, fileRules, serveFiles } from "./local-files";
 import type { AgentRunner, AgentRunRequest, AgentRunResult, McpServerConfig, OnAgentMessage } from "./runner";
 
 export interface CodexRunnerOptions {
@@ -44,6 +45,9 @@ const MAX_INSTRUCTIONS = 100_000;
  *   `mcp__brain__search`), the shell only with "Bash" (in Codex's workspace-write sandbox: the
  *   working folder is writable, the rest read-only, no network), web search with "WebSearch".
  *   With no Bash there is no shell at all, so a task from outside input gets none, as on Claude.
+ *   Then the file rules (`Read(//dir/**)`, `Write(...)`, `Edit(...)`) are served as a "files" MCP
+ *   server on 127.0.0.1 for the run (./local-files.ts), so Codex reaches the same files Claude can.
+ * - MCP tools allowed are approved in advance, as Claude Code's --allowedTools does.
  * - The system prompt and the run's skills (`<cwd>/.claude/skills/<name>/SKILL.md`, inlined
  *   since Codex reads skill files through its shell) go in as developer instructions.
  * - `maxTurns` has no Codex equivalent; the timeout bounds the run.
@@ -63,7 +67,8 @@ export class CodexRunner implements AgentRunner {
     this.timeoutMs = options.timeoutMs ?? 15 * 60_000;
   }
 
-  buildArgs(request: AgentRunRequest): string[] {
+  /** The command line; `files` is the run's file-tools endpoint, when it has one. */
+  buildArgs(request: AgentRunRequest, files?: Pick<FilesEndpoint, "url" | "token">): string[] {
     const allowed = request.allowedTools ?? [];
     const shell = allowed.some((t) => t === "Bash" || t.startsWith("Bash("));
     const args = request.resumeSessionId ? ["exec", "resume"] : ["exec"];
@@ -74,13 +79,18 @@ export class CodexRunner implements AgentRunner {
     set("cli_auth_credentials_store", '"file"');
     set("approval_policy", '"never"');
     set("sandbox_mode", shell ? '"workspace-write"' : '"read-only"');
-    set("web_search", allowed.includes("WebSearch") ? '"live"' : '"disabled"');
+    // Live search also opens pages, which is what WebFetch gives Claude.
+    set("web_search", allowed.includes("WebSearch") || allowed.includes("WebFetch") ? '"live"' : '"disabled"');
     const model = request.model && !CLAUDE_MODEL.test(request.model) ? request.model : this.options.model;
     if (model) set("model", tomlString(model));
-    const instructions = developerInstructions(request, shell);
+    const instructions = developerInstructions(request, shell || !!files);
     if (instructions) set("developer_instructions", tomlString(instructions));
     for (const [name, server] of Object.entries(allowedMcpServers(request.mcpServers ?? {}, allowed))) {
       set(`mcp_servers.${tomlKey(name)}`, server);
+    }
+    if (files) {
+      const name = request.mcpServers?.[FILES_SERVER] ? `local_${FILES_SERVER}` : FILES_SERVER;
+      set(`mcp_servers.${name}`, `{ url = ${tomlString(files.url)}, http_headers = ${tomlTable({ Authorization: `Bearer ${files.token}` })}, default_tools_approval_mode = "approve", tool_timeout_sec = 60 }`);
     }
     // `--image=<path>` per file: the flag takes several values, and would swallow the session id and "-".
     for (const image of request.images ?? []) args.push(`--image=${image}`);
@@ -106,9 +116,22 @@ export class CodexRunner implements AgentRunner {
     }
   }
 
-  private spawnRun(request: AgentRunRequest, onMessage: OnAgentMessage): Promise<AgentRunResult> {
+  private async spawnRun(request: AgentRunRequest, onMessage: OnAgentMessage): Promise<AgentRunResult> {
+    const allowed = request.allowedTools ?? [];
+    const shell = allowed.some((t) => t === "Bash" || t.startsWith("Bash("));
+    // With a shell, Codex reads and writes through it (its sandbox); without, through the files server.
+    const rules = shell ? null : fileRules(allowed);
+    const files = rules ? await serveFiles(rules, request.cwd) : undefined;
+    try {
+      return await this.spawnCodex(request, onMessage, files);
+    } finally {
+      await files?.close();
+    }
+  }
+
+  private spawnCodex(request: AgentRunRequest, onMessage: OnAgentMessage, files: FilesEndpoint | undefined): Promise<AgentRunResult> {
     return new Promise((resolve) => {
-      const child = spawn(this.bin, this.buildArgs(request), {
+      const child = spawn(this.bin, this.buildArgs(request, files), {
         cwd: request.cwd,
         env: this.env,
         stdio: ["pipe", "pipe", "pipe"],
@@ -263,7 +286,8 @@ function toolOf(item: any): { name: string; input: unknown; output: unknown; isE
 /**
  * The MCP servers the run may use, as Codex `mcp_servers` TOML inline tables. A server is passed
  * only if allowedTools names it (`mcp__brain`) or some of its tools (`mcp__brain__search`, which
- * become its enabled_tools); Claude Code gets the same list as permission rules.
+ * become its enabled_tools), and its tools are approved in advance; Claude Code gets the same
+ * list as permission rules.
  */
 export function allowedMcpServers(servers: Record<string, McpServerConfig>, allowed: string[]): Record<string, string> {
   const out: Record<string, string> = {};
@@ -282,6 +306,9 @@ export function allowedMcpServers(servers: Record<string, McpServerConfig>, allo
       if (server.env && Object.keys(server.env).length) fields.push(`env = ${tomlTable(server.env)}`);
     }
     if (!whole) fields.push(`enabled_tools = [${tools.map(tomlString).join(", ")}]`);
+    // Approved in advance, as Claude Code's --allowedTools does: with approval_policy "never",
+    // Codex otherwise refuses every MCP call ("requires approval, but approval policy is never").
+    fields.push('default_tools_approval_mode = "approve"');
     // Actions and research can take a while; Codex's default is 60 seconds.
     fields.push("tool_timeout_sec = 600");
     out[name] = `{ ${fields.join(", ")} }`;
@@ -290,17 +317,17 @@ export function allowedMcpServers(servers: Record<string, McpServerConfig>, allo
 }
 
 /** The system prompt and the run's skills, as one developer message. */
-export function developerInstructions(request: AgentRunRequest, shell: boolean): string {
+export function developerInstructions(request: AgentRunRequest, canRead: boolean): string {
   const system = request.systemPrompt?.trim() ?? "";
   const skills = request.cwd ? readSkills(join(request.cwd, ".claude", "skills")) : [];
   if (!skills.length) return system.slice(0, MAX_INSTRUCTIONS);
-  const intro = shell
-    ? "## Skills\nThese are your skills. Follow one when the task matches its description. A skill's other files are in its folder, which you can read with the shell."
+  const intro = canRead
+    ? "## Skills\nThese are your skills. Follow one when the task matches its description. A skill's other files are in its folder, which you can read."
     : "## Skills\nThese are your skills. Follow one when the task matches its description.";
   let room = MAX_INSTRUCTIONS - system.length - intro.length - 4;
   const parts: string[] = [];
   for (const s of skills) {
-    const block = `### Skill: ${s.name}${shell ? ` (folder ${s.dir})` : ""}\n${s.body.trim()}`;
+    const block = `### Skill: ${s.name}${canRead ? ` (folder ${realOr(s.dir)})` : ""}\n${s.body.trim()}`;
     if (block.length > room) {
       parts.push(`### Skill: ${s.name}\n(Too long to include here.)`);
       continue;
@@ -309,6 +336,15 @@ export function developerInstructions(request: AgentRunRequest, shell: boolean):
     room -= block.length + 2;
   }
   return [system, intro, ...parts].filter(Boolean).join("\n\n").slice(0, MAX_INSTRUCTIONS);
+}
+
+/** A skill's folder is a link into the skills; the rules name its real folder. */
+function realOr(path: string): string {
+  try {
+    return realpathSync(path);
+  } catch {
+    return path;
+  }
 }
 
 function readSkills(dir: string): { name: string; dir: string; body: string }[] {
