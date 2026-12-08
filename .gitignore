@@ -7,6 +7,8 @@ dist/
 *.log
 data/
 coverage/
+# OpenD, fetched and built by scripts/help-site.sh
+.cache/
 
 # Agent worktrees (temporary)
 .claude/worktrees/

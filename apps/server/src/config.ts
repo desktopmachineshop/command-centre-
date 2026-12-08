@@ -74,6 +74,8 @@ const Env = z.object({
   DOCS_DIR: z.string().optional(),
   /** Built PWA to serve at /. */
   WEB_DIST_DIR: z.string().optional(),
+  /** The in-app help, packaged from docs/ by scripts/help-site.sh; served at /help. */
+  HELP_SITE_DIR: z.string().optional(),
   /** Base URL agents use to reach this server's MCP endpoints. */
   INTERNAL_BASE_URL: z.string().optional(),
   /** 64 hex chars encrypting Accounts-page secrets; unset = a key generated into DATA_DIR/credentials.key. */
@@ -281,16 +283,6 @@ const Env = z.object({
   CALENDAR_ACCOUNTS: z.string().optional(),
   // GOOGLE_CLIENT_ID / GOOGLE_CLIENT_SECRET / GOOGLE_REFRESH_TOKEN are read by parseCalendarAccounts (shared with Drive).
   // --- end pa ---
-  // --- help (see docs/SETUP.md, "In-app help") ---
-  /** The OpenD docs site the help panel and "?" button open. */
-  OPEND_DOCS_URL: z.url({ protocol: /^https?$/ }).default("https://command-centre.opend.app"),
-  /** App name in the docs' help-contexts.yaml and resourceid appname. */
-  OPEND_HELP_APP: z.string().regex(/^[\w-]+$/).default("command-centre"),
-  /** OpenD embed secret (the docs site's OPEND_EMBED_SECRET). Unset = help opens the docs site in a new tab. */
-  OPEND_EMBED_SECRET: z.string().min(32, "OPEND_EMBED_SECRET must be at least 32 characters").optional(),
-  /** Slug of the OpenD organization the signed-in users are readers in, if any. */
-  OPEND_ORG: z.string().optional(),
-  // --- end help ---
 });
 
 function odooConfig(e: z.infer<typeof Env>) {
@@ -364,6 +356,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env) {
     skillsDir: resolve(e.SKILLS_DIR ?? "../../skills"),
     docsDir: resolve(e.DOCS_DIR ?? "../../docs"),
     webDistDir: e.WEB_DIST_DIR ? resolve(e.WEB_DIST_DIR) : undefined,
+    helpSiteDir: e.HELP_SITE_DIR ? resolve(e.HELP_SITE_DIR) : undefined,
     internalBaseUrl: e.INTERNAL_BASE_URL ?? `http://127.0.0.1:${e.PORT}`,
     credentialsKey: e.CREDENTIALS_KEY,
     /** ODOO_EVENTS as given, for when Odoo is first set up on the Accounts page. */
@@ -462,12 +455,6 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env) {
       googlePickerApiKey: e.GOOGLE_PICKER_API_KEY || (undefined as string | undefined),
       /** Google Maps Platform key with the Geocoding API: Travel looks up Eircodes, and what OpenStreetMap can't find, there. */
       googleMapsApiKey: e.GOOGLE_MAPS_API_KEY || (undefined as string | undefined),
-    },
-    help: {
-      docsUrl: e.OPEND_DOCS_URL.replace(/\/+$/, ""),
-      app: e.OPEND_HELP_APP,
-      embedSecret: e.OPEND_EMBED_SECRET,
-      org: e.OPEND_ORG || undefined,
     },
     storage: storageConfig(e), // storage
   };

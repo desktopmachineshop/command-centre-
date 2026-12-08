@@ -11,7 +11,8 @@
     "dev": "turbo run dev --parallel",
     "typecheck": "turbo run typecheck",
     "test": "turbo run test",
-    "check": "turbo run typecheck test"
+    "check": "turbo run typecheck test",
+    "help-site": "bash scripts/help-site.sh build .cache/help-site"
   },
   "devDependencies": {
     "@types/node": "^22.19.0",

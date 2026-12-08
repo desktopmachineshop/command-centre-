@@ -39,7 +39,7 @@ import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { serveStatic } from "@hono/node-server/serve-static";
 import { compress } from "hono/compress";
 import { type Context, Hono } from "hono";
-import { sessionFromUpgrade } from "./accounts/http";
+import { requirePageSession, sessionFromUpgrade } from "./accounts/http";
 import type { ScryptParams } from "./accounts/password";
 import { DmsIdSignIn } from "./accounts/dmsid";
 import { AuthService } from "./accounts/service";
@@ -74,6 +74,7 @@ import { type Caller, mcpRoutes } from "./mcp/endpoints";
 import { createOpsMcpServer, ServerLog } from "./ops";
 import { createGithubMcpServer } from "./github-mcp";
 import { createHelpMcpServer, HelpDocs } from "./help-docs";
+import { helpSiteRoutes } from "./http/help-site";
 import { seedHowWeWork } from "./how-we-work";
 import { Pipeline } from "./pipeline";
 import { NotificationService, startNotificationJobs, teeNotifier } from "./notifications/service";
@@ -1229,7 +1230,7 @@ export function createServer(config: Config, overrides: Overrides = {}) {
         const clientId = c.pa.googleAccounts[0]?.credentials.clientId;
         return { accounts, pickerApiKey: c.pa.googlePickerApiKey ?? null, appId: clientId ? (/^(\d+)-/.exec(clientId)?.[1] ?? null) : null };
       },
-    }, integrations, claudeSetup, codexSetup, agentModels: new AgentModelCatalog(() => agentConfig, overrides.integrationsFetch), org, desktop: desktopDeps, chatFiles, help: config.help, linkPreviews: new LinkPreviews(overrides.researchFetch), davinci, cards, learning: { timeZone: config.timezone, noteActivity: () => writeActivityNote(brain, pool, new Date(), config.timezone), narration: learningNarration, progress: new LessonProgress(pool), listening, prep: lessonPrep } }));
+    }, integrations, claudeSetup, codexSetup, agentModels: new AgentModelCatalog(() => agentConfig, overrides.integrationsFetch), org, desktop: desktopDeps, chatFiles, linkPreviews: new LinkPreviews(overrides.researchFetch), davinci, cards, learning: { timeZone: config.timezone, noteActivity: () => writeActivityNote(brain, pool, new Date(), config.timezone), narration: learningNarration, progress: new LessonProgress(pool), listening, prep: lessonPrep } }));
   app.route(
     "/mcp",
     mcpRoutes({
@@ -1244,6 +1245,8 @@ export function createServer(config: Config, overrides: Overrides = {}) {
       setHandover: (taskId, text) => store.setHandover(taskId, text), // ./handover.ts
     }),
   );
+  // The in-app help: docs/ packaged into static pages (scripts/help-site.sh), for signed-in users.
+  app.route("/", helpSiteRoutes({ dir: config.helpSiteDir, signedIn: requirePageSession(auth, authHttp) }));
   // Uploaded media, public at unguessable URLs so Instagram and Threads can fetch it.
   // Streamed from the BlobStore (volume, cache or Drive); the URL scheme is unchanged.
   app.route("/media", mediaRoutes(storage));
