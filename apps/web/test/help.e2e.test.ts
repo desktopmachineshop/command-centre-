@@ -1,8 +1,8 @@
 /**
- * Context-sensitive help (src/help.ts): every help key in the app exists in the docs, the
- * header "?" and F1 open the OpenD panel on the current route, and without an embed secret
- * "?" opens a context link in a new tab. The browser part runs in real Chromium with the
- * server and the docs site mocked, and is skipped when no Chromium is installed.
+ * Context-sensitive help (src/help.ts): every help key in the app exists in the docs, and the
+ * header "?" and F1 open the help page for the route and the focused field in a new tab, from
+ * the server's /help. The browser part runs in real Chromium with the server mocked, and is
+ * skipped when no Chromium is installed.
  */
 import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import type { AddressInfo } from "node:net";
@@ -17,7 +17,7 @@ import TOPICS from "../src/help-topics.json";
 
 const CHROMIUM = process.env.PW_CHROMIUM ?? "/opt/pw-browsers/chromium";
 const SHOTS = process.env.HELP_SHOTS; // a folder for screenshots, when set
-const DOCS = "https://command-centre.opend.app";
+const DOCS = "/help";
 const here = (p: string) => fileURLToPath(new URL(p, import.meta.url));
 
 const files = (dir: string, ext: string): string[] =>
@@ -76,19 +76,6 @@ describe("help keys", () => {
   });
 });
 
-/** A stand-in for the docs site's /embed/opend-help.js that records every call. */
-const FAKE_WIDGET = `
-  window.__help = [];
-  let open = false;
-  window.OpenDHelp = {
-    init: (o) => window.__help.push(["init", { docsUrl: o.docsUrl, app: o.app, token: typeof o.getToken }]),
-    setContext: (c) => window.__help.push(["setContext", c]),
-    open: (c) => { open = true; window.__help.push(["open", c ?? null]); },
-    close: () => { open = false; window.__help.push(["close"]); },
-    toggle: (c) => { open = !open; window.__help.push(["toggle", c ?? null]); },
-    isOpen: () => open,
-  };`;
-
 describe.skipIf(!existsSync(CHROMIUM))("help button (Playwright)", () => {
   let vite: ViteDevServer;
   let browser: Browser;
@@ -107,7 +94,7 @@ describe.skipIf(!existsSync(CHROMIUM))("help button (Playwright)", () => {
     await vite?.close();
   });
 
-  async function open(page: Page, embed: boolean, hash = "#/inbox") {
+  async function open(page: Page, hash = "#/inbox") {
     await page.addInitScript(() => {
       (window as unknown as { WebSocket: unknown }).WebSocket = class {
         send() {}
@@ -118,12 +105,10 @@ describe.skipIf(!existsSync(CHROMIUM))("help button (Playwright)", () => {
         return null;
       }) as typeof window.open;
     });
-    await page.route(`${DOCS}/embed/opend-help.js`, (route) => route.fulfill({ contentType: "text/javascript", body: FAKE_WIDGET }));
     await page.route("**/api/**", async (route) => {
       const path = new URL(route.request().url()).pathname.replace(/^\/api/, "");
       const json = (data: unknown, code = 200) => route.fulfill({ status: code, contentType: "application/json", body: JSON.stringify(data) });
       if (path === "/auth/me") return json({ via: "session", user: { id: "u1", email: "dave@example.com", name: "Dave" } });
-      if (path === "/help/config") return json({ docsUrl: DOCS, app: "command-centre", embed });
       if (path === "/stats") return json({ day: "2026-11-03", pendingApprovals: 1, costTodayUsd: 0.4, costTodayByVertical: {}, budgets: { globalUsd: 5, verticals: {} } });
       if (path === "/verticals") return json([{ id: "dms", name: "Desktop Machine Shop" }]);
       if (path === "/proposals") return json([]);
@@ -135,36 +120,25 @@ describe.skipIf(!existsSync(CHROMIUM))("help button (Playwright)", () => {
     await page.goto(`${base}/${hash}`);
     await page.getByRole("button", { name: /Help for this page/ }).waitFor({ timeout: 20_000 });
   }
-  const calls = (page: Page) => page.evaluate(() => (window as unknown as { __help?: unknown[] }).__help ?? []);
+  const opened = (page: Page) => page.evaluate(() => (window as unknown as { __opened?: string[] }).__opened ?? []);
 
-  it("loads the OpenD widget, follows the route, and opens on ? and F1", async () => {
+  it("? opens the help page for the route in a new tab", async () => {
     const page = await browser.newPage({ viewport: { width: 1280, height: 800 } });
     const errors: string[] = [];
     page.on("pageerror", (e) => errors.push(e.message));
-    await open(page, true);
-    await expect.poll(() => calls(page)).toContainEqual(["setContext", { path: "/inbox" }]);
-    expect((await calls(page))[0]).toEqual(["init", { docsUrl: DOCS, app: "command-centre", token: "function" }]);
-
-    await page.evaluate(() => (location.hash = "#/approvals"));
-    await expect.poll(() => calls(page)).toContainEqual(["setContext", { path: "/approvals" }]);
-
+    await open(page, "#/approvals");
     await page.getByRole("button", { name: /Help for this page/ }).click();
-    expect(await calls(page)).toContainEqual(["toggle", null]);
-    await page.getByRole("button", { name: /Help for this page/ }).click(); // closes it again
-    await page.keyboard.press("F1");
-    expect((await calls(page)).at(-1)).toEqual(["open", null]);
+    expect(await opened(page)).toEqual([`${DOCS}/topics/work/approvals.html`]);
     if (SHOTS) await page.screenshot({ path: `${SHOTS}/help-button-desktop.png` });
     expect(errors).toEqual([]);
   }, 60_000);
 
-  it("without an embed secret, ? opens the help page for the route and the focused field", async () => {
+  it("F1 opens the focused field's section", async () => {
     const page = await browser.newPage({ viewport: { width: 390, height: 800 } });
-    await open(page, false, "#/chat");
+    await open(page, "#/chat");
     await page.getByRole("combobox", { name: "Send to" }).focus();
     await page.keyboard.press("F1");
-    const opened = await page.evaluate(() => (window as unknown as { __opened?: string[] }).__opened ?? []);
-    expect(opened).toEqual([`${DOCS}/topics/work/chat.html#send-to`]);
-    expect(await calls(page)).toEqual([]); // no widget loaded
+    expect(await opened(page)).toEqual([`${DOCS}/topics/work/chat.html#send-to`]);
     if (SHOTS) await page.screenshot({ path: `${SHOTS}/help-button-phone.png` });
   }, 60_000);
 });

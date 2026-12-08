@@ -3060,24 +3060,36 @@ checkout is logged as `[code] checkout of … failed: …`.
 
 ## In-app help
 
-The user guide is an [OpenD](https://docs.opend.app) docs project in this folder: `opend.config.yaml`,
-`maps/command-centre.ditamap` and the DITA topics in `topics/`. The OpenD site
-<https://command-centre.opend.app> builds it on every push to the default branch (`site.releaseRefs` in
-`opend.config.yaml`). The Markdown files here are developer notes and are not published.
+The user guide is an [OpenD](https://github.com/desktopmachineshop/OpenD) docs project in this folder: `opend.config.yaml`,
+`maps/command-centre.ditamap` and the DITA topics in `topics/`. The Markdown files here are developer notes and
+are not published. There is no docs site to run: `scripts/help-site.sh` builds the guide into static pages and
+the server serves them at `/help` (`apps/server/src/http/help-site.ts`), to signed-in users only.
+
+- `scripts/help-site.sh install` fetches OpenD at the commit pinned in the script (`OPEND_REF`) and builds it
+  into `.cache/opend`; `scripts/help-site.sh build OUT` checks `docs/` with `opend validate --strict` (an error
+  or a warning fails it) and packages it into `OUT` with `opend package`. `pnpm help-site` does both, into
+  `.cache/help-site`. Bump `OPEND_REF` to take a newer OpenD.
+- The Dockerfile's `help` stage runs it, so a deploy whose docs don't validate fails to build, and copies the
+  pages to `/app/help-site` (`HELP_SITE_DIR`). The CI image smoke test checks they are there.
+- `/help/*` needs the session cookie of a user with an app role; anyone else is redirected to `/`, the sign-in
+  screen. The admin token doesn't open it (a browser tab can't send it). The pages have no scripts, and are sent
+  with a policy that allows none. Without `HELP_SITE_DIR`, `/help` says the help isn't installed.
+- In development, run `pnpm help-site` and start the server with `HELP_SITE_DIR=../../.cache/help-site`.
 
 In the app, the **?** button in the top bar and **F1** open help for the page in use (`apps/web/src/help.ts`):
 
 - The hash route is sent as a path (`#/task/123` is `/task/123`), and `docs/help-contexts.yaml` maps it to a
   context key such as `inbox.task`.
 - Fields, buttons and panes carry more specific keys: `data-help-key="approvals.revise"` on a control, and
-  `data-help-pane="org.policies"` on a pane or dialog. The panel opens on the focused field's help, then
-  the last button pressed, then the pane, then the page. A key without its own topic falls back to its
+  `data-help-pane="org.policies"` on a pane or dialog. Help opens on the focused field's help, then the
+  pane, then the page. A key without its own topic falls back to its
   parent.
 - Topics declare keys with `<resourceid appname="command-centre" appid="…"/>`, in the prolog of the page or
   of a nested topic (which opens the page at that section). `apps/web/test/help.e2e.test.ts` fails if the
   app uses a key the docs don't declare, or a page in `NAV` has no route.
-- Without the help panel, **?** opens the page for the key in a new tab, from `apps/web/src/help-topics.json`.
-  After changing keys in the docs, regenerate it with `pnpm --filter @cc/web help-topics`; the test fails until you do.
+- **?** opens the page for the key in a new tab, at `/help/…` on the server the app talks to, from
+  `apps/web/src/help-topics.json`. After changing keys in the docs, regenerate it with
+  `pnpm --filter @cc/web help-topics`; the test fails until you do. The service worker leaves `/help` to the server.
 
 The agents read the same docs. Every run gets the read-only `help` MCP server (`apps/server/src/help-docs.ts`):
 `search_help`, `read_help_topic` and `list_help_topics` over the DITA topics (with each page's route from
@@ -3091,14 +3103,5 @@ Settings:
 | Variable | Default | |
 | --- | --- | --- |
 | `DOCS_DIR` | `../../docs` (`/app/docs` in the image) | The docs folder the agents' `help` server reads. |
-| `OPEND_DOCS_URL` | `https://command-centre.opend.app` | The docs site, and the `aud` of embed tokens: it must match the site's public URL exactly. |
-| `OPEND_HELP_APP` | `command-centre` | The app name in `help-contexts.yaml` and in each `resourceid`. |
-| `OPEND_EMBED_SECRET` | unset | The docs site's embed secret (32+ characters). Without it, **?** opens the help page in a new tab (the docs site signs you in first if it is private). |
-| `OPEND_ORG` | unset | The OpenD organization slug the users are readers in, if any. |
-
-With `OPEND_EMBED_SECRET` set, the PWA loads `/embed/opend-help.js` from the docs site and the panel signs in
-with a 5-minute HS256 token from `GET /api/help/token` (`apps/server/src/http/help.ts`), naming the signed-in
-user's email. On the docs site, set the same embed secret, add the app's origin (such as
-`https://command.desktopmachineshop.com`) to the embed origins, and register each user's email as a reader. A
-session signed in with the admin token has no email, so it always gets the new-tab fallback.
+| `HELP_SITE_DIR` | unset (`/app/help-site` in the image) | The packaged help pages, served at `/help`. |
 

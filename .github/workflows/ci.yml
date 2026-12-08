@@ -59,6 +59,9 @@ jobs:
             -e ADMIN_TOKEN=ci-admin-token-0123456789 -e AGENT_RUNNER=echo command-centre
           for i in $(seq 1 30); do curl -sf localhost:8080/healthz && break; sleep 2; done
           curl -sf localhost:8080/healthz || { docker logs cc; exit 1; }
+          # The help is in the image, and only for signed-in users: anyone else is sent to sign in.
+          docker exec cc test -f /app/help-site/index.html
+          test "$(curl -s -o /dev/null -w '%{http_code} %{redirect_url}' localhost:8080/help/)" = "302 http://localhost:8080/"
           curl -sf -X POST localhost:8080/api/chat -H "authorization: Bearer ci-admin-token-0123456789" \
             -H "content-type: application/json" -d '{"text":"smoke test"}'
           docker logs cc

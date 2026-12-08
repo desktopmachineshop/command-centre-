@@ -26,6 +26,17 @@ ARG RAILWAY_GIT_COMMIT_SHA
 RUN pnpm --filter @cc/web build && pnpm --filter @cc/server build
 RUN pnpm --filter @cc/server deploy --prod --legacy /out
 
+# The in-app help: docs/ packaged by OpenD into static pages, served at /help (HELP_SITE_DIR).
+# OpenD is fetched and built first, so that layer is reused until its pin changes.
+FROM node:22-slim AS help
+RUN apt-get update && apt-get install -y --no-install-recommends git ca-certificates && rm -rf /var/lib/apt/lists/*
+ENV COREPACK_ENABLE_DOWNLOAD_PROMPT=0
+WORKDIR /src
+COPY scripts/help-site.sh scripts/
+RUN OPEND_DIR=/opend scripts/help-site.sh install
+COPY docs docs
+RUN OPEND_DIR=/opend scripts/help-site.sh build /help-site
+
 FROM node:22-slim
 # git: agents' code checkouts. ca-certificates: HTTPS for git and the Claude API.
 # bsdutils: `script`, the terminal "Connect Claude" runs `claude setup-token` in.
@@ -52,6 +63,7 @@ COPY skills ./skills
 COPY docs/topics ./docs/topics
 COPY docs/maps ./docs/maps
 COPY docs/help-contexts.yaml docs/*.md ./docs/
+COPY --from=help /help-site ./help-site
 
 # MALLOC_ARENA_MAX: fewer glibc malloc arenas, so freed memory is handed back instead of
 # lingering as fragmentation (Railway bills resident memory by the minute).
@@ -62,6 +74,7 @@ ENV NODE_ENV=production \
     SKILLS_DIR=/app/skills \
     DOCS_DIR=/app/docs \
     WEB_DIST_DIR=/app/web \
+    HELP_SITE_DIR=/app/help-site \
     HOME=/data/home
 # Runs as root: Railway mounts volumes root-owned. /data holds the brain and Claude config;
 # mount a volume there (Railway volume, or the named volume in docker-compose.yml).

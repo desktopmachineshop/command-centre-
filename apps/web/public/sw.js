@@ -54,7 +54,8 @@ self.addEventListener("fetch", (event) => {
   // Files kept for offline (src/offline/warm.ts): trip documents, lesson recordings.
   if (TRAVEL_FILE.test(url.pathname)) return event.respondWith(fileOrKept(req));
   if (url.pathname.startsWith("/media/")) return event.respondWith(keptOrFile(req));
-  if (["/api", "/ws", "/mcp", "/media", "/oauth", "/version.json", "/sw.js"].some((p) => url.pathname.startsWith(p))) return;
+  // The help (/help) is the server's own pages, signed in by cookie: never this app's page.
+  if (["/api", "/ws", "/mcp", "/media", "/oauth", "/help", "/version.json", "/sw.js"].some((p) => url.pathname.startsWith(p))) return;
   if (req.mode === "navigate") return event.respondWith(page(req));
   // Built files have the hash of their contents in their names: what's kept here is always right.
   if (url.pathname.startsWith("/assets/")) return event.respondWith(kept(req));

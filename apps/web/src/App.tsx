@@ -238,8 +238,8 @@ function Shell({ conn, onSignOut, onUnauthorized }: { conn: Connection; onSignOu
   const install = useInstall();
   const update = useUpdate();
   const [verticals, setVerticals] = useState<Record<string, VerticalInfo>>({});
-  // Context-sensitive help: the "?" button and F1 open the docs for this page (see help.ts).
-  const help = useHelp(conn, `${page}/${id ?? ""}`);
+  // Context-sensitive help: the "?" button and F1 open the help for this page (see help.ts).
+  const openHelp = useHelp(conn);
 
   useEffect(() => {
     let warming: ReturnType<typeof setTimeout> | undefined;
@@ -436,9 +436,9 @@ function Shell({ conn, onSignOut, onUnauthorized }: { conn: Connection; onSignOu
               <button
                 type="button"
                 className="ghost icon-btn icon-link help-btn"
-                onClick={help.toggle}
+                onClick={openHelp}
                 aria-label="Help for this page (F1)"
-                title={help.embedded ? "Help for this page (F1)" : "Help for this page (opens the docs, F1)"}
+                title="Help for this page (opens in a new tab, F1)"
               >
                 <Icon name="help" />
               </button>

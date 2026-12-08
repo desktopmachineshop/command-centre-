@@ -158,6 +158,23 @@ export function requireApiAuth(auth: AuthService, opts: AuthHttpOptions): Middle
   };
 }
 
+/**
+ * For pages opened in a browser tab (the help at /help): a session cookie with an app role, else
+ * a redirect to the app, which shows the sign-in screen. Read-only GETs, so no CSRF check.
+ */
+export function requirePageSession(auth: AuthService, opts: AuthHttpOptions): MiddlewareHandler {
+  return async (c, next) => {
+    const token = readSessionToken(c);
+    const found = token ? await auth.authenticate(token, clientIp(c, opts.trustedProxyHops)) : null;
+    if (!found || !API_ROLES.includes(found.user.role)) {
+      c.header("cache-control", "no-store");
+      return c.redirect("/", 302);
+    }
+    if (found.refreshed) setSessionCookie(c, token!);
+    await next();
+  };
+}
+
 /** For the WebSocket upgrade: a session from the cookie, only when the Origin is our own (no cross-site hijacking). */
 export async function sessionFromUpgrade(c: Context, auth: AuthService, opts: AuthHttpOptions): Promise<{ user: UserRecord; sessionId: string } | null> {
   const token = readSessionToken(c);
