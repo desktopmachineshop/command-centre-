@@ -75,6 +75,41 @@ describe("GeminiRunner", () => {
     expect(none.bodies[0].tools).toBeUndefined();
   });
 
+  it("searches the web and reads pages, each as a grounded request of its own", async () => {
+    const grounded = (t: string, meta: Record<string, unknown>) => ({ candidates: [{ content: { role: "model", parts: [{ text: t }] }, finishReason: "STOP", ...meta }] });
+    const api = fakeApi([
+      { body: call("web_search", { query: "Tormach 1100MX price" }) },
+      { body: grounded("It costs about $16,000.", { groundingMetadata: { groundingChunks: [{ web: { uri: "https://vertexaisearch.example/abc", title: "tormach.com" } }] } }) },
+      { body: call("web_fetch", { url: "https://tormach.com/1100mx", prompt: "what is the spindle speed?" }) },
+      { body: grounded("10,000 rpm.", { urlContextMetadata: { urlMetadata: [{ retrievedUrl: "https://tormach.com/1100mx", urlRetrievalStatus: "URL_RETRIEVAL_STATUS_SUCCESS" }] } }) },
+      { body: text("About $16,000, with a 10,000 rpm spindle.") },
+    ]);
+    const messages: AgentMessage[] = [];
+    const result = await new GeminiRunner({ apiKey: "k", fetch: api.f }).run({ prompt: "price?", allowedTools: ["Skill", "WebSearch", "WebFetch"] }, (m) => messages.push(m));
+    expect(result).toMatchObject({ status: "succeeded", result: "About $16,000, with a 10,000 rpm spindle." });
+    // The run's own requests carry the functions; each search or read is a request with the built-in tool alone.
+    expect(api.bodies[0].tools[0].functionDeclarations.map((d: { name: string }) => d.name)).toEqual(["web_search", "web_fetch"]);
+    expect(api.bodies[1].tools).toEqual([{ google_search: {} }]);
+    expect(api.bodies[1].contents[0].parts[0].text).toContain("Tormach 1100MX price");
+    expect(api.bodies[1].systemInstruction).toBeUndefined();
+    expect(api.bodies[2].contents.at(-1).parts[0].functionResponse.response.result).toBe("It costs about $16,000.\n\nSources:\n- tormach.com: https://vertexaisearch.example/abc");
+    expect(api.bodies[3].tools).toEqual([{ url_context: {} }]);
+    expect(api.bodies[3].contents[0].parts[0].text).toMatch(/https:\/\/tormach.com\/1100mx[\s\S]*what is the spindle speed\?/);
+    expect(api.bodies[4].contents.at(-1).parts[0].functionResponse.response.result).toBe("10,000 rpm.\n\nSources:\n- https://tormach.com/1100mx");
+    // Reported under Claude's names, so the transcript reads the same whichever agent ran.
+    expect(messages.filter((m) => m.type === "tool_use").map((m) => (m as { name: string }).name)).toEqual(["WebSearch", "WebFetch"]);
+  });
+
+  it("has no web without WebSearch or WebFetch, and refuses a page that isn't a web address", async () => {
+    const none = fakeApi([{ body: text("ok") }]);
+    await new GeminiRunner({ apiKey: "k", fetch: none.f }).run({ prompt: "hi", allowedTools: ["Skill"] });
+    expect(none.bodies[0].tools).toBeUndefined();
+    const api = fakeApi([{ body: call("web_fetch", { url: "file:///etc/passwd" }) }, { body: text("couldn't") }]);
+    await new GeminiRunner({ apiKey: "k", fetch: api.f }).run({ prompt: "x", allowedTools: ["WebFetch"] });
+    expect(api.bodies).toHaveLength(2);
+    expect(api.bodies[1].contents.at(-1).parts[0].functionResponse.response.error).toMatch(/http\(s\) address/);
+  });
+
   it("says it isn't connected without a key, and isn't available for shell tasks", async () => {
     expect(await new GeminiRunner().run({ prompt: "hi" })).toMatchObject({ status: "failed", error: expect.stringMatching(/isn't connected/) });
     expect(await new GeminiRunner({ apiKey: "k" }).run({ prompt: "hi", allowedTools: ["Bash"] })).toMatchObject({ status: "failed", error: expect.stringMatching(/isn't available/) });
