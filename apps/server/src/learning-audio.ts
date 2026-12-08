@@ -533,6 +533,30 @@ export interface RecorderState {
   lastError: { path: string; error: string } | null;
 }
 
+/** Lessons a device was to record: give it this long before the server does. */
+export const DEVICE_GRACE_MS = 2 * 3600_000;
+
+/**
+ * Lessons released without a recording that no device recorded in DEVICE_GRACE_MS (the phone was
+ * locked, the page closed, the device too slow), released within the last `withinMs`: the server
+ * records these once, rather than leave them to be read out live by its voice at every listen.
+ */
+export async function lessonsLeftUnrecorded(
+  brain: { summaries(folder: string): Promise<{ path: string; frontmatter: Frontmatter }[]> },
+  now: Date,
+  withinMs = 3 * 24 * 3600_000,
+): Promise<string[]> {
+  const out: string[] = [];
+  for (const note of await brain.summaries("learning/lessons/")) {
+    const fm = note.frontmatter;
+    const released = typeof fm.released === "string" ? Date.parse(fm.released) : NaN;
+    if (fm.status !== "ready" || fm.audio || Number.isNaN(released)) continue;
+    const age = now.getTime() - released;
+    if (age >= DEVICE_GRACE_MS && age <= withinMs) out.push(note.path);
+  }
+  return out;
+}
+
 /**
  * Records the lessons Dave asks for (a first recording, a new narrator, a fixed pronunciation),
  * one at a time, so the server's own voice still answers Drive mode between sentences. It doesn't

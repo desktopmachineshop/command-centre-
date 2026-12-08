@@ -107,7 +107,7 @@ import { refreshExpiringTokens } from "./integrations/refresh"; // --- integrati
 import { kindOfAccount, platformOfKind } from "./integrations/effective";
 import { scheduleShouldFire, seedCompetitorRegistries } from "./competitors";
 import { LessonProgress, ListeningPresence, refileRetiredThemes, seedLearning, writeActivityNote } from "./learning";
-import { LessonRecorder, narratorOf, PronunciationList, setNarrator } from "./learning-audio";
+import { LessonRecorder, lessonsLeftUnrecorded, narratorOf, PronunciationList, setNarrator } from "./learning-audio";
 import { imageKeeper, PrepStore, ReleaseDesk } from "./learning-release";
 import { PgSnapshotStore } from "./research";
 import { LinkPreviews } from "./link-preview";
@@ -1196,10 +1196,10 @@ export function createServer(config: Config, overrides: Overrides = {}) {
     mediaUrl: (id) => `/media/${id}`,
     log: (line) => console.log(line),
   });
-  // Drafts are checked and then released (./learning-release.ts). The server no longer records
-  // them on its own: narration is the heaviest thing it did (a voice model, the recogniser and
-  // ffmpeg for half an hour a day), so lessons are recorded only when Dave asks
-  // (POST /learning/record) and are otherwise read by the device's own voice.
+  // Drafts are checked and then released (./learning-release.ts). The server doesn't record them
+  // as they are released: narration is the heaviest thing it did (a voice model, the recogniser and
+  // ffmpeg for half an hour a day). The device that asked for a lesson records it; the server
+  // records one when that device can't (POST /learning/record) or hasn't within two hours (below).
   const lessonPrep = new PrepStore(pool);
   const releaseDesk = new ReleaseDesk({
     brain,
@@ -1406,6 +1406,22 @@ export function createServer(config: Config, overrides: Overrides = {}) {
         // travel: trip folders on Drive, now and every 15 minutes (changes made in the app sync within seconds).
         void tripFolders.sweep();
         setInterval(() => void tripFolders.sweep(), 15 * 60_000).unref();
+        // learning: a lesson no device recorded within two hours is recorded here, once (each try is
+        // per process: a failing one isn't retried every hour).
+        const triedRecording = new Set<string>();
+        setInterval(
+          () =>
+            void lessonsLeftUnrecorded(brain, new Date())
+              .then((paths) => {
+                for (const path of paths.filter((p) => !triedRecording.has(p))) {
+                  triedRecording.add(path);
+                  console.log(`[learning] ${path}: no device recorded it, recording it here`);
+                  lessonRecorder.request(path);
+                }
+              })
+              .catch((err) => console.error("[learning] looking for unrecorded lessons:", (err as Error).message)),
+          30 * 60_000,
+        ).unref();
       }
       if (queue instanceof PgBossTaskQueue) await queue.start();
       await queue.work((taskId) => pipeline.runTask(taskId));
