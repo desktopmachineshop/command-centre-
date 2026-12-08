@@ -5,7 +5,7 @@ import { usePaused } from "../offline/online";
 import { useLessonPlayer } from "../learning/player";
 import { localPlace, progressPercent, startingPlace, useLessonAudio } from "../learning/global-player";
 import { chapterAt, clock, SPEEDS } from "../learning/recording";
-import { askedLessonArrived, type DeviceRecording, forgetLessonAsked, noteLessonAsked, recordOnDevice, recordsHere, stopDeviceRecording, useDeviceRecording } from "../learning/device-narrator";
+import { askedLessonsArrived, type DeviceRecording, getDeviceRecording, lessonAskedHandled, noteLessonAsked, recordOnDevice, recordsHere, stopDeviceRecording, useDeviceRecording } from "../learning/device-narrator";
 import { prettyVoice } from "../learning/NarratorPicker";
 import { SkillMap } from "../learning/SkillMap";
 import { estimateMarks, lessonScript, minutesLeft, partAt, type Script } from "../learning/script";
@@ -604,23 +604,38 @@ function Library({ view }: { view: LearningView }) {
 }
 
 /**
- * A lesson this device asked for (in the last day) that has arrived without a recording: record it
- * here, in the background, rather than on the server.
+ * The lessons this device asked for (in the last day) that have arrived without a recording: each
+ * is recorded here, in the background, rather than on the server. When this device doesn't record
+ * lessons (the server was chosen, it is too slow, or the narrator isn't one it has) or the
+ * recording fails, the server records it instead, so it doesn't stay unrecorded and read out live.
  */
 function useRecordWhatThisDeviceAsked(api: Api, view: LearningView | null) {
   const device = useDeviceRecording();
   useEffect(() => {
-    if (!view?.narration || !recordsHere(view.narration.narrator)) return;
+    if (!view?.narration) return;
     if (device && (device.phase === "voice" || device.phase === "recording" || device.phase === "saving")) return;
     const listed = [...(view.todays ? [view.todays] : []), ...view.lessons];
-    const arrived = askedLessonArrived(listed);
-    if (!arrived || arrived.status !== "ready" || arrived.audio) return;
-    forgetLessonAsked();
+    const arrived = askedLessonsArrived(listed).filter((l) => l.status === "ready" && !l.audio);
+    if (!arrived.length) return;
     const narrator = view.narration.narrator;
+    const onServer = (path: string) => (view.narration?.available ? api.recordLesson(path).catch(() => {}) : Promise.resolve());
+    if (!recordsHere(narrator)) {
+      for (const l of arrived) {
+        lessonAskedHandled(l.path);
+        void onServer(l.path);
+      }
+      return;
+    }
+    const next = arrived[0]!;
+    lessonAskedHandled(next.path);
     void api
-      .lesson(arrived.path)
+      .lesson(next.path)
       .then(({ lesson, body }) => recordOnDevice(api, { path: lesson.path, title: lesson.title, body }, narrator))
-      .catch(() => {});
+      .then((audio) => {
+        // Stopped by Dave: left as it is. Anything else: the server records it.
+        if (!audio && getDeviceRecording()?.error !== "Stopped.") void onServer(next.path);
+      })
+      .catch(() => void onServer(next.path));
   }, [view, device?.phase]);
 }
 

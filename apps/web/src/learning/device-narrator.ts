@@ -239,6 +239,11 @@ const subscribe = (l: () => void) => (listeners.add(l), () => listeners.delete(l
 let controller: AbortController | null = null;
 
 /** The recording under way on this device, or just finished or failed. */
+/** This device's recording now (outside React). */
+export function getDeviceRecording(): DeviceRecording | null {
+  return state;
+}
+
 export function useDeviceRecording(): DeviceRecording | null {
   useSyncExternalStore(subscribe, () => version);
   return state;
@@ -312,37 +317,43 @@ function readAsked(): Asked | null {
 
 /** This device just asked for a lesson ("Write the next lesson" or a topic). */
 export function noteLessonAsked(now = Date.now()): void {
+  // Asked again before the last one arrived: what was listed then still counts as there already.
+  const pending = readAsked();
+  const known = pending && now - pending.at <= 24 * 3600_000 ? pending.known : null;
   try {
-    localStorage.setItem(ASKED, JSON.stringify({ at: now, known: null } satisfies Asked));
+    localStorage.setItem(ASKED, JSON.stringify({ at: now, known } satisfies Asked));
   } catch {
     // not remembered
   }
 }
 
 /**
- * The lesson this device asked for, once it has arrived: the first lesson listed that wasn't there
- * when it asked (the lessons listed just after asking are noted as known; writing takes minutes).
- * Null while waiting, or when it asked more than a day ago or not at all.
+ * The lessons this device asked for that have arrived and aren't seen to yet: those listed that
+ * weren't there when it asked (the lessons listed just after asking are noted as known; writing
+ * takes minutes). Empty while waiting, or when it asked more than a day ago or not at all.
  */
-export function askedLessonArrived<L extends { path: string }>(lessons: L[], now = Date.now()): L | null {
+export function askedLessonsArrived<L extends { path: string }>(lessons: L[], now = Date.now()): L[] {
   const asked = readAsked();
-  if (!asked || now - asked.at > 24 * 3600_000) return null;
+  if (!asked || now - asked.at > 24 * 3600_000) return [];
   if (!asked.known) {
     try {
       localStorage.setItem(ASKED, JSON.stringify({ ...asked, known: lessons.map((l) => l.path) } satisfies Asked));
     } catch {
       // not remembered: nothing is recorded by itself
     }
-    return null;
+    return [];
   }
   const known = new Set(asked.known);
-  return lessons.find((l) => !known.has(l.path)) ?? null;
+  return lessons.filter((l) => !known.has(l.path));
 }
 
-export function forgetLessonAsked(): void {
+/** One lesson that arrived is seen to (recorded here, or handed to the server): the others still wait. */
+export function lessonAskedHandled(path: string): void {
+  const asked = readAsked();
+  if (!asked?.known) return;
   try {
-    localStorage.removeItem(ASKED);
+    localStorage.setItem(ASKED, JSON.stringify({ ...asked, known: [...asked.known, path] } satisfies Asked));
   } catch {
-    // nothing kept
+    // not remembered
   }
 }

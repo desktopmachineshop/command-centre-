@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { addToCheck, compareHeard, parseHeardFine, PronunciationList, soundsOff, hasFfmpeg, MIX_RATE, PRONUNCIATION_PATH, PRONUNCIATION_TEMPLATE, recordLesson, saveDeviceRecording, spellOut, unknownAcronyms } from "../src/learning-audio";
+import { addToCheck, compareHeard, DEVICE_GRACE_MS, lessonsLeftUnrecorded, parseHeardFine, PronunciationList, soundsOff, hasFfmpeg, MIX_RATE, PRONUNCIATION_PATH, PRONUNCIATION_TEMPLATE, recordLesson, saveDeviceRecording, spellOut, unknownAcronyms } from "../src/learning-audio";
 import { spawnSync } from "node:child_process";
 import { parseNote, serializeNote } from "@cc/brain";
 import { parseLexicon } from "@cc/voice/lesson";
@@ -240,5 +240,29 @@ describe.skipIf(!ffmpeg)("recording a lesson (ffmpeg)", () => {
     expect(deleted).toEqual(["take-1.mp3"]);
     await expect(saveDeviceRecording(deps as never, path, new Uint8Array(100), "pcm", take)).rejects.toThrow("empty");
     await expect(saveDeviceRecording(deps as never, "learning/lessons/nope.md", pcm, "pcm", take)).rejects.toThrow("no lesson");
+  });
+});
+
+describe("lessons no device recorded", () => {
+  it("are the ready ones without audio, released more than two hours and less than three days ago", async () => {
+    const now = new Date("2026-12-08T12:00:00Z");
+    const ago = (ms: number) => new Date(now.getTime() - ms).toISOString();
+    const note = (path: string, frontmatter: Record<string, unknown>) => ({ path: `learning/lessons/${path}.md`, frontmatter });
+    const folders: string[] = [];
+    const brain = {
+      summaries: async (folder: string) => {
+        folders.push(folder);
+        return [
+          note("left", { status: "ready", released: ago(DEVICE_GRACE_MS + 60_000) }),
+          note("recorded", { status: "ready", released: ago(5 * 3600_000), audio: { id: "x" } }),
+          note("just-released", { status: "ready", released: ago(30 * 60_000) }),
+          note("old", { status: "ready", released: ago(4 * 24 * 3600_000) }),
+          note("draft", { status: "preparing" }),
+          note("never-released", { status: "ready" }),
+        ];
+      },
+    };
+    expect(await lessonsLeftUnrecorded(brain, now)).toEqual(["learning/lessons/left.md"]);
+    expect(folders).toEqual(["learning/lessons/"]);
   });
 });

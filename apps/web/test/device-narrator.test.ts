@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { askedLessonArrived, type DeviceVoice, deviceVoiceOf, LESSON_RATE, narrate, noteLessonAsked, recordsHere, setLessonAudioPlace, TooSlowError } from "../src/learning/device-narrator";
+import { askedLessonsArrived, lessonAskedHandled, type DeviceVoice, deviceVoiceOf, LESSON_RATE, narrate, noteLessonAsked, recordsHere, setLessonAudioPlace, TooSlowError } from "../src/learning/device-narrator";
 import { oggOpus, oggPage, toPcm16 } from "../src/learning/ogg-opus";
 import { lessonScript } from "../src/learning/script";
 
@@ -71,12 +71,17 @@ describe("recording a lesson on this device", () => {
 
   it("records the lesson it asked for when it arrives, not one that was already there", () => {
     const now = Date.now();
-    expect(askedLessonArrived([{ path: "a" }], now)).toBeNull(); // never asked
+    expect(askedLessonsArrived([{ path: "a" }], now)).toEqual([]); // never asked
     noteLessonAsked(now);
-    expect(askedLessonArrived([{ path: "old" }], now)).toBeNull(); // just asked: these were there already
-    expect(askedLessonArrived([{ path: "old" }], now + 60_000)).toBeNull();
-    expect(askedLessonArrived([{ path: "new" }, { path: "old" }], now + 120_000)).toEqual({ path: "new" });
-    expect(askedLessonArrived([{ path: "new" }], now + 25 * 3600_000)).toBeNull(); // a day on, it's dropped
+    expect(askedLessonsArrived([{ path: "old" }], now)).toEqual([]); // just asked: these were there already
+    expect(askedLessonsArrived([{ path: "old" }], now + 60_000)).toEqual([]);
+    // Asked again before it arrived: what was there before still counts as old.
+    noteLessonAsked(now + 90_000);
+    expect(askedLessonsArrived([{ path: "new" }, { path: "new2" }, { path: "old" }], now + 120_000)).toEqual([{ path: "new" }, { path: "new2" }]);
+    // Each is seen to in turn; the other still waits.
+    lessonAskedHandled("new");
+    expect(askedLessonsArrived([{ path: "new" }, { path: "new2" }, { path: "old" }], now + 130_000)).toEqual([{ path: "new2" }]);
+    expect(askedLessonsArrived([{ path: "new2" }], now + 25 * 3600_000)).toEqual([]); // a day on, it's dropped
   });
 });
 
