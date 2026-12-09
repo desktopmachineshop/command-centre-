@@ -29,13 +29,12 @@ describe("the assistant and its specialists", () => {
     expect(of("dms")).toEqual(["low-stock-check:false", "reddit-scout:true", "competitor-watch:true"]);
     expect(of("personal")).toEqual(["evening-wrap:false"]);
     expect(of("openv")).toEqual(["reddit-scout:true", "competitor-watch:true"]);
-    expect(of("opend")).toEqual(["reddit-scout:true", "competitor-watch:true"]);
     expect(of("3dpandme")).toEqual(["reddit-scout:true", "competitor-watch:true"]);
     expect(chiefOfStaff.schedules.map((s) => s.id)).toEqual(["morning-brief", "daily-lesson"]);
   });
 
   it("gives every business that markets itself the Reddit and research tools, the scout and the competitor watch", () => {
-    for (const id of ["dms", "3dpandme", "openv", "opend"]) {
+    for (const id of ["dms", "3dpandme", "openv"]) {
       const v = verticals.find((x) => x.id === id)!;
       expect(v.mcpServers, id).toEqual(expect.arrayContaining(["reddit", "research"]));
       expect(v.skills, id).toEqual(expect.arrayContaining(["reddit-marketing", "competitor-analysis", "social-platform-guide"]));

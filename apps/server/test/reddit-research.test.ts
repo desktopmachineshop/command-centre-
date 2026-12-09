@@ -165,7 +165,7 @@ describe.skipIf(!DB_URL)("reddit and research (integration)", () => {
     await db.connect();
     const { rows } = await db.query("select path, body from brain_notes where path like '%/competitors.md' order by path");
     await db.end();
-    expect(rows.map((r) => r.path)).toEqual(["3dpandme/competitors.md", "dms/competitors.md", "opend/competitors.md", "openv/competitors.md"]);
+    expect(rows.map((r) => r.path)).toEqual(["3dpandme/competitors.md", "dms/competitors.md", "openv/competitors.md"]);
     expect(parseRegistry(rows[1].body)).toEqual([]);
     expect(rows[1].body).toContain("# Competitors: Desktop Machine Shop");
   });

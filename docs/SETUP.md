@@ -802,7 +802,7 @@ Gmail, Google Workspace, Microsoft 365 / Outlook.com, or Odoo's own mail server.
   image itself (old .doc files and HEIC photos can't be read). An email task's prompt lists its attachments with the call
   that reads them. A run sees only its own business's mailboxes, while the assistant, on work
   Dave started, sees every one. A business gets it through `mcpServers: [..., "mail"]` (personal,
-  DMS, 3dpandme, OpenV and OpenD in the shipped manifests). It is mounted only while at least one inbox is configured. Mail is outside input: once a run has
+  DMS, 3dpandme and OpenV in the shipped manifests). It is mounted only while at least one inbox is configured. Mail is outside input: once a run has
   read mail, its proposals are drafts (brain notes still save) and its handoffs carry that, just
   as for a task started by an email.
 - A mailbox that fails to connect is retried with backoff (5 s doubling to 5 min) and logged as
@@ -822,7 +822,7 @@ Set `EMAIL_ACCOUNTS` to a one-line JSON array (an example is in `.env.example`):
 
 - `id`: short and stable. It appears in dedupe keys, checkpoints and reply payloads, so don't
   rename it once the account is live.
-- `vertical`: where the mail's tasks go (`dms`, `personal`, `openv`, `opend`, ...).
+- `vertical`: where the mail's tasks go (`dms`, `personal`, `openv`, ...).
 - `displayName`: the From name, and how the agent signs replies.
 - `secure: true` means implicit TLS (IMAP 993, SMTP 465). With `secure: false` (SMTP 587),
   STARTTLS is used when the server offers it.
@@ -1864,7 +1864,7 @@ Each social account is one entry in the `SOCIAL_ACCOUNTS` JSON array, with
 
 **One account, several businesses (cross-posting).** An account has one home **Business**, and
 **Also posts for** on its card lists other businesses that may post from it too (one business id
-per line: `dms`, `3dpandme`, `openv`, `opend`, `personal`; `alsoVerticals` in the JSON). Agents
+per line: `dms`, `3dpandme`, `openv`, `personal`; `alsoVerticals` in the JSON). Agents
 working for any of those businesses can propose posts and replies from it, the composer lets you
 combine it with their accounts, and a Reddit account shared this way counts as that business's
 for its Reddit scout. Messages that arrive on the account still go to its home business.
@@ -2236,7 +2236,7 @@ As Railway JSON instead of the Accounts page (`SOCIAL_ACCOUNTS`):
 ### Reading Reddit (no account needed)
 
 Agents read Reddit through the read-only **`reddit`** tools, mounted at `/mcp/reddit` for the
-businesses that market themselves (DMS, 3dpandme, OpenV, OpenD) and for the assistant:
+businesses that market themselves (DMS, 3dpandme, OpenV) and for the assistant:
 
 | Tool | What it returns |
 |---|---|
@@ -2267,12 +2267,12 @@ businesses that market themselves (DMS, 3dpandme, OpenV, OpenD) and for the assi
 - **Everything Reddit returns is outside content.** Results are labelled as such, and a task
   that has read Reddit has every later proposal held for your approval (see "Outside content and
   approvals" under Research below).
-- **Reddit scout.** DMS and 3dpandme now have the weekday `reddit-scout` schedule OpenV and OpenD
-  already had (11:37 and 11:51; the SaaS ones at 11:23). It searches with these tools, reads each
+- **Reddit scout.** DMS and 3dpandme now have the weekday `reddit-scout` schedule OpenV already
+  had (11:37 and 11:51; OpenV's at 11:23). It searches with these tools, reads each
   subreddit's rules and the account's own history, and proposes at most three disclosed replies
   as **one batch**. The DMS and 3dpandme scouts **start the day a Reddit account is connected for
   that business** and are skipped until then (without one they could not read subreddit rules,
-  so could only send drafts); OpenV's and OpenD's run as before. To run one now, ask in Chat
+  so could only send drafts); OpenV's runs as before. To run one now, ask in Chat
   ("dms: run the Reddit scout"). Turn a scout off or change its time under **Businesses → the
   business → Schedules**.
 
@@ -2506,7 +2506,7 @@ What it does:
 ### YouTube
 
 The adapter uses the **YouTube Data API v3** for one channel (e.g. 3dpandme, or a channel for
-OpenV / OpenD videos), with OAuth 2.0 and a refresh token.
+OpenV videos), with OAuth 2.0 and a refresh token.
 
 What it does:
 
@@ -2638,8 +2638,8 @@ or schedules deliberately, the lock doesn't affect the default flow.
    }
    ```
 
-   For the OpenV and OpenD channels, add one entry each with their own `refreshToken` and
-   `channelId`, in their verticals. They can share the client id and secret.
+   For an OpenV channel, add another entry with its own `refreshToken` and `channelId`, in its
+   vertical. They can share the client id and secret.
 6. **Revoking:** remove access at <https://myaccount.google.com/permissions>, or delete the OAuth
    client. Then run step 4 again.
 
@@ -2687,7 +2687,7 @@ are no keys, and the tools read only public pages.
 ### The research tools
 
 The read-only **`research`** server (`/mcp/research`, `packages/research`) is given to DMS,
-3dpandme, OpenV, OpenD and the assistant:
+3dpandme, OpenV and the assistant:
 
 | Tool | What it does |
 |---|---|
@@ -2740,7 +2740,7 @@ come back as `warnings` the agent must pass on.
 ### The weekly competitor watch
 
 Each business has a `competitor-watch` schedule, early on Monday (DMS 06:10, 3dpandme 06:22,
-OpenV 06:34, OpenD 06:46, London time). **It does nothing, and costs nothing, while the
+OpenV 06:34, London time). **It does nothing, and costs nothing, while the
 business's registry lists no competitors**: the server checks the note before starting a run. Add
 a competitor (ask in Chat, or write a section in the note) and the next Monday's run snapshots
 each one, compares, writes `<date>-watch.md`, and notifies you only if something changed that

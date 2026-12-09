@@ -223,7 +223,7 @@ describe("video.produce chain", () => {
     const bad = { spec: { title: "Demo", product: "OpenD", type: "promo", format: "vertical", scenes: [{ type: "intro" }] } };
     let message = "";
     try {
-      await executor.validate!(bad, { vertical: "opend" });
+      await executor.validate!(bad, { vertical: "openv" });
     } catch (err) {
       message = (err as Error).message;
     }
@@ -547,7 +547,7 @@ describe.skipIf(!DB_URL)("video.produce in the server", () => {
 
   it("forceDraft holds an action the vertical would run automatically", async () => {
     const held = await ctx.server.actions.propose(
-      { vertical: "opend", actionType: "brain.write", summary: "Note", payload: { path: "opend/x.md", body: "x" } },
+      { vertical: "openv", actionType: "brain.write", summary: "Note", payload: { path: "openv/x.md", body: "x" } },
       { forceDraft: "test reason" },
     );
     expect(held).toMatchObject({ status: "pending", policy: "draft", payload: { policyDowngrade: { from: "auto", reason: "test reason" } } });

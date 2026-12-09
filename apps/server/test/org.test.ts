@@ -164,7 +164,7 @@ describe("org tree", () => {
     });
     expect(tree.root.stats.costUsd).toBeCloseTo(0.6);
     for (const gone of ["reportsTo", "children", "lead", "intents", "implicit"]) expect(tree.root).not.toHaveProperty(gone);
-    expect(tree.root.verticals.map((v) => v.id)).toEqual(["personal", "dms", "3dpandme", "openv", "opend", "command-centre"]);
+    expect(tree.root.verticals.map((v) => v.id)).toEqual(["personal", "dms", "3dpandme", "openv", "command-centre"]);
 
     const shop = tree.root.verticals.find((v) => v.id === "dms")!;
     expect(shop).toMatchObject({

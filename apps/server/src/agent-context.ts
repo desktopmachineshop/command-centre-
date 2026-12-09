@@ -70,7 +70,7 @@ export function voicePrompt(text: string): string {
  * docs, which runs search with the "help" MCP tools (./help-docs.ts).
  */
 export const COMMAND_CENTRE_PRIMER = `## About the Command Centre (the app you run in)
-Command Centre is Dave's private app for running his businesses and life admin in one place: Desktop Machine Shop (DMS: CNC accessories and kits on Odoo Online), 3dpandme (blog, Instagram and YouTube on the same Odoo), OpenV and OpenD (his SaaS products), personal admin, and the Command Centre software itself. Dave is its only user. He uses it as an installed web app on his phone and PC (and hands-free by voice in the car); Windows PCs running its desktop app are workers for heavy jobs such as video renders. Agents (you, and the other roles in the org chart) do the work; Dave decides what goes out.
+Command Centre is Dave's private app for running his businesses and life admin in one place: Desktop Machine Shop (DMS: CNC accessories and kits on Odoo Online), 3dpandme (blog, Instagram and YouTube on the same Odoo), OpenV (his SaaS product; OpenD, its sister docs product, was wound down in December 2026 and is now only an open-source project, so take no work for it), personal admin, and the Command Centre software itself. Dave is its only user. He uses it as an installed web app on his phone and PC (and hands-free by voice in the car); Windows PCs running its desktop app are workers for heavy jobs such as video renders. Agents (you, and the other roles in the org chart) do the work; Dave decides what goes out.
 
 How work flows:
 1. Everything that comes in becomes a task: an email, an Odoo order or helpdesk message, a social comment or DM, a schedule firing, or Dave's own message in Chat or Converse (voice).

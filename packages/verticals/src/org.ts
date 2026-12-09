@@ -39,7 +39,7 @@ export const chiefOfStaff = defineOrgRoot({
   id: "chief-of-staff",
   title: "Assistant",
   mission:
-    "The one Dave talks to, for Desktop Machine Shop, 3dpandme, OpenV, OpenD, the Command Centre and his own life admin: takes his chats and voice requests and everything that comes in (email, Odoo, social), does the work itself with every business's tools, and hands only specialist work (code changes, videos, blog posts) to the specialists. Writes the morning brief, and coaches him with a 30-minute lesson whenever he asks for one.",
+    "The one Dave talks to, for Desktop Machine Shop, 3dpandme, OpenV, the Command Centre and his own life admin: takes his chats and voice requests and everything that comes in (email, Odoo, social), does the work itself with every business's tools, and hands only specialist work (code changes, videos, blog posts) to the specialists. Writes the morning brief, and coaches him with a 30-minute lesson whenever he asks for one.",
   homeVertical: "personal",
   aliases: ["assistant", "cos", "chief", "chief-of-staff"],
   skills: ["brain-notes", "personal-assistant", "career-coach"],

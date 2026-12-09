@@ -116,10 +116,10 @@ describe.skipIf(!DB_URL)("budgets, retry and rollover", () => {
     const alerts = ctx.notifier.sent.filter((n) => n.title.startsWith("Budget reached"));
     expect(alerts).toEqual([expect.objectContaining({ title: "Budget reached: Desktop Machine Shop" })]);
     // Other verticals keep running.
-    expect((await webhook("opend", "Signup")).status).toBe("done");
+    expect((await webhook("openv", "Signup")).status).toBe("done");
 
     const stats = (await ctx.api("/api/stats")).body;
-    expect(stats.costTodayByVertical).toEqual({ dms: 1.2, opend: 0.6 });
+    expect(stats.costTodayByVertical).toEqual({ dms: 1.2, openv: 0.6 });
     expect(stats.costTodayUsd).toBeCloseTo(1.8);
     expect(stats.budgets).toEqual({ globalUsd: 3, verticals: { dms: 1 } });
     expect((await ctx.api("/api/tasks?status=deferred")).body).toHaveLength(2);
@@ -137,7 +137,7 @@ describe.skipIf(!DB_URL)("budgets, retry and rollover", () => {
 
   it("applies the global budget across verticals", async () => {
     runner.defaultCost = 1.6;
-    await webhook("opend", "Signup 1");
+    await webhook("openv", "Signup 1");
     await webhook("openv", "Signup 2");
     const blocked = await webhook("personal", "Reminder");
     expect(blocked.status).toBe("deferred");
@@ -147,7 +147,7 @@ describe.skipIf(!DB_URL)("budgets, retry and rollover", () => {
 
   it("retries failed tasks", async () => {
     runner.steps.push({ fail: true });
-    const failed = await webhook("opend", "Broken");
+    const failed = await webhook("openv", "Broken");
     expect(failed.status).toBe("failed");
     await ctx.api(`/api/tasks/${failed.id}/retry`, { method: "POST" });
     await ctx.queue.drain();

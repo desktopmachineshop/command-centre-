@@ -131,8 +131,7 @@ always needs Dave (refunds always need Dave, for example), are kept as each busi
 
 - `packages/verticals/src/how-we-work.ts` (`howWeWork`) turns a business's areas of work (the old
   roles' titles, missions, autonomy notes and KPIs) into markdown. The areas are in each manifest
-  (`AREAS` in `dms.ts`, `personal.ts` and `3dpandme.ts`; `saasAreas` in `saas-org.ts` for OpenV and
-  OpenD).
+  (`AREAS` in `dms.ts`, `personal.ts` and `3dpandme.ts`; `saasAreas` in `saas-org.ts` for OpenV).
 - At startup, `seedHowWeWork` (`apps/server/src/how-we-work.ts`) writes it to the brain as
   `<brainFolder>/how-we-work.md` (e.g. `dms/how-we-work.md`), once: only where that path has never
   existed, so Dave's edits, and a note he deleted, stand. If Dave had edited a business's roles on
@@ -141,14 +140,21 @@ always needs Dave (refunds always need Dave, for example), are kept as each busi
 - From then on the note is Dave's to edit on the Brain page. The assistant's charter names each
   business's note and tells it to read it before working on that business.
 
+## Winding a business down
+
+OpenD was wound down in December 2026. Its manifest is gone, so nothing runs, routes or is
+scheduled for it, and its id is in `RETIRED_VERTICALS` (`packages/verticals/src/index.ts`): its old
+tasks keep their tag and colour, its brain folder and videos stay, and its saved org change is
+ignored rather than reported. Its webhook ingress answers 404. To wind down another business, do
+the same.
+
 ## Schedules
 
 - The assistant's own: `morning-brief` (07:00 weekdays, on), in its home business `personal`.
 - A business's `schedules` run as the assistant in that business: `dms` `low-stock-check` (off),
   `personal` `evening-wrap` (off); `reddit-scout` (weekdays, on; for `dms` and `3dpandme` skipped
   until a Reddit account is connected for the business) and `competitor-watch` (Mondays, on,
-  skipped while the business's competitor registry is empty) for `dms`, `3dpandme`, `openv` and
-  `opend`.
+  skipped while the business's competitor registry is empty) for `dms`, `3dpandme` and `openv`.
 - A specialist's `schedules` run as that specialist: the Software Lead's `file-issues` and
   `assess-performance`.
 

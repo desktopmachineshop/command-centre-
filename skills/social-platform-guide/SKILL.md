@@ -129,7 +129,7 @@ propose it only when Dave asks for it or hands you a finished video. Never inven
   - Put the searchable words first ("ER11 collet guide: sizes, nuts and runout"), because the
     end is cut off in search results and on phones.
   - Be honest: no clickbait, no ALL CAPS, at most one emoji.
-  - For OpenV and OpenD, name the product and the job ("OpenV: trace requirements to tests in
+  - For OpenV, name the product and the job ("OpenV: trace requirements to tests in
     5 minutes").
 - **Description** (`text`): up to **5000 bytes**. Emoji and accented letters take more than one
   byte, so leave headroom. No `<` or `>`.

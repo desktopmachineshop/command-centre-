@@ -6,7 +6,7 @@ import type { VideoProject, VideoProjectStore, VideoRevision } from "./video-pro
 /**
  * READ-ONLY tools over the video projects, at /mcp/video: what was produced, each project's
  * spec (the thing video.revise edits), which assets are stored, what was rendered and how it
- * got there. "Make the hook shorter on last week's OpenD reel" starts here: find the project,
+ * got there. "Make the hook shorter on last week's OpenV reel" starts here: find the project,
  * read its spec, propose a video.revise.
  */
 
@@ -48,9 +48,9 @@ export function createVideoMcpServer(store: VideoProjectStore, onlyVertical: str
     "list_video_projects",
     {
       description:
-        "The video projects (every produced video is one), newest change first: id, title, business, latest revision and its status, length and URL. Use it to find the video someone means (\"last week's OpenD reel\") before get_video_project. Read-only.",
+        "The video projects (every produced video is one), newest change first: id, title, business, latest revision and its status, length and URL. Use it to find the video someone means (\"last week's OpenV reel\") before get_video_project. Read-only.",
       inputSchema: {
-        vertical: z.string().regex(/^[a-z0-9][a-z0-9-]{0,39}$/).optional().describe("only this business, e.g. opend"),
+        vertical: z.string().regex(/^[a-z0-9][a-z0-9-]{0,39}$/).optional().describe("only this business, e.g. openv"),
         query: z.string().min(1).optional().describe("words from the title"),
         include_archived: z.boolean().default(false),
         limit: z.number().int().min(1).max(100).default(20),

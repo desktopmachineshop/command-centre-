@@ -24,8 +24,8 @@ export const REDDIT_SCOUT_ID = "reddit-scout";
  * Businesses whose scout waits for a Reddit account: the server skips the firing until one is
  * connected for the business (apps/server competitors.ts). Without an account Reddit gives a
  * server only its feeds (no subreddit rules), so the scout could draft but not propose; for the
- * shop and the channel, which never had a scout, that isn't worth a daily run. OpenV's and
- * OpenD's scouts run as they always have, sending Dave drafts when there is no account.
+ * shop and the channel, which never had a scout, that isn't worth a daily run. OpenV's scout runs
+ * as it always has, sending Dave drafts when there is no account.
  */
 export const SCOUT_WAITS_FOR_ACCOUNT: readonly string[] = ["dms", "3dpandme"];
 

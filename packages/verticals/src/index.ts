@@ -11,7 +11,6 @@ import {
 import threeDPandMe from "./3dpandme";
 import commandCentre from "./command-centre";
 import dms from "./dms";
-import opend from "./opend";
 import openv from "./openv";
 import { chiefOfStaff } from "./org";
 import personal from "./personal";
@@ -22,8 +21,17 @@ export { COMPETITOR_WATCH_ID, competitorRegistryPath, REDDIT_SCOUT_ID, SCOUT_WAI
 export { INTERNAL_AUTO_POLICIES } from "./policies";
 export { parseRolePrefix, routeRole, type RoleRoute } from "./routing";
 
-/** All verticals. To add one, create a manifest file and list it here. */
-export const verticals: readonly VerticalManifest[] = [personal, dms, threeDPandMe, openv, opend, commandCentre];
+/**
+ * All verticals. To add one, create a manifest file and list it here. To wind one down, remove it
+ * here and add its id to RETIRED_VERTICALS: its old tasks, notes and videos stay readable.
+ */
+export const verticals: readonly VerticalManifest[] = [personal, dms, threeDPandMe, openv, commandCentre];
+
+/**
+ * Businesses that were wound down: OpenD (December 2026, when its hosted service closed). Nothing
+ * runs or is routed for them; a saved org change for one is ignored rather than reported.
+ */
+export const RETIRED_VERTICALS: ReadonlySet<string> = new Set(["opend"]);
 
 /** Fallback vertical for events nothing else claims. */
 export const DEFAULT_VERTICAL = "personal";

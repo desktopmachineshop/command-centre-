@@ -1,6 +1,6 @@
 import { type OrgConfig, type OrgTree, ROOT_ROLE_ID, type VerticalOrgEdit } from "@cc/core";
 import { INTERNAL_AUTO_POLICIES } from "@cc/verticals";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { DB_URL, makeServer, resetDatabase } from "./helpers";
 
 const wholesale = {
@@ -35,7 +35,7 @@ describe.skipIf(!DB_URL)("org editing from the app", () => {
 
   it("starts from the code manifests", async () => {
     const c = await config();
-    expect(c.verticals.map((v) => v.unit)).toEqual(["personal", "dms", "3dpandme", "openv", "opend", "command-centre"]);
+    expect(c.verticals.map((v) => v.unit)).toEqual(["personal", "dms", "3dpandme", "openv", "command-centre"]);
     const dms = c.verticals[1]!;
     expect(dms).toMatchObject({ overridden: false, version: 0, problem: null, name: "Desktop Machine Shop", mcpServers: ["brain", "odoo", "pa", "mail", "sendcloud", "video", "reddit", "research"] });
     expect(dms.current).toEqual(dms.base);
@@ -129,6 +129,21 @@ describe.skipIf(!DB_URL)("org editing from the app", () => {
     expect(tree.root.verticals.find((v) => v.id === "dms")!.specialists.map((r) => r.id)).not.toContain("wholesale");
     // The other saved change still runs.
     expect(tree.root.mission).toBe("Keeps Dave focused.");
+  });
+
+  it("ignores, without a warning, a saved change for a business that was wound down", async () => {
+    await ctx.server.store.pool.query("insert into org_overrides (unit, data, version, updated_by) values ('opend', $1, 1, 'dave')", [JSON.stringify({ roles: [], policies: {} })]);
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    try {
+      await ctx.server.org.load();
+      expect(warn.mock.calls.flat().join(" ")).not.toContain("opend");
+    } finally {
+      warn.mockRestore();
+      await ctx.server.store.pool.query("delete from org_overrides where unit = 'opend'");
+    }
+    expect((await config()).verticals.map((v) => v.unit)).not.toContain("opend");
+    // The other saved changes still run.
+    expect(((await ctx.api("/api/org")).body as OrgTree).root.mission).toBe("Keeps Dave focused.");
   });
 
   it("brings a save from before a code change up to date, and keeps what Dave removed removed", async () => {

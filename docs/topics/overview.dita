@@ -2,7 +2,7 @@
 <!DOCTYPE concept PUBLIC "-//OASIS//DTD DITA Concept//EN" "concept.dtd">
 <concept id="overview">
   <title><keyword keyref="app-name">Command Centre</keyword> overview</title>
-  <shortdesc>Command Centre is one place to run Desktop Machine Shop, 3dpandme, OpenV, OpenD and personal life admin. Agents do the work; you decide what goes out.</shortdesc>
+  <shortdesc>Command Centre is one place to run Desktop Machine Shop, 3dpandme, OpenV and personal life admin. Agents do the work; you decide what goes out.</shortdesc>
   <prolog>
     <resourceid appname="command-centre" appid="overview"/>
   </prolog>

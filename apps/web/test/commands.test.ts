@@ -6,7 +6,6 @@ const aliases = buildAliases([
   { id: "dms", name: "Desktop Machine Shop" },
   { id: "3dpandme", name: "3dpandme" },
   { id: "openv", name: "OpenV" },
-  { id: "opend", name: "OpenD" },
 ]);
 const p = (text: string) => parseCommand(text, aliases);
 

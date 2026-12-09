@@ -11,7 +11,7 @@ import {
   type VerticalManifest,
   VerticalOrgEdit,
 } from "@cc/core";
-import { issueLines, mergeOrgEdit, OrgError, type OrgOverrides, type VerticalRegistry } from "@cc/verticals";
+import { issueLines, mergeOrgEdit, OrgError, type OrgOverrides, RETIRED_VERTICALS, type VerticalRegistry } from "@cc/verticals";
 import type { Pool } from "./db/pool";
 
 /** A save over a version that is no longer the latest (someone else saved first). */
@@ -66,7 +66,8 @@ export class OrgConfigService {
 
   /**
    * Loads the saved changes and applies them. One that no longer fits the code (a role
-   * whose intent the code removed, say) is left out and reported, so the rest still run.
+   * whose intent the code removed, say) is left out and reported, so the rest still run. One for a
+   * business that was wound down (RETIRED_VERTICALS) is kept in the table but ignored, unreported.
    */
   async load(): Promise<void> {
     const { rows } = await this.pool.query("select unit, data, version, updated_by, updated_at from org_overrides order by unit");
@@ -76,6 +77,7 @@ export class OrgConfigService {
     this.problems.clear();
     let good: OrgOverrides = {};
     for (const [unit, s] of this.saved) {
+      if (RETIRED_VERTICALS.has(unit)) continue;
       try {
         const next = this.with(good, unit, s.data);
         this.registry.check(next);
