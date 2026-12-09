@@ -1,7 +1,7 @@
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
-import { BRANDS, Brand, lintQuality, lintSpec, PRODUCTS, parseSpec, VideoRenderPayload, VideoSpec } from "../src";
+import { BRANDS, Brand, lintQuality, lintSpec, PRODUCTS, parseSpec, RETIRED_PRODUCTS, VideoRenderPayload, VideoSpec } from "../src";
 import { sampleSpec } from "../sample/opend-walkthrough";
 import { minimalSpec } from "./helpers";
 
@@ -14,8 +14,15 @@ describe("VideoSpec", () => {
 
   it("keeps each brand's guidelines in skills/video-reel/brands with the same brand kit as the code", () => {
     expect(Object.keys(BRANDS).sort()).toEqual([...PRODUCTS].sort());
+    const guidelines = (product: string) => fileURLToPath(new URL(`../../../skills/video-reel/brands/${product}.md`, import.meta.url));
     for (const product of PRODUCTS) {
-      const md = readFileSync(fileURLToPath(new URL(`../../../skills/video-reel/brands/${product}.md`, import.meta.url)), "utf8");
+      // A wound-down product keeps its brand kit for its stored videos, and has no guidelines.
+      if (RETIRED_PRODUCTS.includes(product)) {
+        expect(existsSync(guidelines(product)), product).toBe(false);
+        expect(() => parseSpec({ ...minimalSpec(), product, brand: BRANDS[product] }), product).not.toThrow();
+        continue;
+      }
+      const md = readFileSync(guidelines(product), "utf8");
       const kit = md.match(/## Brand kit[\s\S]*?```json\n([\s\S]*?)\n```/)?.[1];
       expect(kit, product).toBeDefined();
       expect(Brand.parse(JSON.parse(kit!)), product).toEqual(BRANDS[product]);

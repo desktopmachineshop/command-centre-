@@ -79,8 +79,14 @@ export const BRANDS = {
   },
 } satisfies Record<string, Brand>;
 
-/** Brands (= vertical ids) a video can be made for. */
+/** Brands (= vertical ids) a video can be made for, and that stored videos were made for. */
 export const PRODUCTS = ["openv", "opend", "dms", "3dpandme"] as const;
+
+/**
+ * Products that were wound down (OpenD, December 2026): their stored videos still parse, but the
+ * video-reel skill has no guidelines for them, so no new video is written for one.
+ */
+export const RETIRED_PRODUCTS: readonly (typeof PRODUCTS)[number][] = ["opend"];
 
 const Selector = z.string().min(1).max(500);
 const Ms = (max: number) => z.number().int().min(0).max(max);
