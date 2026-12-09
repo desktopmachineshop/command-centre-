@@ -89,9 +89,9 @@ the brand's voice. Say what the viewer sees as it happens. Spell out what TTS wo
         { "action": "click", "selector": "text=widget.dita" },
         { "action": "highlight", "selector": "[data-tab=visual]", "ms": 1200 }
       ] },
-    { "id": "cta", "kind": "outro", "heading": "OpenD", "cta": "Read the editor guide", "url": "docs.opend.app", "narration": "Read the editor guide at docs dot open D dot app." }
+    { "id": "cta", "kind": "outro", "heading": "OpenD", "cta": "Get it on GitHub", "url": "github.com/desktopmachineshop/OpenD", "narration": "Get Open D free on GitHub." }
   ],
-  "sources": [{ "tool": "opend.read_topic", "ref": "opend:topics/editor/editor-edit", "note": "Visual tab, Files page" }]
+  "sources": [{ "tool": "github", "ref": "opend:site/topics/editor/editor-edit.dita", "note": "Visual tab, Files page" }]
 }
 ```
 

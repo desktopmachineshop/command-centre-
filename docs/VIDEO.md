@@ -328,7 +328,8 @@ committed file has hard cuts); run the script for a current one.
 2. **Next:** wire the media store and `social.campaign` (attach the MP4 to Reels/Threads/X);
    brand kits confirmed by Dave (logo files,
    colours, fonts); demo accounts and storage-state profiles for OpenV and OpenD; wire the
-   OpenD/OpenV MCP servers into those verticals' agent runs; first real ElevenLabs voice.
+   OpenV MCP server into its vertical's agent runs (OpenD has no hosted MCP since December 2026:
+   its facts come from the repository's `site/` docs, see `skills/video-reel/brands/opend.md`); first real ElevenLabs voice.
 3. **Then:** YouTube upload action (`youtube.upload` with title, description, chapters, SRT,
    thumbnail; Data API OAuth); a review page in the PWA with the video player and the
    spec's sources side by side; thumbnail generation; WhisperX alignment.
