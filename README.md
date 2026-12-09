@@ -1,7 +1,7 @@
 # Command Centre
 
 Central hub for day-to-day management of Dave's businesses, side projects and life admin:
-Desktop Machine Shop, 3dpandme, OpenV, OpenD and personal.
+Desktop Machine Shop, 3dpandme, OpenV and personal (OpenD was wound down in December 2026).
 
 - An always-on **server** takes in events (chat, schedules, webhooks; email and Odoo in Phase 1).
 - A **triage** step sorts each event cheaply (rules now, Jev in Phase 1).
@@ -54,7 +54,7 @@ and `NAV` in `apps/web/src/App.tsx`. More screenshots are in [docs/screenshots](
 - [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md): architecture and phased plan
 - [docs/SETUP.md](docs/SETUP.md): running locally and deploying to Railway
 - [docs/ORG.md](docs/ORG.md): the assistant and the specialists, routing, each business's how-we-work note, handoffs and editing them from the app
-- [docs/VIDEO.md](docs/VIDEO.md): the video pipeline for OpenV and OpenD content
+- [docs/VIDEO.md](docs/VIDEO.md): the video pipeline for the businesses' product and marketing videos
 - [docs/CARDS.md](docs/CARDS.md): cards, the standard way an integration shows a record in chat
 - The user guide: in the app at `/help` (the **?** button or F1), built from the OpenD project in [docs/](docs/opend.config.yaml) by `scripts/help-site.sh`.
   In the app, **?** in the top bar (or F1) opens it on the page in use. See [docs/SETUP.md](docs/SETUP.md), "In-app help".

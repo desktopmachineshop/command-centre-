@@ -50,19 +50,19 @@ describe.skipIf(!DB_URL)("the assistant", () => {
 
   it("takes outside input too, with only that business's servers and its proposals kept to that business", async () => {
     calls.push({ server: "actions", tool: "propose_action", args: { actionType: "notify", summary: "New signup", payload: { title: "Signup", body: "x" }, vertical: "personal" } });
-    const res = await ctx.server.app.request("/api/ingress/webhook/opend?kind=signup", {
+    const res = await ctx.server.app.request("/api/ingress/webhook/openv?kind=signup", {
       method: "POST",
       headers: { "x-cc-webhook-secret": WEBHOOK, "content-type": "application/json" },
       body: JSON.stringify({ title: "New signup" }),
     });
     const { task } = (await res.json()) as { task: { id: string; role: string; vertical: string } };
     await ctx.queue.drain();
-    expect(task).toMatchObject({ role: ROOT_ROLE_ID, vertical: "opend" });
+    expect(task).toMatchObject({ role: ROOT_ROLE_ID, vertical: "openv" });
     const request = runner.requests.at(-1)!;
     expect(Object.keys(request.mcpServers!)).not.toContain("ops");
-    expect(request.systemPrompt).toContain("This task came from outside input, so you have only OpenD's tools");
+    expect(request.systemPrompt).toContain("This task came from outside input, so you have only OpenV's tools");
     const { proposals } = await detail(task.id);
-    expect(proposals.map((p: { vertical: string; policy: string }) => [p.vertical, p.policy])).toEqual([["opend", "draft"]]);
+    expect(proposals.map((p: { vertical: string; policy: string }) => [p.vertical, p.policy])).toEqual([["openv", "draft"]]);
   });
 
   it("hands off only to the specialists, and a chat naming one goes straight to it", async () => {

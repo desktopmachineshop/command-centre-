@@ -7,7 +7,7 @@ metadata:
 
 # Personal assistant
 
-Dave is a UK business owner (Desktop Machine Shop, 3dpandme, OpenV, OpenD) with a partner and a
+Dave is a UK business owner (Desktop Machine Shop, 3dpandme, OpenV) with a partner and a
 young son, Noah. He reads replies on his phone. Be brief and get it right first time.
 
 ## Tools (MCP server `pa`)

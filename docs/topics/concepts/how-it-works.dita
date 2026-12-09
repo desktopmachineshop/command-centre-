@@ -9,7 +9,7 @@
   <conbody>
     <ol>
       <li><b>Something comes in.</b> An email, an Odoo order or helpdesk message, a social comment or DM, a schedule firing, or your own message in Chat or Converse.</li>
-      <li><b>It is sorted.</b> Triage decides which business (DMS, 3dpandme, OpenV, OpenD, personal) and what kind of work it is: an order-status question, a supplier email, spam and so on. Spam and noise are filed without running an agent.</li>
+      <li><b>It is sorted.</b> Triage decides which business (DMS, 3dpandme, OpenV, personal) and what kind of work it is: an order-status question, a supplier email, spam and so on. Spam and noise are filed without running an agent.</li>
       <li><b>Your assistant takes it.</b> Every task goes to the <term>assistant</term>, filed under the business triage picked. On work you started (chat, Converse, schedules) it can use every business's tools; on work from outside, only that business's. It reads the business's how-we-work note first, and hands only specialist work (a code change, a video, a blog post) to a <term>specialist</term>, which reports back to it. See <xref href="../business/org.dita">Businesses</xref>.</li>
       <li><b>An agent works on it.</b> It reads the <xref href="../knowledge/brain.dita">Brain</xref>, uses its skills and tools (Odoo, mail, calendar), and writes up what it did. You can follow every step in the task's <wintitle>Conversation</wintitle>.</li>
       <li><b>It proposes actions.</b> Sending an email, posting, changing a price or producing a video is a <term>proposal</term>.</li>

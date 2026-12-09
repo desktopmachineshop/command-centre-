@@ -12,10 +12,10 @@ export function saasSchedules(product: string, brainFolder: string, watchMinute:
 }
 
 /**
- * The areas of work shared by Dave's SaaS products (OpenV, OpenD), from the old org chart's roles:
- * product, support, devrel and billing, plus docs where the product is documentation itself.
+ * The areas of work of Dave's SaaS product (OpenV), from the old org chart's roles: product,
+ * support, devrel and billing.
  */
-export function saasAreas(product: string, options: { docsWriter?: boolean } = {}): Area[] {
+export function saasAreas(product: string): Area[] {
   const roles: Area[] = [
     {
       title: "Product Lead",
@@ -30,14 +30,6 @@ export function saasAreas(product: string, options: { docsWriter?: boolean } = {
       autonomyNotes: "Every reply to a user is a draft. Anything that looks like data loss, a security issue or an outage goes to Dave with notify straight away.",
     },
   ];
-  if (options.docsWriter) {
-    roles.push({
-      title: "Docs Writer",
-      mission: `Keeps the ${product} documentation clear and current: turns support answers, new features and known issues into docs topics. Drafts changes for Dave to review before anything is published.`,
-      kpis: ["Docs updated for every release", "Repeat support questions covered by a topic"],
-      autonomyNotes: "Drafts docs changes in the brain. Publishing documentation always needs Dave.",
-    });
-  }
   roles.push(
     {
       title: "DevRel & Content",

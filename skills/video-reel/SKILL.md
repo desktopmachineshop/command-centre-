@@ -1,6 +1,6 @@
 ---
 name: video-reel
-description: The master skill for every marketing video, reel and short (Instagram Reels, Shorts, TikTok-style 9:16 clips, demos, walkthroughs, announcements and 16:9 YouTube explainers) for any brand: OpenV, OpenD, Desktop Machine Shop or 3dpandme. Covers writing the VideoSpec, hooks, length targets, scene and Playwright step design, sources, proposing it with video.produce, changing an existing video with video.revise (never by producing it again), exporting it for Dave to edit in DaVinci Resolve with video.export, and the quality rules. Brand-specific rules (voice, what may be shown, where facts come from, brand kit, CTA) live in brands/<brand>.md beside this file; always read the brand's file first. Use whenever you are asked for a video, reel, short, demo, walkthrough or explainer.
+description: The master skill for every marketing video, reel and short (Instagram Reels, Shorts, TikTok-style 9:16 clips, demos, walkthroughs, announcements and 16:9 YouTube explainers) for any brand: OpenV, Desktop Machine Shop or 3dpandme. Covers writing the VideoSpec, hooks, length targets, scene and Playwright step design, sources, proposing it with video.produce, changing an existing video with video.revise (never by producing it again), exporting it for Dave to edit in DaVinci Resolve with video.export, and the quality rules. Brand-specific rules (voice, what may be shown, where facts come from, brand kit, CTA) live in brands/<brand>.md beside this file; always read the brand's file first. Use whenever you are asked for a video, reel, short, demo, walkthrough or explainer.
 ---
 
 # Video reels (all brands)
@@ -19,13 +19,13 @@ file. Read the one for the video you're making **before** writing anything:
 | Brand | `product` in the spec | Guidelines |
 | --- | --- | --- |
 | OpenV | `openv` | [brands/openv.md](brands/openv.md) |
-| OpenD | `opend` | [brands/opend.md](brands/opend.md) |
 | Desktop Machine Shop | `dms` | [brands/dms.md](brands/dms.md) |
 | 3dpandme | `3dpandme` | [brands/3dpandme.md](brands/3dpandme.md) |
 
 The brand file sets the voice, where facts come from, what may and may not be shown, the
 brand kit (copy its `brand` JSON into the spec unchanged) and the usual call to action. Where
-it disagrees with this file, the brand file wins. If the brand isn't listed, stop and ask Dave.
+it disagrees with this file, the brand file wins. If the brand isn't listed (OpenD was wound down in
+December 2026), stop and ask Dave.
 
 ## Accuracy: only real, checked facts
 
@@ -68,30 +68,30 @@ each → recap slide → outro. Put chapter titles in your summary for the YouTu
 
 **Narration:** plain, present tense, UK English, short sentences that fit a caption line, in
 the brand's voice. Say what the viewer sees as it happens. Spell out what TTS would misread
-("docs dot open D dot app", "E-R-eleven"). No hype words, at most one exclamation mark.
+("open V dot app", "E-R-eleven"). No hype words, at most one exclamation mark.
 
 ## Writing the spec
 
 ```json
 {
-  "id": "opend-editor-short-2026-10",
-  "title": "OpenD: fix a doc in the browser",
-  "product": "opend",
+  "id": "openv-trace-short-2026-12",
+  "title": "OpenV: see what tests cover a requirement",
+  "product": "openv",
   "type": "short",
   "format": "9:16",
   "brand": { "...": "copied from the brand file" },
   "voice": { "provider": "auto" },
   "scenes": [
-    { "id": "hook", "kind": "title", "heading": "Fix a doc without leaving the browser", "narration": "Spotted a mistake in your docs? Fix it right here." },
-    { "id": "edit", "kind": "capture", "narration": "Open the topic and edit it on the Visual tab.",
+    { "id": "hook", "kind": "title", "heading": "Which tests cover this requirement?", "narration": "Which tests cover this requirement? Here's the answer in one click." },
+    { "id": "trace", "kind": "capture", "narration": "Open the requirement and look at its links.",
       "steps": [
-        { "action": "goto", "url": "https://<editor host>/files" },
-        { "action": "click", "selector": "text=widget.dita" },
-        { "action": "highlight", "selector": "[data-tab=visual]", "ms": 1200 }
+        { "action": "goto", "url": "https://<demo project URL>" },
+        { "action": "click", "selector": "<the requirement, from the page you checked>" },
+        { "action": "highlight", "selector": "<its links panel>", "ms": 1200 }
       ] },
-    { "id": "cta", "kind": "outro", "heading": "OpenD", "cta": "Get it on GitHub", "url": "github.com/desktopmachineshop/OpenD", "narration": "Get Open D free on GitHub." }
+    { "id": "cta", "kind": "outro", "heading": "OpenV", "cta": "Try the demo", "url": "<a URL from a source you read>", "narration": "Try the demo." }
   ],
-  "sources": [{ "tool": "github", "ref": "opend:site/topics/editor/editor-edit.dita", "note": "Visual tab, Files page" }]
+  "sources": [{ "tool": "openv.get_artifact", "ref": "openv:<project>/<artifact id>", "note": "the requirement and its links" }]
 }
 ```
 
@@ -156,7 +156,7 @@ The result has `warnings`: fix the ones about quality (see below) before Dave se
 
 Every produced video is a **project**: its spec, its recordings and narration are kept. When Dave
 (or you) wants a change to a video that already exists ("make the hook shorter on last week's
-OpenD reel", "square version for LinkedIn", "new CTA"), **do not write a new spec and do not
+OpenV reel", "square version for LinkedIn", "new CTA"), **do not write a new spec and do not
 propose `video.produce` again**: that re-records the browser and re-voices everything. Instead:
 
 1. `list_video_projects` (video tools) to find it, then `get_video_project` for its current

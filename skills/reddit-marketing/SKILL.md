@@ -6,7 +6,7 @@ description: How to find fresh Reddit threads where people ask for, or invite, w
 # Reddit marketing
 
 You market **the business you are working for**: its name and brain folder are in your prompt
-(OpenV and OpenD are products, Desktop Machine Shop is a shop, 3dpandme is a channel and blog;
+(OpenV is a product, Desktop Machine Shop is a shop, 3dpandme is a channel and blog;
 "the product" below means whichever it is). You find Reddit threads where a reply about it is
 welcome, work out what each thread asks for, and propose replies. **You never post anything
 yourself.** Each reply is a `social.reply` proposal that Dave approves from his phone, and it
@@ -49,7 +49,7 @@ Before you search, collect what you can say truthfully:
   positioning and FAQ notes, and read `<brain folder>/marketing/reddit.md` (your playbook and
   log, see section 6);
 - the product's own tools, if the task has them (for example the OpenV tools
-  `list_projects`, `search_artifacts` and `get_artifact`, or OpenD's `search_docs`); for the
+  `list_projects`, `search_artifacts` and `get_artifact`); for the
   shop, live Odoo data (`odoo` `search_products` and `get_product`: name, price, stock, website
   URL); for 3dpandme, the published videos and posts in the brain;
 - the product's public site, where you can read it (`research` `fetch_page`).
@@ -69,8 +69,7 @@ like drive-by spam.
   - startup and SaaS subs: r/SaaS, r/startups, r/SideProject, r/indiehackers,
     r/startupaccelerator, r/alphaandbetausers;
   - the product's own field: requirements, systems and quality engineering for OpenV
-    (r/systems_engineering, r/QualityAssurance, r/MedicalDevices, r/embedded), technical
-    writing and docs for OpenD (r/technicalwriting, r/documentation), hobby machining for
+    (r/systems_engineering, r/QualityAssurance, r/MedicalDevices, r/embedded), hobby machining for
     Desktop Machine Shop (r/hobbycnc, r/CNC, r/Machinists, r/shapeoko, r/MPCNC), 3D printing
     and making for 3dpandme (r/3Dprinting, r/FixMyPrint, r/functionalprint). Startup subs are
     for the SaaS products only: a shop or a channel has no business in them.

@@ -1,7 +1,8 @@
-# Video pipeline (OpenV and OpenD)
+# Video pipeline
 
-A steady stream of product video for OpenV (requirements management) and OpenD (DITA docs
-sites): demos and walkthroughs, feature announcements, 9:16 social shorts (30–60 s) and 16:9
+A steady stream of product video for OpenV (requirements management) and the other businesses
+(OpenD, the DITA docs product it was first built for, was wound down in December 2026): demos
+and walkthroughs, feature announcements, 9:16 social shorts (30–60 s) and 16:9
 YouTube explainers. Agents write the script from real product content, a desktop worker records
 and renders it, and Dave approves twice: the script, then the finished video before it's posted.
 
@@ -14,12 +15,12 @@ Sample output (rendered here with no paid APIs, flite voice, 42 s, 1920×1080, 2
  brief ─▶ script + VideoSpec ─▶ approve ─▶ voice ─▶ capture ─▶ captions + compose/render ─▶ approve ─▶ publish
  (Dave,    (agent: video-        (Dave:     (server   (worker:   (worker: ffmpeg, GPU)         (Dave:      (social.campaign;
   cron)     scriptwriter skill    video.     for cloud  browser)                               social.     YouTube: later)
-            + OpenV/OpenD MCP)    produce)   TTS)                                              campaign)
+            + OpenV MCP)          produce)   TTS)                                              campaign)
 ```
 
 | Stage | Runs on | What happens | Code |
 | --- | --- | --- | --- |
-| Brief | Dave (chat) or a schedule | "A 45 s short on OpenD's web editor for X and Instagram" | vertical schedules |
+| Brief | Dave (chat) or a schedule | "A 45 s short on OpenV's traceability links for X and Instagram" | vertical schedules |
 | Script → spec | Server, Claude Code agent | Reads the docs/product with the MCP tools, writes narration and scripted capture steps as a `VideoSpec`, lists its sources | `skills/video-reel` (master) + `skills/video-reel/brands/<brand>.md`, `packages/video/src/spec.ts` |
 | Storyboard check | Server | zod validation + `lintSpec` (length vs type, slow hook, missing CTA, no sources); warnings go back in the proposal result | `spec.ts` |
 | Approve script | Dave | `video.produce` proposal (draft) | `apps/server/src/video.ts` |
@@ -327,9 +328,8 @@ committed file has hard cuts); run the script for a current one.
    and the quality pass (see "Projects" and "Quality pass").
 2. **Next:** wire the media store and `social.campaign` (attach the MP4 to Reels/Threads/X);
    brand kits confirmed by Dave (logo files,
-   colours, fonts); demo accounts and storage-state profiles for OpenV and OpenD; wire the
-   OpenV MCP server into its vertical's agent runs (OpenD has no hosted MCP since December 2026:
-   its facts come from the repository's `site/` docs, see `skills/video-reel/brands/opend.md`); first real ElevenLabs voice.
+   colours, fonts); demo accounts and storage-state profiles for OpenV; wire the OpenV MCP server into
+   its vertical's agent runs; first real ElevenLabs voice.
 3. **Then:** YouTube upload action (`youtube.upload` with title, description, chapters, SRT,
    thumbnail; Data API OAuth); a review page in the PWA with the video player and the
    spec's sources side by side; thumbnail generation; WhisperX alignment.
@@ -339,13 +339,13 @@ committed file has hard cuts); run the script for a current one.
 
 ## Open questions for Dave
 
-1. **Company size**: does Desktop Machine Shop (or whoever owns OpenV/OpenD) have more than 3
+1. **Company size**: does Desktop Machine Shop (or whoever owns OpenV) have more than 3
    employees, contractors included? That decides whether Remotion is free, if we ever want it.
-2. **Brand kits**: logo files, colours and fonts for OpenV and OpenD (the spec has placeholders).
+2. **Brand kits**: logo files, colours and fonts for OpenV (the spec has placeholders).
 3. **Voice**: ElevenLabs (best, ~$0.09/min, a stock or cloned voice?) or OpenAI (~$0.015/min)?
    Your own cloned voice, or a stock one? Same voice for both products?
-4. **Demo environments**: which OpenV project and OpenD site can be shown on camera, and a demo
-   login for each (storage-state profiles on the PC)? Never customer data.
+4. **Demo environments**: which OpenV project can be shown on camera, and a demo
+   login for it (storage-state profiles on the PC)? Never customer data.
 5. **Channels**: which accounts per product (Instagram, Threads, X, YouTube, LinkedIn?) and
    is a YouTube channel per product wanted? YouTube upload needs its own OAuth setup.
 6. **Cadence and approval**: how many videos a week, and is approving the script and the final

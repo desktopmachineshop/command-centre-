@@ -1172,6 +1172,7 @@ section > h3 {
 .vtag[data-v="dms"] { --v: var(--v-dms); }
 .vtag[data-v="3dpandme"] { --v: var(--v-3dpandme); }
 .vtag[data-v="openv"] { --v: var(--v-openv); }
+/* OpenD was wound down (December 2026); its old tasks keep their colour. */
 .vtag[data-v="opend"] { --v: var(--v-opend); }
 .vtag[data-v="personal"] { --v: var(--v-personal); }
 .vtag[data-v="chief-of-staff"] { --v: var(--accent); }

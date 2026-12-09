@@ -196,15 +196,18 @@ describe.skipIf(!DB_URL)("server (integration)", () => {
 
   it("accepts webhooks with the secret and dedupes them", async () => {
     const send = () =>
-      ctx.server.app.request("/api/ingress/webhook/opend?kind=signup", {
+      ctx.server.app.request("/api/ingress/webhook/openv?kind=signup", {
         method: "POST",
         headers: { "x-cc-webhook-secret": WEBHOOK, "x-cc-dedupe-key": "signup-42", "content-type": "application/json" },
         body: JSON.stringify({ title: "New signup" }),
       });
     expect((await send()).status).toBe(201);
     expect((await send()).status).toBe(200);
-    const bad = await ctx.server.app.request("/api/ingress/webhook/opend", { method: "POST", headers: { "x-cc-webhook-secret": "wrong" } });
+    const bad = await ctx.server.app.request("/api/ingress/webhook/openv", { method: "POST", headers: { "x-cc-webhook-secret": "wrong" } });
     expect(bad.status).toBe(401);
+    // A business that was wound down takes no more webhooks.
+    const retired = await ctx.server.app.request("/api/ingress/webhook/opend", { method: "POST", headers: { "x-cc-webhook-secret": WEBHOOK } });
+    expect(retired.status).toBe(404);
     await ctx.queue.drain();
     const events = (await ctx.api("/api/events")).body.filter((e: any) => e.dedupeKey === "signup-42");
     expect(events).toHaveLength(1);

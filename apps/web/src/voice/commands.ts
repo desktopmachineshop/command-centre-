@@ -55,7 +55,6 @@ const EXTRA: Record<string, { alias: string; bare: boolean }[]> = {
     { alias: "3d and me", bare: true },
   ],
   openv: [{ alias: "open v", bare: true }],
-  opend: [{ alias: "open d", bare: true }],
   personal: [{ alias: "personal", bare: false }],
 };
 
@@ -133,7 +132,7 @@ export function parseCommand(utterance: string, aliases: Aliases = buildAliases(
 }
 
 function chatCommand(original: string, text: string, aliases: Aliases, roles: RoleBook): Command {
-  // A role named first: "customer support: ...", "ask the shop lead whether ...", "tell open d support to ...".
+  // A role named first: "customer support: ...", "ask the shop lead whether ...", "tell open v support to ...".
   // Only with a separator or "ask"/"tell"; a name that is also a business's ("shop") means the business.
   const businessNames = new Set(aliases.map((a) => a.alias));
   for (const { name, choice } of roleNames(roles)) {

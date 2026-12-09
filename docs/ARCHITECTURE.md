@@ -1,7 +1,7 @@
 # Command Centre: Architecture & Phased Build Plan
 
 ## Context
-Dave runs several businesses and projects: Desktop Machine Shop (DMS, CNC retail on Odoo Online), 3dpandme (blog, Instagram and YouTube on the same Odoo instance), the OpenV and OpenD SaaS tools, and personal life admin. Each is managed by hand today. The goal is one always-on hub that:
+Dave runs several businesses and projects: Desktop Machine Shop (DMS, CNC retail on Odoo Online), 3dpandme (blog, Instagram and YouTube on the same Odoo instance), the OpenV SaaS tool (and OpenD, wound down in December 2026), and personal life admin. Each is managed by hand today. The goal is one always-on hub that:
 - takes in everything (emails, Odoo events, SaaS events, schedules, Dave's own requests);
 - sorts each item cheaply;
 - hands real work to agents, with Claude Code on Dave's subscription as the main driver;
@@ -72,7 +72,7 @@ The repo (`desktopmachineshop/command-centre-`, branch `ccr-fa6f7f74-51z3o9`) is
   - Draft-write tools: draft replies, notes, quotes.
   - The existing `odoo-product-info` skill is the field-mapping reference.
 - `skills/`: shared skills bank in the Agent Skills format (`skills/<name>/SKILL.md` plus scripts). Claude Code reads it natively, and the `ai-sdk` adapter injects it. Skills are scoped by `metadata.verticals` in frontmatter.
-- `verticals/<id>/manifest.ts`: one module per vertical. Each declares its connectors, triage labels and intents, skills, schedules, autonomy policy per action type, and brain folder. Verticals: `personal`, `dms`, `3dpandme`, `openv`, `opend`. Adding a future vertical means adding a folder.
+- `verticals/<id>/manifest.ts`: one module per vertical. Each declares its connectors, triage labels and intents, skills, schedules, autonomy policy per action type, and brain folder. Verticals: `personal`, `dms`, `3dpandme`, `openv` and `command-centre` (`opend` was wound down in December 2026: `RETIRED_VERTICALS`). Adding a future vertical means adding a folder.
 
 ### Data
 - **Postgres** (Railway), with:

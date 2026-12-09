@@ -54,7 +54,7 @@ const alsoVerticals: Field = {
   key: "alsoVerticals",
   label: "Also posts for",
   type: "list",
-  help: "Other businesses that may post from this account too (cross-posting), one business id per line, e.g. dms, 3dpandme, openv, opend, personal. Messages that arrive on the account still go to the business above.",
+  help: "Other businesses that may post from this account too (cross-posting), one business id per line, e.g. dms, 3dpandme, openv, personal. Messages that arrive on the account still go to the business above.",
 };
 const handle: Field = { key: "handle", label: "Handle", type: "text", placeholder: "@name" };
 const displayName: Field = { key: "displayName", label: "Display name", type: "text" };

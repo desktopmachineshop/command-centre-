@@ -68,7 +68,7 @@ order, and stop at five to eight good ones: a short, well-chosen list beats a lo
    and customer notes ("I saw it cheaper at…").
 2. **Our own range**: take our top sellers (`odoo` `search_products`, the brain's product notes)
    and `WebSearch` for those exact products with buying words: `"ER11 collet set" buy UK`.
-   Shops that keep turning up are direct competitors. For OpenV or OpenD, search the problem
+   Shops that keep turning up are direct competitors. For OpenV, search the problem
    and "alternative to <known tool>".
 3. **Where customers talk**: `reddit` `search_posts` for "where do you buy …", "alternative to
    …", "<our name> vs". Names recommended by users count for more than names that advertise.
@@ -103,7 +103,7 @@ never fill a gap from memory or guesswork.
   `time: "year"`; read the most relevant threads with `get_thread`. Report what real users
   praise and complain about, with the thread links. One angry post is an anecdote: say how many
   threads you read.
-- **For software (OpenV, OpenD):** the pricing page (plans, per-seat or flat, free tier, what is
+- **For software (OpenV):** the pricing page (plans, per-seat or flat, free tier, what is
   gated), the changelog or release notes (how fast they ship), docs quality, and integrations.
 
 ## 4. Prices: theirs against ours
@@ -116,7 +116,7 @@ never fill a gap from memory or guesswork.
 2. **Ours.** `odoo` `search_products`, then `get_product` for the matching item: `list_price` is
    our price **before** VAT; use the product's own tax for the inclusive figure (normally 20% in
    the UK). `standard_price` is our cost: use it for the margin, and never put our cost or
-   margin anywhere a customer could read it. For OpenV and OpenD, our prices are in the brain
+   margin anywhere a customer could read it. For OpenV, our prices are in the brain
    and on the product's pricing page.
 3. **Match like for like**, or don't match: same size, same pack quantity, same grade or spec
    (ER11 is not ER16; a 13-piece set is not a 7-piece set), same condition. If the nearest thing

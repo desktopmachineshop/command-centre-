@@ -157,7 +157,7 @@ export function parseProducePayload(raw: unknown): VideoProducePayload {
   const r = VideoProducePayload.safeParse(raw);
   if (r.success) return r.data;
   throw new Error(
-    `video.produce payload is not a valid VideoSpec; write it as the video-reel skill shows (id, product "openv"|"opend"|"dms"|"3dpandme", type, format "9:16"|"16:9"|"1:1", brand, scenes with kind title|capture|slide|image|outro):\n${z.prettifyError(r.error)}`,
+    `video.produce payload is not a valid VideoSpec; write it as the video-reel skill shows (id, product "openv"|"dms"|"3dpandme", type, format "9:16"|"16:9"|"1:1", brand, scenes with kind title|capture|slide|image|outro):\n${z.prettifyError(r.error)}`,
   );
 }
 const parseRevise = readable(VideoRevisePayload, "video.revise", "it takes { projectId, patch: { set?, scenes?: [{ op: update|remove|add|move, … }], order? }, fromRevision?, keepCaptures? } (see the video-reel skill)");

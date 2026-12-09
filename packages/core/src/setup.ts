@@ -77,7 +77,7 @@ export const SETUP_ROLES: SetupRole[] = [
   {
     id: "media",
     label: "Media production",
-    description: "Video renders, screen capture and editing for OpenV and OpenD content.",
+    description: "Video renders, screen capture and editing for the businesses' videos.",
     components: ["ffmpeg", "browser", "gpu", "davinci"],
   },
   {

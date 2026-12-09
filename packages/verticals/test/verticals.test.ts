@@ -1,13 +1,18 @@
 import { existsSync, readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
-import { DEFAULT_VERTICAL, VerticalRegistry, verticals } from "../src";
+import { DEFAULT_VERTICAL, RETIRED_VERTICALS, VerticalRegistry, verticals } from "../src";
 
 describe("vertical registry", () => {
   it("has unique ids and the default vertical", () => {
     const reg = new VerticalRegistry();
     expect(reg.all()).toHaveLength(verticals.length);
     expect(reg.get(DEFAULT_VERTICAL)).toBeDefined();
+  });
+
+  it("runs no business that was wound down", () => {
+    expect([...RETIRED_VERTICALS]).toEqual(["opend"]);
+    for (const id of RETIRED_VERTICALS) expect(new VerticalRegistry().get(id), id).toBeUndefined();
   });
 
   it("rejects duplicates", () => {
