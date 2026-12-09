@@ -365,9 +365,13 @@ exercises, then openGym's public catalogue on GitHub (one small file per exercis
 
 ### Hosting openGym on Railway
 
-Running now in the `command-centre` project at https://opengym-web-production-49d0.up.railway.app,
-built from Dave's fork `desktopmachineshop/openGym`, branch `railway` (see
-`docs/plans/health-and-money.md` for why a branch).
+**Not running.** The two services below were deleted on 9 December 2026 to save cost, and the
+Accounts page has no openGym account, so `/mcp/opengym` is off. Their volume `opengym-data` (the
+workouts and weigh-ins) was left in the `command-centre` project, detached, unless it has since
+been deleted. To bring openGym back, recreate the services as below from Dave's fork
+`desktopmachineshop/openGym`, branch `railway` (see `docs/plans/health-and-money.md` for why a
+branch), mount that volume on `opengym-api` at `/data`, then pair it again (steps above). On a new
+web domain, set `RP_ID` and `ORIGIN` to it; passkeys made on the old one no longer work (see below).
 
 - **opengym-api**: root directory `/api` (builds `api/Dockerfile`), volume `opengym-data` at
   `/data`, no public domain. Variables: `PORT=3000`, `DATA_DIR=/data`, `TRUST_PROXY=1`,
