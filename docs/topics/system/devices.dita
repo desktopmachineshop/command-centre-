@@ -35,6 +35,16 @@
       <p>Each computer lists the roles it can play, such as video rendering, with <systemoutput>Ready</systemoutput> or how many components are missing. <uicontrol>Install …</uicontrol> installs them on that computer through winget; Windows may ask there for permission. It waits until the computer is online, and needs App Installer from the Microsoft Store. Some components say <systemoutput>Install yourself</systemoutput>, with a link.</p>
     </body>
   </topic>
+  <topic id="live">
+    <title>The live card</title>
+    <prolog><resourceid appname="command-centre" appid="devices.live"/></prolog>
+    <body>
+      <p>While a computer runs a job, such as rendering or capturing a video, a card marked <systemoutput>Live</systemoutput> shows what the job is, how far it has got, and how hard the computer is working: its CPU, memory, graphics card (NVIDIA cards only) and free disk space, updated every couple of seconds. Green is comfortable, amber busy, red nearly full.</p>
+      <p>The card sits in the corner of every page while the job runs, and here in the computer's own row. <uicontrol>Hide</uicontrol> folds it to a small button for the rest of the visit; the card goes by itself when the job ends.</p>
+      <p>A lesson recorded on the device you are using, with its own copy of the narrator's voice, shows a card for <systemoutput>This device</systemoutput> with the recording's progress, the page's memory, the processor cores and the battery. Browsers don't report CPU or graphics card load. Keep the page open until it's done.</p>
+      <p>Computers on an older desktop app don't send these figures; update them with <uicontrol>Update now</uicontrol>.</p>
+    </body>
+  </topic>
   <topic id="jobs">
     <title>Jobs</title>
     <prolog><resourceid appname="command-centre" appid="devices.jobs"/></prolog>

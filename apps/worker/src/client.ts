@@ -2,6 +2,7 @@ import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 import { type Capability, type InboundMessage, type Job, type NodeSetup, OutboundMessage } from "@cc/core";
 import type { HandlerRegistry } from "./handlers/registry";
+import { createResourceReader, type ResourceReader } from "./resources";
 import { createStorageUploader, type StorageUploader } from "./storage";
 
 export type WorkerState = "connecting" | "connected" | "disconnected" | "stopped";
@@ -38,6 +39,13 @@ export interface WorkerClientOptions {
   log?: (line: string) => void;
   /** Upload helper handed to jobs as ctx.storage; defaults to one for this server and token. */
   storage?: StorageUploader;
+  /**
+   * Reads this computer's CPU, memory, GPU and disk while a job runs, for the app's live card;
+   * defaults to the real one. `false`: report nothing.
+   */
+  resources?: ResourceReader | false;
+  /** How often to report resources while a job runs. */
+  resourceIntervalMs?: number;
 }
 
 /** Delay before reconnect attempt `attempt` (0-based): exponential, with "equal jitter". */
@@ -63,6 +71,7 @@ export class WorkerClient {
   private updateWaiting = false;
 
   private readonly storage: StorageUploader;
+  private resources: ResourceReader | null = null;
   private node: WorkerClientOptions["node"];
   private registry: HandlerRegistry;
 
@@ -205,6 +214,37 @@ export class WorkerClient {
     this.options.onUpdate();
   }
 
+  /**
+   * Sends a resource sample now and every `resourceIntervalMs` while `run` is the current job,
+   * and `sample: null` when stopped, so the app's live card goes away. Returns the stop.
+   */
+  private reportResources(run: { job: Job; progress: number }): () => void {
+    if (this.options.resources === false) return () => {};
+    this.resources ??= this.options.resources ?? createResourceReader({ workDir: this.options.workDir, gpu: this.node.capabilities.includes("gpu") });
+    const reader = this.resources;
+    let stopped = false;
+    let busy = false;
+    const tick = async () => {
+      if (busy || stopped) return;
+      busy = true;
+      try {
+        const sample = await reader.sample();
+        if (!stopped && this.current === run) this.send({ type: "worker.resources", sample, job: { id: run.job.id, kind: run.job.kind, progress: run.progress } });
+      } catch (err) {
+        this.log(`couldn't read this computer's resources: ${(err as Error).message}`);
+      } finally {
+        busy = false;
+      }
+    };
+    void tick();
+    const timer = setInterval(() => void tick(), this.options.resourceIntervalMs ?? 2000);
+    return () => {
+      stopped = true;
+      clearInterval(timer);
+      this.send({ type: "worker.resources", sample: null, job: null });
+    };
+  }
+
   private async runJob(job: Job) {
     if (this.current) {
       this.send({ type: "job.fail", jobId: job.id, error: "worker is busy with another job" });
@@ -216,6 +256,7 @@ export class WorkerClient {
     this.setStatus({});
     this.log(`job ${job.id} (${job.kind}) started`);
 
+    const stopResources = this.reportResources(run);
     const interval = this.options.progressIntervalMs ?? 250;
     let lastSent = 0;
     let pending: NodeJS.Timeout | null = null;
@@ -252,6 +293,7 @@ export class WorkerClient {
       this.log(`job ${job.id} failed: ${error}`);
     }
     if (pending) clearTimeout(pending);
+    stopResources();
     if (this.current !== run) return; // aborted by a disconnect; the server has already requeued it
     this.current = null;
     this.send(outcome);

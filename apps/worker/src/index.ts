@@ -19,6 +19,7 @@ export * from "./client";
 export * from "./config";
 export * from "./handlers/registry";
 export * from "./setup";
+export * from "./resources";
 export * from "./storage";
 export { claudeHandler, davinciRenderHandler, echoHandler, ffmpegHandler, videoCaptureHandler, videoRenderHandler };
 export { DavinciRenderPayload } from "./handlers/davinci";
