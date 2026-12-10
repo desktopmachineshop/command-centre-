@@ -331,6 +331,8 @@ export function apiRoutes(deps: ApiDeps) {
   });
 
   app.get("/nodes", async (c) => c.json(await store.listNodes()));
+  /** The computers running a job now, with their CPU, memory, GPU and disk (the app's live card). */
+  app.get("/nodes/live", (c) => c.json(workers.liveNodes()));
   /** Installs what a role (media, claude) is missing on that computer: a setup.install job for it alone. */
   app.post("/nodes/:id/setup", async (c) => {
     const { role } = z.object({ role: SetupRoleId }).parse(await c.req.json().catch(() => ({})));

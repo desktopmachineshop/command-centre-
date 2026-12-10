@@ -1,4 +1,4 @@
-import { type Capability, type InboundMessage, type Job, type NodeSetup, REDDIT_BROWSER_JOB, roleStatus, SETUP_ROLES, type SetupRoleId } from "@cc/core";
+import { type Capability, type InboundMessage, type Job, type NodeLive, type NodeSetup, REDDIT_BROWSER_JOB, roleStatus, SETUP_ROLES, type SetupRoleId } from "@cc/core";
 import type { Store } from "./db/store";
 import type { Hub, Peer } from "./hub";
 
@@ -24,6 +24,10 @@ export class WorkerService {
   private readonly waiters = new Map<string, (outcome: JobOutcome) => void>();
   /** Jobs that must not run twice (a Reddit post): cancelled rather than requeued when their computer drops. */
   private readonly atMostOnce = new Set<string>();
+  /** Computers' names, for their live resource reports. */
+  private readonly names = new Map<string, string>();
+  /** What each computer at work last reported about its resources (the app's live card). */
+  private readonly live = new Map<string, NodeLive>();
 
   constructor(
     private readonly store: Store,
@@ -35,6 +39,7 @@ export class WorkerService {
     const saved = await this.store.upsertNode(node);
     this.hub.addWorker(node.id, peer);
     this.online.set(node.id, node.capabilities);
+    this.names.set(node.id, node.name);
     this.hub.broadcast({ type: "node.updated", node: saved });
     await this.dispatch();
   }
@@ -42,6 +47,7 @@ export class WorkerService {
   async disconnect(nodeId: string, peer: Peer): Promise<void> {
     if (!this.hub.removeWorker(nodeId, peer)) return; // a newer connection replaced this one
     this.online.delete(nodeId);
+    this.clearLive(nodeId);
     const node = await this.store.setNodeOffline(nodeId);
     if (node) this.hub.broadcast({ type: "node.updated", node });
     for (const requeued of await this.store.requeueJobsForNode(nodeId)) {
@@ -67,6 +73,13 @@ export class WorkerService {
         if (this.online.has(nodeId)) this.online.set(nodeId, message.capabilities);
         if (node) this.hub.broadcast({ type: "node.updated", node });
         await this.dispatch();
+        return;
+      }
+      case "worker.resources": {
+        if (!message.sample) return this.clearLive(nodeId);
+        const live: NodeLive = { nodeId, name: this.names.get(nodeId) ?? nodeId, sample: message.sample, job: message.job };
+        this.live.set(nodeId, live);
+        this.hub.broadcast({ type: "node.resources", nodeId, live });
         return;
       }
       case "job.progress": {
@@ -101,6 +114,15 @@ export class WorkerService {
     this.hub.broadcast({ type: "job.updated", job: created });
     await this.dispatch();
     return created;
+  }
+
+  /** The computers running a job now, with their latest resource report (GET /api/nodes/live). */
+  liveNodes(): NodeLive[] {
+    return [...this.live.values()];
+  }
+
+  private clearLive(nodeId: string): void {
+    if (this.live.delete(nodeId)) this.hub.broadcast({ type: "node.resources", nodeId, live: null });
   }
 
   /** Whether a connected computer (that one, if given) has every capability in `requires`. */

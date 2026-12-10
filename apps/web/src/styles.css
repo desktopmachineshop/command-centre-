@@ -7004,3 +7004,162 @@ button.star.on {
   color: var(--success);
   font-weight: 600;
 }
+
+/* The live card: a computer's CPU, memory, GPU and disk while it works on a job (device-live.tsx) */
+.live-card {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-2);
+}
+.device-row .live-card {
+  margin-top: var(--sp-2);
+}
+.live-card.is-compact {
+  padding: var(--sp-3);
+  box-shadow: var(--shadow-3);
+  margin: 0;
+}
+.live-card .progress {
+  margin-top: 0;
+}
+.live-head {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-2);
+  min-width: 0;
+}
+.live-head .clip {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.live-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: var(--fs-xs);
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--danger);
+}
+.live-badge::before,
+.live-dot {
+  content: "";
+  display: inline-block;
+  width: 8px;
+  height: 8px;
+  border-radius: var(--r-full);
+  background: var(--danger-solid);
+  animation: live-pulse 1.6s ease-in-out infinite;
+}
+@keyframes live-pulse {
+  50% {
+    opacity: 0.35;
+  }
+}
+.live-meters {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.live-meter {
+  display: grid;
+  grid-template-columns: 4.5em minmax(60px, 1fr) 3em;
+  grid-template-areas: "label bar pct" ". detail detail";
+  align-items: center;
+  column-gap: var(--sp-2);
+  font-size: var(--fs-xs);
+}
+.live-meter-label {
+  grid-area: label;
+  color: var(--text-2);
+  font-weight: 600;
+}
+.live-meter-pct {
+  grid-area: pct;
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+  font-weight: 600;
+}
+.live-meter-detail {
+  grid-area: detail;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.live-meter > .live-meter-detail:nth-child(2) {
+  grid-area: bar / bar / bar / pct;
+}
+.live-bar {
+  grid-area: bar;
+  height: 6px;
+  border-radius: var(--r-full);
+  background: var(--surface-3);
+  overflow: hidden;
+}
+.live-bar > span {
+  display: block;
+  height: 100%;
+  border-radius: inherit;
+  background: var(--success-solid);
+  transition: width 0.6s ease;
+}
+.live-bar.is-warn > span {
+  background: var(--warn);
+}
+.live-bar.is-high > span {
+  background: var(--danger-solid);
+}
+.live-note {
+  margin: 0;
+}
+.live-dock {
+  position: fixed;
+  right: max(var(--sp-4), env(safe-area-inset-right));
+  bottom: calc(var(--sp-4) + env(safe-area-inset-bottom));
+  z-index: 29;
+  width: min(340px, calc(100vw - 2 * var(--sp-4)));
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: var(--sp-2);
+  max-height: calc(100vh - 140px);
+  overflow-y: auto;
+}
+.shell.has-mini-player .live-dock {
+  bottom: calc(var(--sp-4) + 72px + env(safe-area-inset-bottom));
+}
+.shell.is-phone .live-dock {
+  bottom: calc(var(--tabbar-h) + var(--sp-3) + env(safe-area-inset-bottom));
+}
+.shell.is-phone.has-mini-player .live-dock {
+  bottom: calc(var(--tabbar-h) + 72px + var(--sp-3) + env(safe-area-inset-bottom));
+}
+.live-hide {
+  margin-left: auto;
+  min-width: 32px;
+  min-height: 32px;
+}
+.live-pill {
+  align-self: flex-end;
+  display: inline-flex;
+  align-items: center;
+  gap: var(--sp-2);
+  padding: 6px 12px;
+  border-radius: var(--r-full);
+  background: var(--surface);
+  border: 1px solid var(--border);
+  box-shadow: var(--shadow-2);
+  font-size: var(--fs-xs);
+  font-weight: 650;
+}
+@media (prefers-reduced-motion: reduce) {
+  .live-badge::before,
+  .live-dot {
+    animation: none;
+  }
+  .live-bar > span {
+    transition: none;
+  }
+}

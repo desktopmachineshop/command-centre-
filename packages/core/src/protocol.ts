@@ -36,6 +36,34 @@ export const JobProgress = z.object({
   progress: z.number().min(0).max(1),
   message: z.string().optional(),
 });
+/**
+ * What a computer's own hardware is doing, sampled by its worker every few seconds while it runs a
+ * job (apps/worker/src/resources.ts). Fractions are 0-1; sizes in bytes. `gpu` is null on a
+ * computer without an NVIDIA card (or whose driver doesn't answer), `disk` is the drive jobs
+ * work on.
+ */
+export const ResourceSample = z.object({
+  at: z.string(),
+  cpu: z.number().min(0).max(1),
+  cores: z.number().int().positive(),
+  memUsed: z.number().nonnegative(),
+  memTotal: z.number().nonnegative(),
+  gpu: z.object({ name: z.string(), load: z.number().min(0).max(1), memUsed: z.number().nonnegative(), memTotal: z.number().nonnegative() }).nullable(),
+  disk: z.object({ free: z.number().nonnegative(), total: z.number().nonnegative() }).nullable(),
+});
+export type ResourceSample = z.infer<typeof ResourceSample>;
+
+/** The job a computer is running while it reports its resources. */
+export const LiveJob = z.object({ id: z.string(), kind: z.string(), progress: z.number().min(0).max(1) });
+export type LiveJob = z.infer<typeof LiveJob>;
+
+/** Workers only: a resource sample while a job runs; `sample: null` once it has finished. */
+export const WorkerResources = z.object({ type: z.literal("worker.resources"), sample: ResourceSample.nullable(), job: LiveJob.nullable() });
+
+/** A computer at work, as the app shows it in its live card (GET /api/nodes/live, `node.resources`). */
+export const NodeLive = z.object({ nodeId: z.string(), name: z.string(), sample: ResourceSample, job: LiveJob.nullable() });
+export type NodeLive = z.infer<typeof NodeLive>;
+
 export const JobComplete = z.object({ type: z.literal("job.complete"), jobId: z.string(), result: z.unknown() });
 export const JobFail = z.object({ type: z.literal("job.fail"), jobId: z.string(), error: z.string() });
 
@@ -44,6 +72,7 @@ export const InboundMessage = z.discriminatedUnion("type", [
   ClientPresence,
   WorkerHeartbeat,
   WorkerCapabilities,
+  WorkerResources,
   JobProgress,
   JobComplete,
   JobFail,
@@ -66,6 +95,8 @@ export const OutboundMessage = z.discriminatedUnion("type", [
   // install the newest signed build once its current job is done (WorkerService.requestUpdate).
   z.object({ type: z.literal("app.update") }),
   z.object({ type: z.literal("node.updated"), node: WorkerNode }),
+  // Clients only: a computer's live resources while it runs a job; `live: null` when it stops.
+  z.object({ type: z.literal("node.resources"), nodeId: z.string(), live: NodeLive.nullable() }),
   // Voice mode: a finished run's structured spoken answer (see @cc/voice parseVoiceResponse).
   z.object({ type: z.literal("run.response"), runId: z.string(), taskId: z.string(), response: VoiceResponse }),
   // notifications: the notification centre's unread count changed

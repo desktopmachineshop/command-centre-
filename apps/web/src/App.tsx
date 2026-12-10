@@ -23,6 +23,7 @@ import { TaskView } from "./pages/TaskView";
 import { Today } from "./pages/Today";
 import { Travel } from "./pages/Travel";
 import { CardsContext } from "./cards";
+import { LiveDock } from "./device-live";
 import { BrandMark, Icon, type IconName } from "./icons";
 import { routeQuery, useRoute } from "./router";
 import { useMedia, useTheme } from "./theme";
@@ -526,6 +527,7 @@ function Shell({ conn, onSignOut, onUnauthorized }: { conn: Connection; onSignOu
             )}
           </MoreSheet>
         )}
+        <LiveDock api={api} feed={feed} hidden={page === "devices"} />
       </ShellFrame>
      </CardsContext.Provider>
     </VerticalsContext.Provider>

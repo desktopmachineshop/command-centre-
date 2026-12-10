@@ -1,6 +1,6 @@
 import { isGatewayError, markOffline, markOnline, OfflineError } from "./offline/online";
 import { keepsOffline, savedResponse, saveResponse } from "./offline/store";
-import type { AgentChoice, AgentProvider, Event, Job, SetupRoleId, OrgConfig, OrgConfigVersion, OrgTree, Proposal, Task, VerticalManifest, WorkerNode, AgentMessage, AgentRun, VoiceResponse } from "@cc/core";
+import type { AgentChoice, AgentProvider, Event, Job, SetupRoleId, OrgConfig, OrgConfigVersion, OrgTree, Proposal, Task, VerticalManifest, WorkerNode, NodeLive, AgentMessage, AgentRun, VoiceResponse } from "@cc/core";
 import type { NotificationCategory, NotificationDevice, NotificationPrefs, NotificationPriority, StoredNotification } from "@cc/core";
 import type { CardResult } from "@cc/core";
 import type { IntegrationsView, SavePatch, SaveResult } from "./integrations";
@@ -752,6 +752,8 @@ export function createApi(conn: Connection, onUnauthorized?: () => void) {
     /** Reject it and send the feedback to the agent, which proposes a revised version. */
     reviseProposal: (id: string, feedback: string) => post<{ proposal: Proposal; task: Task }>(`/proposals/${id}/revise`, { feedback }),
     nodes: () => call<WorkerNode[]>("/nodes"),
+    /** Computers running a job now, with their live resources. */
+    liveNodes: () => call<NodeLive[]>("/nodes/live"),
     /** One click on the Devices page: install what a role is missing on that computer (a setup.install job). */
     installRole: (nodeId: string, role: SetupRoleId) => post<Job>(`/nodes/${encodeURIComponent(nodeId)}/setup`, { role }),
     /** Update now: that computer's desktop app installs its newest build (after any running job). */

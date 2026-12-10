@@ -2,10 +2,10 @@ import { existsSync, mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import type { Capability, Job, NodeSetup } from "@cc/core";
+import type { Capability, Job, NodeLive, NodeSetup, ResourceSample } from "@cc/core";
 import { ADMIN, DB_URL, makeServer, resetDatabase, serveServer } from "@cc/server/test/helpers";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { defaultRegistry, toWsUrl, WorkerClient, type WorkerState } from "../src";
+import { defaultRegistry, type ResourceReader, toWsUrl, WorkerClient, type WorkerState } from "../src";
 
 const fakeFfmpeg = fileURLToPath(new URL("./fixtures/fake-ffmpeg.mjs", import.meta.url));
 
@@ -26,7 +26,7 @@ describe.skipIf(!DB_URL)("worker against a real server", () => {
   const updates: Job[] = [];
   const workers: { id: string; client: WorkerClient; states: WorkerState[] }[] = [];
 
-  function startWorker(id: string, capabilities: Capability[], extra: { setup?: NodeSetup; onUpdate?: () => void } = {}) {
+  function startWorker(id: string, capabilities: Capability[], extra: { setup?: NodeSetup; onUpdate?: () => void; resources?: ResourceReader } = {}) {
     const workDir = mkdtempSync(join(tmpdir(), "cc-worker-"));
     const states: WorkerState[] = [];
     const client = new WorkerClient({
@@ -34,6 +34,8 @@ describe.skipIf(!DB_URL)("worker against a real server", () => {
       token: ADMIN,
       node: { id, name: id, capabilities, ...(extra.setup ? { setup: extra.setup } : {}) },
       onUpdate: extra.onUpdate,
+      resources: extra.resources ?? false,
+      resourceIntervalMs: 30,
       registry: defaultRegistry({ ffmpegBin: fakeFfmpeg, claudeBin: "claude-not-installed", claudeDirs: [], workDir }),
       workDir,
       backoff: { minMs: 20, maxMs: 200 },
@@ -158,5 +160,46 @@ describe.skipIf(!DB_URL)("worker against a real server", () => {
     expect(res2.status).toBe(409);
     expect(res2.body.error).toMatch(/tray menu/);
     expect((await ctx.api("/api/nodes/nope/update", { method: "POST" })).status).toBe(404);
+  });
+
+  it("reports the computer's resources while it runs a job, for the app's live card, and stops after", async () => {
+    let reads = 0;
+    const sample = (): ResourceSample => ({
+      at: new Date().toISOString(),
+      cpu: 0.72,
+      cores: 16,
+      memUsed: 12 * 1024 ** 3,
+      memTotal: 32 * 1024 ** 3,
+      gpu: { name: "NVIDIA GeForce RTX 4070", load: 0.9, memUsed: 6 * 1024 ** 3, memTotal: 12 * 1024 ** 3 },
+      disk: { free: 200 * 1024 ** 3, total: 1000 * 1024 ** 3 },
+    });
+    // Its own app connection: an earlier test drops the server's connections.
+    const resources: { nodeId: string; live: NodeLive | null }[] = [];
+    const app = new WebSocket(toWsUrl(http.url));
+    app.addEventListener("open", () => app.send(JSON.stringify({ type: "hello", role: "client", token: ADMIN })));
+    app.addEventListener("message", (e) => {
+      const msg = JSON.parse(String(e.data));
+      if (msg.type === "node.resources") resources.push({ nodeId: msg.nodeId, live: msg.live });
+    });
+    await until(() => app.readyState === WebSocket.OPEN, "the app to connect");
+    const renderer = startWorker("renderer", ["gpu", "claude-local"], { resources: { sample: async () => (reads++, sample()) } });
+    await until(() => renderer.client.state.state === "connected", "renderer to connect");
+    // Idle: nothing is read or reported.
+    await new Promise((r) => setTimeout(r, 100));
+    expect(reads).toBe(0);
+
+    const job = await submit("echo", ["claude-local"], { steps: 4, delayMs: 120 });
+    const during = await until(() => resources.find((r) => r.nodeId === "renderer" && r.live), "a live resource report");
+    expect(during.live).toMatchObject({ nodeId: "renderer", name: "renderer", sample: { cpu: 0.72, cores: 16, gpu: { load: 0.9 } }, job: { id: job.id, kind: "echo" } });
+    const listed = (await ctx.api("/api/nodes/live")).body as NodeLive[];
+    expect(listed.map((l) => l.nodeId)).toContain("renderer");
+
+    await finished(job.id);
+    await until(() => resources.filter((r) => r.nodeId === "renderer").at(-1)?.live === null, "the live card to be cleared");
+    expect(((await ctx.api("/api/nodes/live")).body as NodeLive[]).some((l) => l.nodeId === "renderer")).toBe(false);
+    const after = reads;
+    await new Promise((r) => setTimeout(r, 150));
+    expect(reads).toBe(after);
+    app.close();
   });
 });
