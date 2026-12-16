@@ -1,5 +1,5 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
-import { OdooAuthError, OdooClient, OdooHttpError, OdooRpcError, OdooTimeoutError } from "../src";
+import { FIELD_CACHE_MAX_AGE_MS, MemoryOdooFieldCache, OdooAuthError, OdooClient, OdooHttpError, OdooRpcError, OdooTimeoutError } from "../src";
 import { demoModels, FakeOdoo } from "../src/testing";
 
 let odoo: FakeOdoo;
@@ -49,6 +49,42 @@ describe.each(["jsonrpc", "json2"] as const)("OdooClient (%s)", (api) => {
     expect(await c.call("res.partner", "message_post", [[10]], { body: "hi" })).toBeTypeOf("number");
     expect((await c.fields("res.partner"))?.has("mobile")).toBe(false);
     expect(await c.fields("helpdesk.ticket")).toBeNull();
+  });
+
+  it("keeps field lists in the field cache, so a new client (a restart) doesn't ask Odoo again", async () => {
+    const fieldCache = new MemoryOdooFieldCache();
+    const first = client({ api, fieldCache });
+    expect((await first.fields("res.partner"))?.has("email")).toBe(true);
+    expect((await first.fieldDefs("res.partner"))?.email?.type).toBe("char");
+    expect(odoo.callsTo("fields_get")).toHaveLength(2);
+
+    const second = client({ api, fieldCache });
+    expect((await second.fields("res.partner"))?.has("email")).toBe(true);
+    expect((await second.fieldDefs("res.partner"))?.email?.type).toBe("char");
+    expect(odoo.callsTo("fields_get")).toHaveLength(2);
+
+    // A model that isn't installed is asked about again after a restart, so installing its app shows up.
+    expect(await second.fields("helpdesk.ticket")).toBeNull();
+    expect(await client({ api, fieldCache }).fields("helpdesk.ticket")).toBeNull();
+    expect(odoo.callsTo("fields_get")).toHaveLength(4);
+  });
+
+  it("reads a saved field list again once it is a week old, or when Odoo says a field is missing", async () => {
+    const fieldCache = new MemoryOdooFieldCache();
+    await client({ api, fieldCache }).fields("res.partner");
+    const key = [...fieldCache.entries.keys()][0]!;
+    fieldCache.entries.get(key)!.savedAt = new Date(Date.now() - FIELD_CACHE_MAX_AGE_MS - 1000);
+    await client({ api, fieldCache }).fields("res.partner");
+    expect(odoo.callsTo("fields_get")).toHaveLength(2);
+
+    // An out-of-date list names a field Odoo no longer has: the next ask reads it afresh.
+    fieldCache.entries.set(key, { value: { name: {}, email: {}, mobile: {} }, savedAt: new Date() });
+    const c = client({ api, fieldCache });
+    expect((await c.fields("res.partner"))?.has("mobile")).toBe(true);
+    await expect(c.searchRead("res.partner", [], ["mobile"])).rejects.toMatchObject({ kind: "missing_field" });
+    await new Promise((r) => setTimeout(r, 0));
+    expect((await c.fields("res.partner"))?.has("mobile")).toBe(false);
+    expect(fieldCache.entries.get(key)?.value).not.toHaveProperty("mobile");
   });
 
   it("classifies Odoo errors", async () => {

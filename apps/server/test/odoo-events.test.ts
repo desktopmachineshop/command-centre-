@@ -1,5 +1,5 @@
 import type { Event } from "@cc/core";
-import { formatOdooDate } from "@cc/odoo";
+import { formatOdooDate, ODOO_EVENT_SOURCES } from "@cc/odoo";
 import { eventModels, FakeOdoo } from "@cc/odoo/testing";
 import { VerticalRegistry, verticals } from "@cc/verticals";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
@@ -23,11 +23,12 @@ const event = (kind: string, payload: Record<string, unknown>): Event => ({
 });
 
 describe("ODOO_EVENTS config", () => {
-  it("is off without Odoo, and on with every source by default when Odoo is configured", () => {
+  it("is off without Odoo, and on with the default sources once a day when Odoo is configured", () => {
     expect(loadConfig({ ...base, ODOO_EVENTS: "on" }).odooEvents).toBeUndefined();
-    expect(loadConfig({ ...base, ...odooEnv }).odooEvents).toMatchObject({ sources: ["orders", "messages", "tickets", "stock", "deliveries", "reviews", "leads", "purchases"], pollIntervalMs: 3_600_000 });
+    expect(loadConfig({ ...base, ...odooEnv }).odooEvents).toMatchObject({ sources: ["orders", "messages", "stock", "deliveries", "leads"], pollIntervalMs: null, minutesBeforeDigest: 10 });
     expect(loadConfig({ ...base, ...odooEnv, ODOO_EVENTS: "off" }).odooEvents).toBeUndefined();
-    expect(loadConfig({ ...base, ...odooEnv, ODOO_EVENTS: "" }).odooEvents?.sources).toHaveLength(8);
+    expect(loadConfig({ ...base, ...odooEnv, ODOO_EVENTS: "" }).odooEvents?.sources).toHaveLength(5);
+    expect(loadConfig({ ...base, ...odooEnv, ODOO_EVENTS: "all" }).odooEvents?.sources).toHaveLength(8);
     expect(loadConfig({ ...base, ...odooEnv, ODOO_EVENTS: '{"sources":["orders"],"websites":{"2":"3dpandme"}}' }).odooEvents).toMatchObject({
       sources: ["orders"],
       websites: { "2": "3dpandme" },
@@ -180,7 +181,8 @@ describe.skipIf(!DB_URL)("Odoo events (integration)", () => {
         ODOO_DB: odoo.db,
         ODOO_USERNAME: odoo.login,
         ODOO_API_KEY: odoo.apiKey,
-        ODOO_EVENTS: JSON.stringify({ pollSeconds: 3600, websites: { "2": "3dpandme" } }),
+        // Every source, tickets, reviews and purchases included (they are off by default).
+        ODOO_EVENTS: JSON.stringify({ sources: [...ODOO_EVENT_SOURCES], pollSeconds: 3600, websites: { "2": "3dpandme" } }),
       },
     });
     runner.app = ctx.server.app;

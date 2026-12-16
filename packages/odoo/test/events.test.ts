@@ -17,16 +17,18 @@ const at = (minutes: number) => new Date(T0.getTime() + minutes * 60_000);
 const odooAt = (minutes: number) => formatOdooDate(at(minutes));
 
 describe("parseOdooEventsConfig", () => {
-  it("defaults to every source, and can be switched off", () => {
+  it("defaults to a daily pass of the sources that find things, and can be switched off", () => {
     expect(parseOdooEventsConfig(undefined)).toMatchObject({
-      sources: ["orders", "messages", "tickets", "stock", "deliveries", "reviews", "leads", "purchases"],
-      pollIntervalMs: 3_600_000,
+      sources: ["orders", "messages", "stock", "deliveries", "leads"],
+      pollIntervalMs: null,
+      minutesBeforeDigest: 10,
       lowStockThreshold: 3,
       defaultVertical: "dms",
       lateAfterHours: 24,
       messageTypes: ["comment"],
     });
-    expect(parseOdooEventsConfig("on")?.sources).toHaveLength(8);
+    expect(parseOdooEventsConfig("on")?.sources).toHaveLength(5);
+    expect(parseOdooEventsConfig("all")?.sources).toHaveLength(8);
     for (const off of ["off", "false", "0", "none"]) expect(parseOdooEventsConfig(off)).toBeNull();
   });
 
@@ -494,6 +496,84 @@ describe("OdooEventPoller", () => {
       now = at(7);
       expect(await poller.pollOnce("purchases")).toBe(1);
       expect(events[1]!.title).toBe("Spindle Supplies Ltd replied on PO P00070");
+    });
+  });
+
+  describe("daily pass", () => {
+    const daily = (sources: OdooEventSourceId[], schedule: (after: Date) => Date | null, options: Partial<OdooEventsConfig> = {}) => {
+      const config = { ...parseOdooEventsConfig(sources.join(","))!, ...options };
+      const client = new OdooClient({ url: odoo.url, db: odoo.db, username: odoo.login, apiKey: odoo.apiKey });
+      return new OdooEventPoller({
+        client,
+        store,
+        config,
+        schedule,
+        instance: odoo.db,
+        now: () => now,
+        backoff: { initialMs: 10, maxMs: 20 },
+        logger: { info: (m) => logs.push(m), error: (m) => logs.push(`ERROR ${m}`) },
+        ingest: async (e) => void events.push(e),
+      });
+    };
+    const passes = async () => (await store.getOdooCheckpoint("testdb:daily-pass"))?.cursor ?? null;
+
+    it("waits for its time, then reads every source once and records the pass", async () => {
+      await start();
+      // Due 150 ms from "now": nothing is read before that.
+      const poller = daily(["orders", "stock"], (after) => new Date(after.getTime() + 150));
+      poller.start();
+      await new Promise((r) => setTimeout(r, 50));
+      expect(odoo.callsTo("search_read")).toHaveLength(0);
+      await until(async () => (await passes()) !== null);
+      await poller.stop();
+      expect(await store.getOdooCheckpoint("testdb:orders")).not.toBeNull();
+      expect(await store.getOdooCheckpoint("testdb:stock")).not.toBeNull();
+      expect(logs[0]).toMatch(/once a day/);
+    });
+
+    it("runs a pass a restart skipped straight away, and doesn't repeat one that ran", async () => {
+      await start();
+      const tomorrow = (after: Date) => new Date(after.getTime() + 86_400_000);
+      // The last pass was over a day ago: the one due since then was missed.
+      await store.saveOdooCheckpoint("testdb:daily-pass", { cursor: at(-25 * 60).toISOString(), seenIds: [], state: {} });
+      const late = daily(["orders"], tomorrow);
+      late.start();
+      await until(async () => (await passes()) === T0.toISOString());
+      await late.stop();
+      const reads = odoo.callsTo("search_read").length;
+      expect(reads).toBeGreaterThan(0);
+
+      // Restarted again soon after: the next pass is tomorrow, so nothing is read.
+      const again = daily(["orders"], tomorrow);
+      again.start();
+      await new Promise((r) => setTimeout(r, 100));
+      await again.stop();
+      expect(odoo.callsTo("search_read")).toHaveLength(reads);
+    });
+
+    it("retries a failing source a few times, then waits for the next pass", async () => {
+      await start();
+      const poller = daily(["orders", "stock"], (after) => after);
+      let failing = true;
+      const original = store.saveOdooCheckpoint.bind(store);
+      store.saveOdooCheckpoint = async (key, c) => {
+        if (key === "testdb:orders" && failing) throw new Error("db down");
+        return original(key, c);
+      };
+      await poller.pass();
+      expect(logs.filter((l) => l.startsWith("ERROR orders: db down"))).toHaveLength(5);
+      expect(logs.some((l) => /orders: still failing; trying again at the next pass/.test(l))).toBe(true);
+      expect(await passes()).toBe(T0.toISOString());
+      failing = false;
+    });
+
+    it("does nothing when nothing is scheduled", async () => {
+      await start();
+      const poller = daily(["orders"], () => null);
+      poller.start();
+      await until(async () => logs.some((l) => /no daily pass is scheduled/.test(l)));
+      await poller.stop();
+      expect(odoo.callsTo("search_read")).toHaveLength(0);
     });
   });
 

@@ -1773,33 +1773,45 @@ sites, with their blogs.
 
 ### Odoo events
 
-When Odoo is configured, the server also **polls** Odoo (once an hour by default) and turns
-what happened into events. Odoo Online can't run custom modules, so nothing is pushed to the
-server.
+When Odoo is configured, the server also **polls** Odoo and turns what happened into events.
+Odoo Online can't run custom modules, so nothing is pushed to the server. Odoo Online also
+rate-limits its API, so by default the server reads Odoo **once a day**, in one pass 10 minutes
+before the daily digest (`DIGEST_CRON`, 18:30 by default, so 18:20), one source after another.
+If a restart or outage meant that pass didn't happen, it runs as soon as the server is back up.
+If the digest is off, the pass still runs at 18:20.
 
 | Source | What it watches | Event | Default handling |
 | --- | --- | --- | --- |
 | `orders` | confirmed sales and website orders (`sale.order` in state sale/done) | `order.created` | filed: a journal line and the daily digest, no agent, no push |
 | `messages` | customer chatter messages (`mail.message` of type comment, not by an internal user) on orders, contacts and tickets | `message.received` | agent drafts a reply (`dms-customer-reply`) |
-| `tickets` | new Helpdesk tickets (if Helpdesk is installed) | `message.received` | agent drafts a reply |
+| `tickets` | new Helpdesk tickets (if Helpdesk is installed); **off by default** | `message.received` | agent drafts a reply |
 | `stock` | what is below its threshold (a reordering rule's min qty, else `lowStockThreshold`) right now | none by default (`stock.low` per crossing with `lowStockEvents: true`) | the **weekly low-stock summary**, no agent |
 | `deliveries` | an outgoing delivery still not done `lateAfterHours` after its scheduled date, once | `delivery.late` | filed: on the daily digest's late list, no agent, no push |
-| `reviews` | submitted ratings and product reviews (`rating.rating`, if installed) | `review.received` | agent drafts a reply (`dms-ops`) |
+| `reviews` | submitted ratings and product reviews (`rating.rating`, if installed); **off by default** | `review.received` | agent drafts a reply (`dms-ops`) |
 | `leads` | new CRM leads and opportunities (website forms, the sales email alias), not ones a staff user typed in (if CRM is installed) | `rfq.received` | filed **and pushed straight away** ("RFQs and purchasing"), no agent |
-| `purchases` | suppliers' replies on RFQs and purchase orders (`mail.message` on `purchase.order`, comments and emails, not by staff; if Purchase is installed) | `purchase.reply` | filed **and pushed straight away** ("RFQs and purchasing"), no agent |
+| `purchases` | suppliers' replies on RFQs and purchase orders (`mail.message` on `purchase.order`, comments and emails, not by staff; if Purchase is installed); **off by default** | `purchase.reply` | filed **and pushed straight away** ("RFQs and purchasing"), no agent |
 
-**What reaches you when:** RFQs and supplier replies (including PO confirmations sent by
-email or posted on the PO) push one at a time, when the next poll finds them (within the hour
-by default). Confirmed sales and late deliveries wait for the daily digest. Low stock waits for the weekly
+`tickets`, `reviews` and `purchases` are off unless you ask for them (`all`, a list or
+`sources`): in a month of hourly polling they found nothing.
+
+**What reaches you when:** everything Odoo-side arrives with the daily pass, just before the
+digest. RFQs and supplier replies (including PO confirmations sent by email or posted on the
+PO) then push one at a time, and customer messages go to an agent for a draft reply. Confirmed
+sales and late deliveries are on the digest. Low stock waits for the weekly
 low-stock summary. Abandoned website carts are draft sales orders, which
 no source watches, so Odoo's own cart follow-up handles them. RFQs that arrive as email in a
 polled inbox go through the email flow (an agent drafts a reply for approval).
 
 - **First run:** each source starts from "now" and doesn't replay old records. Progress is kept
-  per source in the `odoo_event_checkpoints` table, so restarts carry on where they stopped.
+  per source in the `odoo_event_checkpoints` table (with the time of the last daily pass), so
+  restarts carry on where they stopped.
+- **Field lists:** the server asks Odoo which fields each model has (`fields_get`) and keeps the
+  answer in the `odoo_field_cache` table, so a restart or deploy doesn't ask again. A list is read
+  again once it is a week old, or straight away when Odoo says a field it named is missing.
 - **Missing apps:** if an app or field a source needs isn't there (no Helpdesk, for example), that
   source logs `odoo-events: <source>: disabled: ...` once and stops. The others keep running.
-  Restart the server after installing the app.
+  Restart the server after installing the app (a model that wasn't there is never kept in the
+  field cache).
 - **Untrusted:** Odoo content can come from customers. Tasks from Odoo events never auto-execute
   outward actions: every proposal waits for your approval, whatever the vertical's policy.
 - **Digest:** the daily digest of each vertical gets an **Odoo** section: confirmed sales and
@@ -1812,17 +1824,18 @@ polled inbox go through the email flow (an agent drafts a reply for approval).
   The notes are also written together as `stock/low-stock-YYYY-MM-DD.md`, and you get a single push
   that opens it, with one line per business.
 
-Set `ODOO_EVENTS` to choose what runs. Leave it unset (or `on`) for every source with the
-defaults, or set:
+Set `ODOO_EVENTS` to choose what runs. Leave it unset (or `on`) for `orders`, `messages`,
+`stock`, `deliveries` and `leads` with the defaults, or set:
 
+- `all` for every source;
 - `off` to disable polling;
 - a list such as `orders,stock,deliveries`;
 - JSON options:
 
 ```json
 {
-  "sources": ["orders", "messages", "tickets", "stock", "deliveries", "reviews", "leads", "purchases"],
-  "pollSeconds": 3600,
+  "sources": ["orders", "messages", "stock", "deliveries", "leads"],
+  "minutesBeforeDigest": 10,
   "lowStockThreshold": 3,
   "useReorderRules": true,
   "websites": { "1": "dms", "3dpandme": "3dpandme" },
@@ -1835,8 +1848,10 @@ defaults, or set:
 }
 ```
 
-- `pollSeconds`: how often each source is checked (default 3600, minimum 30). Odoo Online
-  rate-limits its API (HTTP 429), so keep it long. The sources start a few seconds apart.
+- `minutesBeforeDigest`: how long before the daily digest the daily pass starts (default 10).
+- `pollSeconds`: check each source on this interval instead of once a day (minimum 30; unset
+  by default). Each check is a request or more to Odoo, and Odoo Online rate-limits its API
+  (HTTP 429), so hourly (3600) is about 250 requests a day. The sources start a few seconds apart.
 - `lowStockThreshold`: a product is low when `qty_available` is **below** this. With
   `useReorderRules`, a product's reordering rule (Inventory → Configuration → Reordering Rules)
   with a min quantity above 0 sets its threshold instead. Services and consumables are never low.

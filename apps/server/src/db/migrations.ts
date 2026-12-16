@@ -679,4 +679,17 @@ export const migrations: { id: string; sql: string }[] = [
   { id: TRAVEL_FOLDER_LINKS_MIGRATION_ID, sql: TRAVEL_FOLDER_LINKS_MIGRATION_SQL },
   // Each trip's own chat with the travel agent (the task its conversation is on).
   { id: TRAVEL_CHAT_MIGRATION_ID, sql: TRAVEL_CHAT_MIGRATION_SQL },
+  {
+    // Odoo models' field lists (fields_get), kept between restarts so a deploy doesn't read them all
+    // again (Odoo Online rate-limits its API). Key "<url>|<db>|<names or defs>|<model>"; @cc/odoo
+    // reads a list again once it is a week old, or when Odoo says a field is missing.
+    id: "0031_odoo_field_cache",
+    sql: `
+      create table if not exists odoo_field_cache (
+        key text primary key,
+        value jsonb not null,
+        updated_at timestamptz not null default now()
+      );
+    `,
+  },
 ];

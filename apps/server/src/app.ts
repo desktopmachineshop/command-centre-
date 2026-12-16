@@ -8,6 +8,7 @@ import { diskSpace, storageHousekeeping, uploadRefusal } from "./storage-houseke
 import { configureEmailOAuth, createEmailExecutors, createMailMcpServer, type EmailAccount, EmailPoller, type ImapConnector, imapflowConnector } from "@cc/email";
 import { AnsweredElsewhere } from "./email-replies";
 import { createOdooExecutors, createOdooMcpServer, OdooClient, OdooEventPoller, odooCardProviders } from "@cc/odoo";
+import { odooPassSchedule } from "./odoo-schedule";
 import { CalendarService, ContactsService, createCalendarExecutors, createContactsExecutors, createPaExecutors, createPaMcpServer, deliverDueReminders, PgPaStore } from "@cc/pa";
 import {
   type AdapterMap,
@@ -607,11 +608,15 @@ export function createServer(config: Config, overrides: Overrides = {}) {
   // Its event poller (orders, messages, stock, deliveries, reviews) starts in start().
   const buildOdoo = (c: Config) => {
     if (!c.odoo) return { client: undefined, executors: {}, events: undefined, db: undefined, cards: {} as Record<string, CardProvider> };
-    const client = new OdooClient(c.odoo);
+    // Field lists are kept in Postgres between restarts (odoo_field_cache), so a deploy doesn't re-read them.
+    const fieldCache = { get: (k: string) => store.getOdooFields(k), set: (k: string, v: unknown) => store.saveOdooFields(k, v), delete: (k: string) => store.deleteOdooFields(k) };
+    const client = new OdooClient({ ...c.odoo, fieldCache });
     const eventsConfig = c.odooEvents;
     if (eventsConfig) for (const v of [eventsConfig.defaultVertical, ...Object.values(eventsConfig.websites)]) verticals.require(v);
+    // One pass a day, just before the daily digest (./odoo-schedule.ts), unless ODOO_EVENTS sets pollSeconds.
+    const schedule = eventsConfig ? odooPassSchedule(c.digestCron, c.timezone, eventsConfig.minutesBeforeDigest) : undefined;
     const events = eventsConfig?.sources.length
-      ? new OdooEventPoller({ client, store, config: eventsConfig, instance: c.odoo.db, baseUrl: c.odoo.url, ingest: (e) => pipeline.ingest(e) })
+      ? new OdooEventPoller({ client, store, config: eventsConfig, schedule, instance: c.odoo.db, baseUrl: c.odoo.url, ingest: (e) => pipeline.ingest(e) })
       : undefined;
     return { client, executors: createOdooExecutors(client), events, db: c.odoo.db, cards: odooCardProviders(client, c.odoo.url) };
   };
