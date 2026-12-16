@@ -1024,6 +1024,25 @@ export class Store {
     );
   }
 
+  // --- Odoo field lists kept between restarts (implements OdooFieldCache from @cc/odoo) ---
+
+  async getOdooFields(key: string): Promise<{ value: unknown; savedAt: Date } | null> {
+    const { rows } = await this.pool.query("select value, updated_at from odoo_field_cache where key = $1", [key]);
+    return rows[0] ? { value: rows[0].value, savedAt: new Date(rows[0].updated_at) } : null;
+  }
+
+  async saveOdooFields(key: string, value: unknown): Promise<void> {
+    await this.pool.query(
+      `insert into odoo_field_cache (key, value) values ($1, $2)
+       on conflict (key) do update set value = excluded.value, updated_at = now()`,
+      [key, JSON.stringify(value)],
+    );
+  }
+
+  async deleteOdooFields(key: string): Promise<void> {
+    await this.pool.query("delete from odoo_field_cache where key = $1", [key]);
+  }
+
   /** Odoo events of a vertical received within `[start, end)`, oldest first (for the digest). */
   async listOdooEventsBetween(vertical: string, start: Date, end: Date): Promise<Event[]> {
     const { rows } = await this.pool.query(

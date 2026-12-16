@@ -22,6 +22,37 @@ export interface OdooClientOptions {
   /** Per-request timeout. Default 30s. */
   timeoutMs?: number;
   fetch?: typeof fetch;
+  /**
+   * Where field lists (`fields_get`) are kept between restarts, so a deploy doesn't re-read every
+   * model's fields. Without one they are cached in memory only.
+   */
+  fieldCache?: OdooFieldCache;
+}
+
+/**
+ * Field lists kept between restarts. Keys include the instance URL and database, so another Odoo
+ * starts fresh. Values are as Odoo gave them; the cache stamps when each was saved.
+ */
+export interface OdooFieldCache {
+  get(key: string): Promise<{ value: unknown; savedAt: Date } | null>;
+  set(key: string, value: unknown): Promise<void>;
+  delete(key: string): Promise<void>;
+}
+
+/** Saved field lists older than this are read again, to pick up fields a module or upgrade added. */
+export const FIELD_CACHE_MAX_AGE_MS = 7 * 86_400_000;
+
+export class MemoryOdooFieldCache implements OdooFieldCache {
+  readonly entries = new Map<string, { value: unknown; savedAt: Date }>();
+  async get(key: string) {
+    return this.entries.get(key) ?? null;
+  }
+  async set(key: string, value: unknown) {
+    this.entries.set(key, { value: structuredClone(value), savedAt: new Date() });
+  }
+  async delete(key: string) {
+    this.entries.delete(key);
+  }
 }
 
 export interface SearchReadOptions {
@@ -112,7 +143,7 @@ export class OdooClient {
   private readonly timeoutMs: number;
   private readonly fetchFn: typeof fetch;
   private uid?: Promise<number>;
-  private readonly fieldCache = new Map<string, Promise<Set<string> | null>>();
+  private readonly fieldNames = new Map<string, Promise<Set<string> | null>>();
   private readonly defCache = new Map<string, Promise<OdooFieldDefs | null>>();
   private nextId = 1;
 
@@ -171,44 +202,69 @@ export class OdooClient {
   }
 
   /**
-   * The model's field names, cached, or null when the model isn't installed.
-   * Tools use it to ask only for fields this Odoo version and its modules have.
+   * The model's field names, cached (and kept in `fieldCache` between restarts), or null when the
+   * model isn't installed. Tools use it to ask only for fields this Odoo version and its modules have.
    */
   fields(model: string): Promise<Set<string> | null> {
-    let cached = this.fieldCache.get(model);
+    let cached = this.fieldNames.get(model);
     if (!cached) {
-      cached = (this.call(model, "fields_get", [], { attributes: ["type"] }) as Promise<Record<string, unknown>>).then(
-        (defs) => new Set(Object.keys(defs)),
-        (err) => {
-          this.fieldCache.delete(model);
-          if (err instanceof OdooRpcError && err.kind === "missing_model") return null;
-          throw err;
-        },
-      );
-      this.fieldCache.set(model, cached);
+      cached = this.fieldsGet<Record<string, unknown>>("names", model, ["type"]).then((defs) => (defs ? new Set(Object.keys(defs)) : null));
+      this.fieldNames.set(model, cached);
+      cached.catch(() => this.fieldNames.delete(model));
     }
     return cached;
   }
 
   /**
    * The model's fields with their type, label, required/readonly flags, relation and selection
-   * choices (cached), or null when the model isn't installed. Heavier than `fields`: only the
-   * generic tools and actions (describe_model, odoo.record.*) ask for it.
+   * choices (cached like `fields`), or null when the model isn't installed. Heavier than `fields`:
+   * only the generic tools and actions (describe_model, odoo.record.*) ask for it.
    */
   fieldDefs(model: string): Promise<OdooFieldDefs | null> {
     let cached = this.defCache.get(model);
     if (!cached) {
-      cached = (this.call(model, "fields_get", [], { attributes: FIELD_ATTRIBUTES }) as Promise<OdooFieldDefs>).then(
-        (defs) => defs,
-        (err) => {
-          this.defCache.delete(model);
-          if (err instanceof OdooRpcError && err.kind === "missing_model") return null;
-          throw err;
-        },
-      );
+      cached = this.fieldsGet<OdooFieldDefs>("defs", model, FIELD_ATTRIBUTES);
       this.defCache.set(model, cached);
+      cached.catch(() => this.defCache.delete(model));
     }
     return cached;
+  }
+
+  /**
+   * Forgets what is cached about a model's fields, here and in `fieldCache`. Done by itself when
+   * Odoo says a field is missing (an upgrade or an uninstalled module took it away).
+   */
+  async forgetFields(model: string): Promise<void> {
+    this.fieldNames.delete(model);
+    this.defCache.delete(model);
+    const store = this.options.fieldCache;
+    if (store) await Promise.all([store.delete(this.fieldKey("names", model)), store.delete(this.fieldKey("defs", model))]).catch(() => {});
+  }
+
+  private fieldKey(kind: "names" | "defs", model: string): string {
+    return `${this.url}|${this.options.db}|${kind}|${model}`;
+  }
+
+  /**
+   * `fields_get`, from `fieldCache` while its copy is fresh. Null when the model isn't installed;
+   * that answer is not saved, so installing the app shows up after a restart.
+   */
+  private async fieldsGet<T>(kind: "names" | "defs", model: string, attributes: string[]): Promise<T | null> {
+    const store = this.options.fieldCache;
+    const key = this.fieldKey(kind, model);
+    if (store) {
+      const saved = await store.get(key).catch(() => null);
+      if (saved && saved.value && typeof saved.value === "object" && Date.now() - saved.savedAt.getTime() < FIELD_CACHE_MAX_AGE_MS) return saved.value as T;
+    }
+    let defs: T;
+    try {
+      defs = (await this.call(model, "fields_get", [], { attributes })) as T;
+    } catch (err) {
+      if (err instanceof OdooRpcError && err.kind === "missing_model") return null;
+      throw err;
+    }
+    if (store) await store.set(key, defs).catch(() => {});
+    return defs;
   }
 
   private async login(): Promise<number> {
@@ -229,8 +285,14 @@ export class OdooClient {
       return await this.jsonrpc("object", "execute_kw", [this.options.db, uid, this.options.apiKey, model, method, args, kwargs]);
     } catch (err) {
       if (err instanceof OdooAuthError) this.uid = undefined; // key revoked or rotated
+      this.staleFields(model, err);
       throw err;
     }
+  }
+
+  /** A missing field means the saved field list is out of date: read it again next time. */
+  private staleFields(model: string, err: unknown): void {
+    if (err instanceof OdooRpcError && err.kind === "missing_field") void this.forgetFields(model);
   }
 
   private async jsonrpc(service: string, method: string, args: unknown[]): Promise<unknown> {
@@ -247,6 +309,15 @@ export class OdooClient {
   }
 
   private async json2(model: string, method: string, body: Record<string, unknown>): Promise<unknown> {
+    try {
+      return await this.json2Request(model, method, body);
+    } catch (err) {
+      this.staleFields(model, err);
+      throw err;
+    }
+  }
+
+  private async json2Request(model: string, method: string, body: Record<string, unknown>): Promise<unknown> {
     const headers = { Authorization: `bearer ${this.options.apiKey}`, "X-Odoo-Database": this.options.db };
     const { status, json } = await this.post(`${this.url}/json/2/${model}/${method}`, body, headers);
     if (status >= 400) {
