@@ -20,7 +20,12 @@ import { type OdooEventKind, odooPushBody, odooTitle } from "./prompt";
  * | leads      | crm.lead (not made by staff)  | `rfq.received`     |
  * | purchases  | mail.message on purchase.order | `purchase.reply`  |
  *
- * Each source has its own loop and checkpoint, so one failing (or missing:
+ * By default every source is read once a day, in one pass a few minutes before the daily digest
+ * (the server supplies the time: `schedule`), because Odoo Online rate-limits its external API.
+ * A pass that a restart or outage skipped runs as soon as the server is back. `pollSeconds`
+ * switches to polling each source on an interval instead.
+ *
+ * Each source has its own checkpoint, so one failing (or missing:
  * a module that isn't installed disables its source, logged once) never
  * stops the others. Record sources keep a date cursor plus the ids already
  * seen in an overlap window (Odoo stamps rows at transaction start, so a slow
@@ -32,15 +37,27 @@ import { type OdooEventKind, odooPushBody, odooTitle } from "./prompt";
 
 export const ODOO_EVENT_SOURCES = ["orders", "messages", "tickets", "stock", "deliveries", "reviews", "leads", "purchases"] as const;
 export type OdooEventSourceId = (typeof ODOO_EVENT_SOURCES)[number];
+/**
+ * What runs when ODOO_EVENTS doesn't say: every source but tickets, reviews and purchases, which
+ * found nothing in a month of hourly polling. `all` (or a list) turns them back on.
+ */
+export const DEFAULT_ODOO_EVENT_SOURCES: readonly OdooEventSourceId[] = ["orders", "messages", "stock", "deliveries", "leads"];
+/** Minutes before the daily digest that the daily pass starts. */
+export const DEFAULT_MINUTES_BEFORE_DIGEST = 10;
 
 const verticalId = z.string().regex(/^[a-z0-9-]+$/, "a vertical id, e.g. dms");
 
 const Options = z
   .object({
-    /** Which sources to poll. Default: all of them (each disables itself if its Odoo app is missing). */
+    /** Which sources to poll. Default: DEFAULT_ODOO_EVENT_SOURCES (each disables itself if its Odoo app is missing). */
     sources: z.array(z.enum(ODOO_EVENT_SOURCES)).optional(),
-    /** How often each source is checked. Hourly by default: Odoo Online rate-limits the external API (HTTP 429). */
-    pollSeconds: z.number().int().min(30).default(3600),
+    /**
+     * Poll each source on this interval instead of once a day before the digest. Unset by default:
+     * Odoo Online rate-limits the external API (HTTP 429).
+     */
+    pollSeconds: z.number().int().min(30).optional(),
+    /** The daily pass starts this many minutes before the daily digest. */
+    minutesBeforeDigest: z.number().int().min(0).max(720).default(DEFAULT_MINUTES_BEFORE_DIGEST),
     /** stock.low fires when qty_available drops below this (or a reordering rule's min qty, when set). */
     lowStockThreshold: z.number().min(0).default(3),
     useReorderRules: z.boolean().default(true),
@@ -70,24 +87,26 @@ const Options = z
 
 export type OdooEventsConfig = Omit<z.output<typeof Options>, "sources" | "pollSeconds"> & {
   sources: OdooEventSourceId[];
-  pollIntervalMs: number;
+  /** Null: one pass a day, at the poller's `schedule`. */
+  pollIntervalMs: number | null;
 };
 
 function resolve(input: z.input<typeof Options>): OdooEventsConfig {
   const r = Options.safeParse(input);
   if (!r.success) throw new Error(`ODOO_EVENTS: ${r.error.issues.map((i) => `${i.path.join(".") || "value"} ${i.message}`).join("; ")}`);
   const { sources, pollSeconds, ...rest } = r.data;
-  return { ...rest, sources: [...new Set(sources ?? ODOO_EVENT_SOURCES)], pollIntervalMs: pollSeconds * 1000 };
+  return { ...rest, sources: [...new Set(sources ?? DEFAULT_ODOO_EVENT_SOURCES)], pollIntervalMs: pollSeconds ? pollSeconds * 1000 : null };
 }
 
 /**
- * `ODOO_EVENTS`: unset/"on" (all sources, defaults), "off", a comma list of
- * sources ("orders,stock"), or a JSON object of options. Null means off.
+ * `ODOO_EVENTS`: unset/"on" (the default sources and options), "all" (every source), "off", a
+ * comma list of sources ("orders,stock"), or a JSON object of options. Null means off.
  */
 export function parseOdooEventsConfig(raw: string | undefined): OdooEventsConfig | null {
   const v = raw?.trim() ?? "";
   if (/^(off|false|0|no|none)$/i.test(v)) return null;
-  if (v === "" || /^(on|true|1|yes|all)$/i.test(v)) return resolve({});
+  if (v === "" || /^(on|true|1|yes)$/i.test(v)) return resolve({});
+  if (/^all$/i.test(v)) return resolve({ sources: [...ODOO_EVENT_SOURCES] });
   if (v.startsWith("{")) {
     let json: unknown;
     try {
@@ -179,6 +198,12 @@ export interface OdooEventPollerOptions {
   instance?: string;
   /** Odoo base URL, for links to records in event payloads. */
   baseUrl?: string;
+  /**
+   * When the daily pass after `after` is due (for the server: `minutesBeforeDigest` before the
+   * next digest), or null for none. Used unless the config sets an interval. Without it the
+   * pass runs every 24 hours.
+   */
+  schedule?: (after: Date) => Date | null;
   /** Delay after a failure; doubles each time up to `maxMs`. Default 30 s to 15 min. */
   backoff?: { initialMs: number; maxMs: number };
   logger?: OdooEventLogger;
@@ -192,6 +217,9 @@ interface Collected {
 }
 
 const PAGE = 200;
+/** Retries of the sources that failed in a daily pass, with the backoff, before waiting for the next pass. */
+const PASS_RETRIES = 4;
+const DAY_MS = 86_400_000;
 /** Gap between sources' first polls at start-up. */
 const STAGGER_MS = 8_000;
 const MAX_PAGES = 10;
@@ -224,10 +252,16 @@ export class OdooEventPoller {
   }
 
   start(): void {
-    this.log.info(`polling ${this.sources.join(", ")} every ${Math.round(this.cfg.pollIntervalMs / 1000)}s`);
+    const interval = this.cfg.pollIntervalMs;
+    if (interval === null) {
+      this.log.info(`polling ${this.sources.join(", ")} once a day${this.options.schedule ? `, ${this.cfg.minutesBeforeDigest} min before the daily digest` : ""}`);
+      this.loops.push(this.daily());
+      return;
+    }
+    this.log.info(`polling ${this.sources.join(", ")} every ${Math.round(interval / 1000)}s`);
     // Spread the sources' first polls (and so every later one) over a minute, rather than all at once.
-    const stagger = Math.min(STAGGER_MS, this.cfg.pollIntervalMs / Math.max(1, this.sources.length));
-    this.sources.forEach((source, i) => this.loops.push(this.loop(source, i * stagger)));
+    const stagger = Math.min(STAGGER_MS, interval / Math.max(1, this.sources.length));
+    this.sources.forEach((source, i) => this.loops.push(this.loop(source, interval, i * stagger)));
   }
 
   async stop(): Promise<void> {
@@ -255,12 +289,86 @@ export class OdooEventPoller {
     return this.abort.signal.aborted;
   }
 
-  private async loop(source: OdooEventSourceId, startAfterMs = 0): Promise<void> {
-    const { initialMs, maxMs } = this.options.backoff ?? { initialMs: 30_000, maxMs: 15 * 60_000 };
+  private get backoff() {
+    return this.options.backoff ?? { initialMs: 30_000, maxMs: 15 * 60_000 };
+  }
+
+  /** When the pass after `after` is due. */
+  private nextPass(after: Date): Date | null {
+    return this.options.schedule ? this.options.schedule(after) : new Date(after.getTime() + DAY_MS);
+  }
+
+  /** Where the end of the last daily pass is kept, so a restart neither repeats nor skips one. */
+  private get passKey() {
+    return `${this.options.instance ?? "odoo"}:daily-pass`;
+  }
+
+  /**
+   * One pass a day. A pass due since the last one ran (the server was down or restarting when it
+   * was due) runs straight away; the first pass ever waits for its time.
+   */
+  private async daily(): Promise<void> {
+    while (!this.stopped) {
+      let last: Date | null = null;
+      try {
+        const saved = await this.options.store.getOdooCheckpoint(this.passKey);
+        last = saved?.cursor ? new Date(saved.cursor) : null;
+      } catch (err) {
+        this.log.error(`reading when the last pass ran: ${(err as Error).message}`, err);
+      }
+      const now = this.now();
+      const missed = last ? this.nextPass(last) : null;
+      const at = missed && missed.getTime() <= now.getTime() ? now : this.nextPass(now);
+      if (!at) {
+        this.log.info("no daily pass is scheduled (the daily digest is off)");
+        return;
+      }
+      if (at.getTime() > now.getTime()) await sleep(at.getTime() - now.getTime(), this.abort.signal);
+      if (this.stopped) break;
+      await this.pass();
+    }
+  }
+
+  /** Every source once, one after another; the ones that fail are retried a few times with backoff. */
+  async pass(): Promise<void> {
+    const { initialMs, maxMs } = this.backoff;
+    let delay = initialMs;
+    let pending = this.sources.filter((s) => !this.disabled.has(s));
+    for (let attempt = 0; pending.length && !this.stopped; attempt++) {
+      const failed: OdooEventSourceId[] = [];
+      for (const source of pending) {
+        if (this.stopped) break;
+        try {
+          await this.pollOnce(source);
+        } catch (err) {
+          this.log.error(`${source}: ${(err as Error).message}`, err);
+          failed.push(source);
+        }
+      }
+      pending = failed;
+      if (!pending.length || this.stopped) break;
+      if (attempt === PASS_RETRIES) {
+        this.log.error(`${pending.join(", ")}: still failing; trying again at the next pass`);
+        break;
+      }
+      this.log.info(`retrying ${pending.join(", ")} in ${Math.round(delay / 1000)}s`);
+      await sleep(delay, this.abort.signal);
+      delay = Math.min(delay * 2, maxMs);
+    }
+    if (this.stopped) return;
+    try {
+      await this.options.store.saveOdooCheckpoint(this.passKey, { cursor: this.now().toISOString(), seenIds: [], state: {} });
+    } catch (err) {
+      this.log.error(`recording the pass: ${(err as Error).message}`, err);
+    }
+  }
+
+  private async loop(source: OdooEventSourceId, interval: number, startAfterMs = 0): Promise<void> {
+    const { initialMs, maxMs } = this.backoff;
     let delay = initialMs;
     if (startAfterMs > 0) await sleep(startAfterMs, this.abort.signal);
     while (!this.stopped && !this.disabled.has(source)) {
-      let wait = this.cfg.pollIntervalMs;
+      let wait = interval;
       try {
         await this.pollOnce(source);
         delay = initialMs;
