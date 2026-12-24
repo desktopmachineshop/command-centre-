@@ -69,6 +69,10 @@ few hundred MB:
   **Record now**. Otherwise the device you're on reads it.
 - **The task queue sleeps between tasks.** pg-boss is woken by Postgres LISTEN/NOTIFY when a task
   is queued and otherwise polls every 30 seconds.
+- **File cache is handed back every 10 minutes.** Linux keeps a program's file in memory after it
+  exits, and Railway bills for it: a one-minute agent run used to leave about 380 MB (mostly the
+  Claude Code binary) on the meter for up to three hours. `apps/server/src/file-cache.ts` lets go of
+  the agent CLIs and voice models once nothing is using them.
 - `MALLOC_ARENA_MAX=2` (in the `Dockerfile`) keeps freed memory from lingering as fragmentation.
 - Set a memory limit on the service (Settings → Resource limits; 2 GB is plenty) as a safety cap.
 - To see where it goes: the service's Metrics tab, and the `[voice] … MB` lines in the logs.

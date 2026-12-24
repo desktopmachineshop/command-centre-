@@ -95,6 +95,7 @@ import { type VideoMediaStore, VideoProductions, videoTtsFromConfig } from "./vi
 import { createVideoMcpServer } from "./video-mcp";
 import { tripChatLines, tripChatText } from "./trip-chat";
 import { createDriveMcpServer } from "./drive-mcp";
+import { cachedFiles, dropFileCache } from "./file-cache";
 import { PgVideoProjectStore } from "./video-projects";
 import { DavinciRenders } from "./davinci";
 import { WorkerService } from "./workers";
@@ -1453,6 +1454,9 @@ export function createServer(config: Config, overrides: Overrides = {}) {
           const expired = await actions.expireStale();
           if (expired.length) console.log(`[approvals] withdrew ${expired.length} left waiting for over a week`);
         },
+        // The agent CLIs and voice models stay in memory (and on the bill) after they exit, until told to go (./file-cache.ts).
+        releaseFileCache: async () =>
+          dropFileCache(await cachedFiles({ bins: [config.agent.claudeBin, config.agent.codexBin], dirs: config.voice.local ? [config.voice.local.root] : [] })),
         integrationsRefresh: () => refreshExpiringTokens({ service: integrations, notifier, fetch: overrides.integrationsFetch }), // --- integrations oauth ---
         storageHousekeeping: async () => {
           await storageHousekeeping({

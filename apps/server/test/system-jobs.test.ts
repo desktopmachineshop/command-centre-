@@ -21,12 +21,12 @@ describe.skipIf(!DB_URL)("system jobs", () => {
     ctx = await makeServer({ env: { SCHEDULES_ENABLED: "false" } });
     expect(scheduler.startSchedules).not.toHaveBeenCalled();
     expect(scheduler.startSystemJobs).toHaveBeenCalledWith(expect.objectContaining({ timezone: "Europe/London", digestCron: "30 18 * * *", lowStockCron: "0 8 * * 1" }));
-    expect(vi.mocked(scheduler.startSystemJobs).mock.results[0]!.value).toHaveLength(10); // rollover, digest, low-stock, social-scheduled (a no-op without accounts), pa-reminders, recover-stale, integrations-refresh, storage-housekeeping, issues-audit, expire-approvals
+    expect(vi.mocked(scheduler.startSystemJobs).mock.results[0]!.value).toHaveLength(11); // rollover, digest, low-stock, social-scheduled (a no-op without accounts), pa-reminders, recover-stale, integrations-refresh, storage-housekeeping, issues-audit, expire-approvals, file-cache
   });
 
   it("keeps the rollover but drops the digest with DIGEST_CRON=off", async () => {
     await resetDatabase(DB_URL!);
     ctx = await makeServer({ env: { SCHEDULES_ENABLED: "false", DIGEST_CRON: "off" } });
-    expect(vi.mocked(scheduler.startSystemJobs).mock.results[0]!.value).toHaveLength(9); // rollover, low-stock, social-scheduled, pa-reminders, recover-stale, integrations-refresh, storage-housekeeping, issues-audit, expire-approvals
+    expect(vi.mocked(scheduler.startSystemJobs).mock.results[0]!.value).toHaveLength(10); // rollover, low-stock, social-scheduled, pa-reminders, recover-stale, integrations-refresh, storage-housekeeping, issues-audit, expire-approvals, file-cache
   });
 });
