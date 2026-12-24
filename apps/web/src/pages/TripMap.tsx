@@ -62,8 +62,8 @@ class FitControl {
 /**
  * Pins on top of each other (a place visited on several days, the hotel you leave from and come
  * back to) show as a stack with its count. Hovering it (or, on a phone, a first tap) fans the
- * stack out in a ring round the spot so each can be chosen; it folds back when the pointer
- * leaves, or the map moves. Stacks are worked out again whenever the zoom changes.
+ * stack out in a row beside the spot so each can be chosen; it folds back when the pointer
+ * leaves, the map is tapped elsewhere, or the map moves. Stacks are worked out again whenever the zoom changes.
  */
 function stackPins(L: Lib, m: MapLibreMap, pins: Pin[], picked: (itemId: string) => void): () => void {
   let stacks: number[][] = [];
@@ -74,8 +74,8 @@ function stackPins(L: Lib, m: MapLibreMap, pins: Pin[], picked: (itemId: string)
   // the pointer crosses from one pin to another.
   const disc = document.createElement("div");
   disc.className = "map-fan-disc";
-  disc.addEventListener("mouseenter", () => clearTimeout(closing));
-  disc.addEventListener("mouseleave", () => foldSoon());
+  disc.addEventListener("pointerenter", () => clearTimeout(closing));
+  disc.addEventListener("pointerleave", (e) => e.pointerType === "mouse" && foldSoon());
   disc.addEventListener("click", (e) => e.stopPropagation());
   const bubble = new L.Marker({ element: disc });
 
@@ -83,8 +83,9 @@ function stackPins(L: Lib, m: MapLibreMap, pins: Pin[], picked: (itemId: string)
     clearTimeout(closing);
     if (!open) return;
     for (const i of open) {
-      pins[i]!.marker.setOffset([0, 0]);
-      pins[i]!.popup.setOffset(16);
+      pins[i]!.marker.setLngLat(pins[i]!.lngLat).setOffset([0, 0]);
+      delete pins[i]!.popup.options.anchor;
+      pins[i]!.popup.setLngLat(pins[i]!.lngLat).setOffset(16);
       pins[i]!.el.classList.remove("is-fanned", "is-hub");
     }
     bubble.remove();
@@ -104,19 +105,29 @@ function stackPins(L: Lib, m: MapLibreMap, pins: Pin[], picked: (itemId: string)
     pins[hub]!.el.classList.add("is-fanned", "is-hub");
     const reach = Math.min(others.length, 5) * 32 + 20;
     const offsets = fanOffsets(others.length, centre.x - reach < 0 && centre.x + reach < m.getContainer().clientWidth ? 1 : -1);
+    // Held to the hub's place while fanned, so the row stays together if the map zooms.
+    const spot = pins[hub]!.lngLat;
     offsets.forEach(([dx, dy], k) => {
       const pin = pins[others[k]!]!;
-      const at = m.project(pin.lngLat);
-      const off: [number, number] = [centre.x + dx - at.x, centre.y + dy - at.y];
-      pin.marker.setOffset(off);
-      pin.popup.setOffset([off[0], off[1] - 16]);
+      pin.marker.setLngLat(spot).setOffset([dx, dy]);
       pin.el.classList.add("is-fanned");
     });
-    for (const i of stack) pins[i]!.el.removeAttribute("data-stack");
+    // Details open above or below the whole row, never over the pins just revealed.
+    const { clientWidth, clientHeight } = m.getContainer();
+    const below = centre.y < clientHeight / 2;
+    const top = Math.min(0, ...offsets.map((o) => o[1]));
+    stack.forEach((i, k) => {
+      const dx = offsets[k]?.[0] ?? 0; // the hub is last, and has no offset
+      const x = centre.x + dx;
+      const side = x < 140 ? "-left" : x > clientWidth - 140 ? "-right" : "";
+      pins[i]!.popup.options.anchor = `${below ? "top" : "bottom"}${side}`;
+      pins[i]!.popup.setLngLat(spot).setOffset([dx, below ? 20 : top - 20]);
+      pins[i]!.el.removeAttribute("data-stack");
+    });
     const box = fanBox(offsets);
     disc.style.width = `${box.width}px`;
     disc.style.height = `${box.height}px`;
-    bubble.setOffset(box.centre).setLngLat(pins[hub]!.lngLat).addTo(m);
+    bubble.setOffset(box.centre).setLngLat(spot).addTo(m);
     open = stack;
   };
   /** The count on the top pin of each folded stack. */
@@ -138,8 +149,9 @@ function stackPins(L: Lib, m: MapLibreMap, pins: Pin[], picked: (itemId: string)
     }, 350);
   };
   pins.forEach((pin, i) => {
-    pin.el.addEventListener("mouseenter", () => fan(stackOf(i)));
-    pin.el.addEventListener("mouseleave", foldSoon);
+    // Only a real mouse hovers: a tap also fires these, and would fan out and open a pin at once.
+    pin.el.addEventListener("pointerenter", (e) => e.pointerType === "mouse" && fan(stackOf(i)));
+    pin.el.addEventListener("pointerleave", (e) => e.pointerType === "mouse" && foldSoon());
     pin.popup.on("close", foldSoon);
     pin.el.addEventListener("click", (e) => {
       e.stopPropagation();
@@ -148,7 +160,7 @@ function stackPins(L: Lib, m: MapLibreMap, pins: Pin[], picked: (itemId: string)
       if (stack.length > 1 && open !== stack) return fan(stack);
       if (pin.popup.isOpen()) pin.popup.remove();
       else {
-        pin.popup.setLngLat(pin.lngLat).addTo(m);
+        pin.popup.setLngLat(pin.marker.getLngLat()).addTo(m);
         picked(pin.itemId);
       }
     });
@@ -157,6 +169,7 @@ function stackPins(L: Lib, m: MapLibreMap, pins: Pin[], picked: (itemId: string)
     if (open && !open.some((i) => pins[i]!.popup.isOpen())) fold();
   };
   m.on("movestart", moved);
+  m.on("click", fold); // a tap elsewhere on the map (pins and the bubble keep their clicks)
   m.on("zoomend", regroup);
   m.once("moveend", regroup);
   regroup();
@@ -164,6 +177,7 @@ function stackPins(L: Lib, m: MapLibreMap, pins: Pin[], picked: (itemId: string)
     clearTimeout(closing);
     bubble.remove();
     m.off("movestart", moved);
+    m.off("click", fold);
     m.off("zoomend", regroup);
     m.off("moveend", regroup);
   };
