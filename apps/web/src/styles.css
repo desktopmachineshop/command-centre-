@@ -4324,10 +4324,8 @@ button.map-pin.arrive {
 button.map-pin:hover:not(:disabled) {
   filter: brightness(1.1);
 }
-/* Pins stacked on one spot (TripMap stackPins): a count on the top one; fanned out on hover or tap. */
-button.map-pin[data-stack] {
-  position: relative;
-}
+/* Pins stacked on one spot (TripMap stackPins): a count on the top one; fanned out on hover or tap.
+   Never set `position` on a pin: MapLibre places it absolutely, and anything else shifts it off its spot. */
 button.map-pin[data-stack]::after {
   content: attr(data-stack);
   position: absolute;
