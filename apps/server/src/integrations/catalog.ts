@@ -1,3 +1,5 @@
+import { ODOO_APIS } from "@cc/odoo";
+
 /**
  * Everything the Accounts page can manage. A kind is one type of sign-in (Odoo, an email
  * mailbox, an Instagram account...). `multi` kinds have one entry per account; the others have
@@ -192,7 +194,8 @@ export const CATALOG: readonly KindDef[] = [
       { key: "db", label: "Database", type: "text", required: true, help: "Usually the subdomain, e.g. yourcompany." },
       { key: "username", label: "Login email", type: "email", required: true },
       { key: "apiKey", label: "API key", type: "secret", required: true, help: "Odoo: your avatar → My Profile → Account Security → New API Key." },
-      { key: "api", label: "API", type: "select", options: ["jsonrpc", "json2"], default: "jsonrpc", help: "json2 for Odoo 19+." },
+      { key: "api", label: "Connection", type: "select", options: ODOO_APIS, default: "jsonrpc", help: "mcp for Odoo 20+ (needs the MCP key below), json2 for Odoo 19. With mcp, records are read through Odoo's MCP server; approved changes still use the API key above, because that server can't confirm, post or send." },
+      { key: "mcpKey", label: "MCP key", type: "secret", help: "Only for mcp. Odoo: your avatar → My Preferences → Security → create an API key with the MCP scope, as the same user. Note when it expires." },
     ],
     affects: ["odoo"],
   },

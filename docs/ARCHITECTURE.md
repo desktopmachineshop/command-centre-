@@ -67,7 +67,7 @@ The repo (`desktopmachineshop/command-centre-`, branch `ccr-fa6f7f74-51z3o9`) is
   Travel documents and trip files are on Google Drive (`drive.file`), in the account and folders
   Travel settings name; the database keeps their details and Drive ids.
   See docs/plans/travel-and-holidays.md.
-- `mcp/odoo`: Odoo JSON-RPC MCP server.
+- `mcp/odoo`: our read-only Odoo tools for agents. The server reads Odoo through Odoo 20's own MCP server (or JSON-2/JSON-RPC on older versions).
   - Read tools: products, stock, orders, customers, helpdesk/chatter, website/blog posts for both the DMS and 3dpandme sites.
   - Draft-write tools: draft replies, notes, quotes.
   - The existing `odoo-product-info` skill is the field-mapping reference.
@@ -186,7 +186,7 @@ Original Phase 0 steps:
 ## Risks / notes
 - **Claude subscription as a server driver:** it suits personal use, but it has usage limits, and headless auth on a server has to be maintained. Mitigations: the adapter's API-key fallback, Jev and cheap-model triage to cut volume, and per-day budget caps.
 - **Jev:** it is new, early access, US-hosted, and its claims are vendor benchmarks. Mitigations: keep the triage interface provider-agnostic with a Haiku fallback, and log the decisions to measure accuracy before trusting `auto` policies.
-- **Odoo Online:** no custom modules, so integration is external JSON-RPC with an API key, plus polling or automated-action webhooks.
+- **Odoo Online:** no custom modules, so integration is Odoo's MCP server for reads and the external JSON-2 API for approved changes, each with its own key, plus polling or automated-action webhooks.
 
 ## Verification
 - Phase 0:

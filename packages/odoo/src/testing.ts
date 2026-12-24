@@ -2,8 +2,8 @@ import { createServer, type IncomingMessage, type Server, type ServerResponse } 
 import type { AddressInfo } from "node:net";
 
 /**
- * A small in-memory Odoo for tests: speaks JSON-RPC (`/jsonrpc`) and JSON-2
- * (`/json/2/<model>/<method>`) over real HTTP, with field checking and a
+ * A small in-memory Odoo for tests: speaks JSON-RPC (`/jsonrpc`), JSON-2
+ * (`/json/2/<model>/<method>`) and Odoo 20's MCP search tool (`/mcp`) over real HTTP, with field checking and a
  * domain evaluator good enough for the tools. Never point tests at a real Odoo.
  */
 
@@ -34,12 +34,13 @@ export interface FakeOdooOptions {
   db?: string;
   login?: string;
   apiKey?: string;
+  mcpKey?: string;
   uid?: number;
   models: Record<string, FakeModel>;
 }
 
 export interface FakeCall {
-  api: "jsonrpc" | "json2";
+  api: "jsonrpc" | "json2" | "mcp";
   model: string;
   method: string;
   params: Record<string, unknown>;
@@ -67,6 +68,7 @@ export class FakeOdoo {
   readonly db: string;
   readonly login: string;
   readonly apiKey: string;
+  readonly mcpKey: string;
   readonly uid: number;
   readonly models: Record<string, { fields: Set<string>; records: Rec[]; defs?: Record<string, FakeField> }>;
   readonly calls: FakeCall[] = [];
@@ -81,6 +83,7 @@ export class FakeOdoo {
     this.db = options.db ?? "testdb";
     this.login = options.login ?? "bot@example.com";
     this.apiKey = options.apiKey ?? "test-api-key";
+    this.mcpKey = options.mcpKey ?? "test-mcp-key";
     this.uid = options.uid ?? 7;
     this.models = Object.fromEntries(
       Object.entries(options.models).map(([name, m]) => [
@@ -156,6 +159,7 @@ export class FakeOdoo {
         return send(e.odooName === "builtins.KeyError" ? 404 : 422, { name: e.odooName, message: e.message, arguments: [e.message], debug: "Traceback..." });
       }
     }
+    if (url === "/mcp") return this.mcp(req, body, send);
     if (url !== "/jsonrpc") return send(404, { error: "not found" });
 
     const reply = (result: unknown) => send(200, { jsonrpc: "2.0", id: body.id, result });
@@ -185,6 +189,38 @@ export class FakeOdoo {
       }
     }
     return fail("builtins.ValueError", `Unknown service ${service}.${method}`);
+  }
+
+  /** Answers as a live Odoo 20 did: JSON text holding `response`, 200 rows at most, no ir.* models. */
+  private mcp(req: IncomingMessage, body: any, send: (status: number, body: unknown) => void) {
+    if (req.method !== "POST") return send(405, {});
+    if (req.headers.authorization !== `Bearer ${this.mcpKey}`) return send(401, {});
+    if (body.id === undefined) return send(202, {});
+    const reply = (result: unknown) => send(200, { jsonrpc: "2.0", id: body.id, result });
+    if (body.method === "initialize") {
+      return reply({ protocolVersion: body.params.protocolVersion, capabilities: { tools: {} }, serverInfo: { name: "odoo", version: "20.0" } });
+    }
+    const { name, arguments: args } = body.params ?? {};
+    if (body.method !== "tools/call" || name !== "ai_tool_search") return send(200, { jsonrpc: "2.0", id: body.id, error: { code: -32602, message: `Unknown tool ${name}` } });
+    try {
+      if (args.model_name.startsWith("ir.")) throw new Error(`The model ${args.model_name} cannot be used by AI Agents.`);
+      // The domain is a Python literal: bare true/false/null are refused, as by Odoo.
+      const domain = JSON.parse(
+        (args.domain as string).replace(/"(?:\\.|[^"\\])*"|\b[A-Za-z]+\b/g, (t) => {
+          if (t.startsWith('"')) return t;
+          const word = ({ True: "true", False: "false", None: "null" } as Record<string, string>)[t];
+          if (!word) throw new Error(`malformed node or string: Name(id='${t}')`);
+          return word;
+        }),
+      );
+      const params = { domain, fields: args.fields ?? ["display_name"], limit: Math.min(args.limit ?? 50, 200), ...(args.offset ? { offset: args.offset } : {}), ...(args.order ? { order: args.order } : {}) };
+      const records = this.dispatch("mcp", args.model_name, "search_read", params);
+      const total_count = this.dispatch("mcp", args.model_name, "search_count", { domain });
+      this.calls.pop(); // one tool call, one recorded call
+      return reply({ content: [{ type: "text", text: JSON.stringify({ response: { records, total_count }, summary: { icon: "search", text: "Searched records" } }) }], isError: false });
+    } catch (err) {
+      return reply({ content: [{ type: "text", text: `ValueError(${JSON.stringify((err as Error).message)}) while evaluating` }], isError: true });
+    }
   }
 
   private dispatch(api: FakeCall["api"], modelName: string, method: string, params: Record<string, unknown>): unknown {
@@ -243,7 +279,7 @@ export class FakeOdoo {
           model.records.push(record);
           return id;
         });
-        return api === "json2" || Array.isArray(params.vals_list) ? ids : ids[0];
+        return api !== "jsonrpc" || Array.isArray(params.vals_list) ? ids : ids[0];
       }
       case "write": {
         const vals = params.vals as Record<string, unknown>;

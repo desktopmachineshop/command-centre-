@@ -30,6 +30,13 @@
       </dl>
     </body>
   </topic>
+  <topic id="odoo">
+    <title>Connect Odoo</title>
+    <prolog><resourceid appname="command-centre" appid="accounts.odoo"/></prolog>
+    <body>
+      <p>On Odoo 20 or later, set <uicontrol>Connection</uicontrol> to <option>mcp</option> to read records through Odoo's own MCP server. It needs a second key: in Odoo, open <uicontrol>My Preferences</uicontrol>, then <uicontrol>Security</uicontrol>, create an API key with the <option>MCP</option> scope and paste it into <uicontrol>MCP key</uicontrol>. Keep the ordinary <uicontrol>API key</uicontrol> as well: changes you approve, such as confirming an order or sending an invoice, still use it, because Odoo's MCP server can't do them. <uicontrol>Test</uicontrol> checks both keys. When the MCP key expires, create a new one and paste it here.</p>
+    </body>
+  </topic>
   <topic id="claude">
     <title>Connect Claude</title>
     <prolog><resourceid appname="command-centre" appid="accounts.claude"/></prolog>

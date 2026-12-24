@@ -1,5 +1,5 @@
 import { type EmailAccount, type ImapConnector, imapflowConnector, sendRoute, smtpAuth, verifyHttpsSending } from "@cc/email";
-import { OdooClient } from "@cc/odoo";
+import { ODOO_APIS, OdooClient } from "@cc/odoo";
 import { isPairingCode, OpenGymClient, openGymBase } from "@cc/opengym";
 import { createGoogleTokenProvider } from "@cc/pa";
 import { SENDCLOUD_API, SendcloudClient } from "@cc/sendcloud";
@@ -266,16 +266,19 @@ export function credentialTests(deps: TestDeps = {}): Record<string, CredentialT
 
     async odoo(entry) {
       const { url, db, username, api } = entry.data as Record<string, string | undefined>;
-      const apiKey = entry.secrets.apiKey;
+      const { apiKey, mcpKey } = entry.secrets;
       if (!url || !db || !username || !apiKey) return fail("URL, database, login and API key are all needed");
-      const client = new OdooClient({ url, db, username, apiKey, api: api === "json2" ? "json2" : "jsonrpc", fetch: f, timeoutMs });
+      if (api === "mcp" && !mcpKey) return fail("The mcp connection needs an MCP key");
+      const client = new OdooClient({ url, db, username, apiKey, mcpKey, api: ODOO_APIS.find((a) => a === api), fetch: f, timeoutMs });
       try {
+        // With mcp, both ways in are checked: the MCP key for reads, then the API key for changes.
+        if (api === "mcp") await client.checkMcp();
         const uid = await client.authenticate();
         const [user] = await client.read("res.users", [uid], ["name"]);
         const name = typeof user?.name === "string" ? user.name : username;
-        return ok(`Signed in to Odoo as ${name}`, name);
+        return ok(`Signed in to Odoo as ${name}${api === "mcp" ? ", reading over MCP" : ""}`, name);
       } catch (err) {
-        return fail(redact(`Odoo: ${(err as Error).message}`, [apiKey]).slice(0, 300));
+        return fail(redact(`Odoo: ${(err as Error).message}`, [apiKey, ...(mcpKey ? [mcpKey] : [])]).slice(0, 300));
       }
     },
 

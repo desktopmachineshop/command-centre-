@@ -1,3 +1,4 @@
+import { FakeOdoo } from "@cc/odoo/testing";
 import type { ImapConnector } from "@cc/email";
 import { describe, expect, it } from "vitest";
 import type { Config } from "../src/config";
@@ -109,6 +110,21 @@ describe("connection tests", () => {
     });
     const res = await credentialTests({ fetch }).odoo!(entry("odoo", { url: "https://dms.odoo.com", db: "dms", username: "dave@example.com" }, { apiKey: "odoo-key" }), config, noApps);
     expect(res).toEqual({ ok: true, message: "Signed in to Odoo as Dave Smith", account: "Dave Smith" });
+  });
+
+  it("odoo over mcp: checks the MCP key and the API key", async () => {
+    const odoo = new FakeOdoo({ models: { "res.partner": { fields: ["name"] }, "res.users": { fields: ["name", "login"], records: [{ id: 7, name: "Dave Smith", login: "dave@example.com" }] } } });
+    await odoo.start();
+    try {
+      const check = (secrets: Record<string, string>) =>
+        credentialTests({}).odoo!(entry("odoo", { url: odoo.url, db: "dms", username: "dave@example.com", api: "mcp" }, secrets), config, noApps);
+      expect(await check({ apiKey: odoo.apiKey, mcpKey: odoo.mcpKey })).toEqual({ ok: true, message: "Signed in to Odoo as Dave Smith, reading over MCP", account: "Dave Smith" });
+      expect(await check({ apiKey: odoo.apiKey, mcpKey: "nope" })).toMatchObject({ ok: false, message: expect.stringMatching(/rejected the MCP key/) });
+      expect(await check({ apiKey: "nope", mcpKey: odoo.mcpKey })).toMatchObject({ ok: false });
+      expect(await check({ apiKey: odoo.apiKey })).toMatchObject({ ok: false, message: expect.stringMatching(/needs an MCP key/) });
+    } finally {
+      await odoo.stop();
+    }
   });
 
   it("email: IMAP login and SMTP verify", async () => {

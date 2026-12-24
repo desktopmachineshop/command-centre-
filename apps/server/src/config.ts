@@ -1,7 +1,7 @@
 import { join, resolve } from "node:path";
 import { isTimeZone } from "@cc/core";
 import { type EmailAccount, parseEmailAccounts } from "@cc/email";
-import { type OdooEventsConfig, parseOdooEventsConfig } from "@cc/odoo";
+import { ODOO_APIS, type OdooEventsConfig, parseOdooEventsConfig } from "@cc/odoo";
 import { type OpenGymAccount, openGymAccountFromEnv } from "@cc/opengym";
 import { type CalendarAccount, parseCalendarAccounts } from "@cc/pa";
 import { type SendcloudAccount, sendcloudAccountFromEnv } from "@cc/sendcloud";
@@ -197,8 +197,10 @@ const Env = z.object({
   ODOO_DB: z.string().optional(),
   ODOO_USERNAME: z.string().optional(),
   ODOO_API_KEY: z.string().optional(),
-  /** "jsonrpc" (default, Odoo 14+) or "json2" (Odoo 19+). */
-  ODOO_API: z.enum(["jsonrpc", "json2"]).default("jsonrpc"),
+  /** "jsonrpc" (default, Odoo 14+), "json2" (Odoo 19+) or "mcp" (Odoo 20+: reads over Odoo's MCP server, the rest over json2). */
+  ODOO_API: z.enum(ODOO_APIS).default("jsonrpc"),
+  /** Odoo key with the MCP scope, needed with ODOO_API=mcp. */
+  ODOO_MCP_KEY: z.string().optional(),
   /** Odoo inbound events (only with Odoo configured): unset/"on", "off", a source list, or JSON options. See @cc/odoo events.ts. */
   ODOO_EVENTS: z.string().optional(),
   /** Sendcloud API keys (panel → Settings → Integrations → Sendcloud API): parcel tracking in the daily digest and /mcp/sendcloud. */
@@ -290,7 +292,8 @@ function odooConfig(e: z.infer<typeof Env>) {
   const set = Object.values(values).filter(Boolean).length;
   if (set === 0) return undefined;
   if (set < 4) throw new Error("Invalid configuration:\n  ODOO_URL, ODOO_DB, ODOO_USERNAME and ODOO_API_KEY must all be set to enable Odoo");
-  return { ...(values as Record<keyof typeof values, string>), api: e.ODOO_API };
+  if (e.ODOO_API === "mcp" && !e.ODOO_MCP_KEY) throw new Error("Invalid configuration:\n  ODOO_API=mcp needs ODOO_MCP_KEY");
+  return { ...(values as Record<keyof typeof values, string>), api: e.ODOO_API, ...(e.ODOO_API === "mcp" ? { mcpKey: e.ODOO_MCP_KEY } : {}) };
 }
 
 export type Config = ReturnType<typeof loadConfig>;

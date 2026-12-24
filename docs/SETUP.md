@@ -1759,7 +1759,28 @@ Without the Odoo variables, all of this is simply left out.
    - `ODOO_API_KEY`: the key from step 2
    - `ODOO_API` (optional): `jsonrpc` (the default) works on Odoo 14 and later. Set `json2` on
      Odoo 19+ to use the newer `/json/2` API. Odoo has deprecated `/jsonrpc`, with removal
-     planned for Odoo 22 (Odoo Online 21.1), so switch once your instance is on 19.
+     planned for Odoo 22 (Odoo Online 21.1), so switch once your instance is on 19. On Odoo 20+
+     set `mcp`, described next.
+   - `ODOO_MCP_KEY` (only with `ODOO_API=mcp`): the MCP key.
+4. **Read Odoo over MCP (Odoo 20 and later).** Odoo 20 has its own MCP server at
+   `<your Odoo URL>/mcp`. As the same user as in step 2, open **My Preferences** → **Security**,
+   create another API key and choose the **MCP** scope. Then on the Accounts page, choose
+   **Edit** on the Odoo card, set **Connection** to `mcp`, paste the key into **MCP key** and
+   choose **Test**, which checks both keys. Note the key's expiry date: once it lapses, reading
+   Odoo fails with "rejected the MCP key" until you paste a new one.
+
+   Keep the first API key. Odoo's MCP server can search, count and read records, but it has no
+   tool that confirms an order, posts or sends an invoice, validates a delivery or posts a
+   message, and its create tool can't add order lines. What goes where:
+
+   | Over MCP | Over JSON-2, with the API key |
+   | --- | --- |
+   | Searching, counting and reading records | Every approved change and action |
+   | | Models' field lists (Odoo's MCP lists only searchable fields) |
+   | | Archived records, and models Odoo keeps from its MCP tools (`ir.*`) |
+
+   When Odoo's MCP refuses a read, the server reads it over JSON-2 instead and logs
+   `odoo: <model> is read over JSON-2, not MCP: ...` once per model.
 
 To check the setup from your PC:
 

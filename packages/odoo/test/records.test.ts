@@ -90,7 +90,7 @@ describe("checkValue", () => {
   });
 });
 
-describe.each(["jsonrpc", "json2"] as const)("generic records (%s)", (api) => {
+describe.each(["jsonrpc", "json2", "mcp"] as const)("generic records (%s)", (api) => {
   let odoo: FakeOdoo;
   let executors: ReturnType<typeof createOdooExecutors>;
   let call: (name: string, args?: Record<string, unknown>) => Promise<{ isError: boolean; text: string; json: any }>;
@@ -99,7 +99,7 @@ describe.each(["jsonrpc", "json2"] as const)("generic records (%s)", (api) => {
     await odoo?.stop();
     odoo = new FakeOdoo({ models: recordModels() });
     await odoo.start();
-    const client = new OdooClient({ url: odoo.url, db: "testdb", username: "bot@example.com", apiKey: "test-api-key", api });
+    const client = new OdooClient({ url: odoo.url, db: "testdb", username: "bot@example.com", apiKey: "test-api-key", mcpKey: "test-mcp-key", api });
     executors = createOdooExecutors(client);
     const [clientT, serverT] = InMemoryTransport.createLinkedPair();
     await createOdooMcpServer(client).connect(serverT);

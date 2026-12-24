@@ -610,7 +610,7 @@ export function createServer(config: Config, overrides: Overrides = {}) {
     if (!c.odoo) return { client: undefined, executors: {}, events: undefined, db: undefined, cards: {} as Record<string, CardProvider> };
     // Field lists are kept in Postgres between restarts (odoo_field_cache), so a deploy doesn't re-read them.
     const fieldCache = { get: (k: string) => store.getOdooFields(k), set: (k: string, v: unknown) => store.saveOdooFields(k, v), delete: (k: string) => store.deleteOdooFields(k) };
-    const client = new OdooClient({ ...c.odoo, fieldCache });
+    const client = new OdooClient({ ...c.odoo, fieldCache, onMcpFallback: (model, reason) => console.warn(`odoo: ${model} is read over JSON-2, not MCP: ${reason}`) });
     const eventsConfig = c.odooEvents;
     if (eventsConfig) for (const v of [eventsConfig.defaultVertical, ...Object.values(eventsConfig.websites)]) verticals.require(v);
     // One pass a day, just before the daily digest (./odoo-schedule.ts), unless ODOO_EVENTS sets pollSeconds.
