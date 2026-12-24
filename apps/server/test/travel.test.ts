@@ -103,6 +103,34 @@ describe.skipIf(!DB_URL)("travel (server)", () => {
     expect((await ctx.api("/api/travel/trips/00000000-0000-4000-8000-000000000000/chat", { method: "POST", json: { text: "hi" } })).status).toBe(404);
   });
 
+  it("writes a trip's review into its brain note, leaving the rest of the note alone", async () => {
+    const brain = async (path: string) => (await ctx.api(`/api/brain/note?path=${encodeURIComponent(path)}`)).body;
+    const made = (title: string, day: string) => ctx.api("/api/travel/trips", { method: "POST", json: { title, destination: "Séville", startDate: day, endDate: day, tags: ["city"] } });
+    const trip = (await made("Seville", "2024-04-10")).body;
+    expect((await ctx.api(`/api/travel/trips/${trip.id}`)).body.review).toBeNull();
+    const saved = await ctx.api(`/api/travel/trips/${trip.id}/review`, { method: "PATCH", json: { wentWell: "## Tapas\nThe tram", forgotToPack: ["Sun hat"] } });
+    expect(saved.body).toMatchObject({ forgotToPack: ["Sun hat"], rating: null });
+    const path = "personal/trips/2024-seville.md";
+    const note = await brain(path);
+    expect(note.frontmatter).toMatchObject({ trip: trip.id, tags: ["trip", "city"] });
+    expect(note.body).toContain("**Forgot to pack:** Sun hat");
+    // The agent's own notes in the file, around the review.
+    await ctx.api("/api/brain/note", { method: "PUT", json: { path, raw: `${note.raw}\n## Stayed at\n\nHotel Alma\n` } });
+    // Renamed since: still the same note.
+    await ctx.api(`/api/travel/trips/${trip.id}`, { method: "PATCH", json: { destination: "Andalusia" } });
+    await ctx.api(`/api/travel/trips/${trip.id}/review`, { method: "PATCH", json: { forgotToPack: ["Sun hat", "Plasters"] } });
+    const again = (await brain(path)).body as string;
+    expect(again).toContain("**Forgot to pack:** Sun hat; Plasters");
+    expect(again).toContain("## Stayed at\n\nHotel Alma");
+    expect(again.match(/Dave's review/g)).toHaveLength(1);
+    // A second trip there the same year has its own note.
+    const second = (await made("Seville again", "2024-10-10")).body;
+    await ctx.api(`/api/travel/trips/${second.id}/review`, { method: "PATCH", json: { rating: 5 } });
+    expect((await brain("personal/trips/2024-seville-2.md")).body).toContain("5 out of 5");
+    expect((await ctx.api(`/api/travel/trips/${second.id}/review`, { method: "PATCH", json: { rating: 9 } })).status).toBe(400);
+    expect((await ctx.api("/api/travel/reviews/due")).body).toEqual([]);
+  });
+
   it("turns a webhook-triggered task's travel writes into proposals, which approval then applies", async () => {
     const trip = (await ctx.api("/api/travel/trips", { method: "POST", json: { title: "Paris" } })).body;
     calls.push({ server: "travel", tool: "add_trip_items", args: { tripId: trip.id, items: [{ kind: "stay", title: "Hotel du Nord", start: "2030-05-01", end: "2030-05-03", status: "booked", bookingRef: "HN42" }] } });

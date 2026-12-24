@@ -4046,6 +4046,7 @@ a.card.trip-card:hover {
   margin: 0 0 var(--sp-3);
 }
 .trip-tabs {
+  flex-wrap: wrap;
   gap: var(--sp-1);
   margin: var(--sp-3) 0 var(--sp-4);
 }
@@ -4250,6 +4251,50 @@ a.card.trip-card:hover {
 }
 .travel-form textarea {
   width: 100%;
+}
+/* The questionnaire after a trip (pages/TripReview.tsx) */
+.trip-review-choice {
+  border: 0;
+  margin: var(--sp-3) 0;
+  padding: 0;
+  min-width: 0;
+}
+.trip-review-choice legend {
+  padding: 0;
+  margin-bottom: 6px;
+  font-weight: 550;
+}
+.trip-review-item {
+  gap: var(--sp-2);
+  padding: 6px 0;
+  border-bottom: 1px solid var(--border);
+}
+.trip-review-item:last-child {
+  border-bottom: 0;
+}
+.trip-review-item > .grow {
+  flex: 1 1 12rem;
+  min-width: 0;
+}
+.trip-review-item > select {
+  width: auto;
+}
+.trip-review-item > input {
+  flex: 1 1 100%;
+  min-width: 0;
+}
+a.card.trip-review-due {
+  gap: var(--sp-3);
+  margin-top: var(--sp-3);
+  color: inherit;
+  text-decoration: none;
+}
+a.card.trip-review-due:hover {
+  border-color: var(--border-strong);
+}
+a.card.trip-review-due > :last-child {
+  color: var(--accent);
+  white-space: nowrap;
 }
 /* Trip map (pages/TripMap.tsx) */
 .trip-map-tab {

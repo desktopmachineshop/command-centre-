@@ -137,6 +137,46 @@ describe.skipIf(!DB_URL)("travel store", () => {
     expect((await call("add_trip_items", { tripId: id, items: [{ kind: "flight", title: "x", start: "tomorrow" }] })).isError).toBe(true);
   });
 
+  it("reviews a trip and brings its lessons to the next one, most alike first", async () => {
+    // Today is 1 March 2027 in these tests.
+    const past = await store.createTrip({ title: "Lisbon", destination: "Lisbon", startDate: "2027-02-10", endDate: "2027-02-15", travellers: ["Dave"], tags: ["city", "abroad"] }, "dave");
+    const ski = await store.createTrip({ title: "Morzine", startDate: "2027-02-18", endDate: "2027-02-22", tags: ["skiing", "abroad"], status: "done" }, "dave");
+    const next = await store.createTrip({ title: "Porto", startDate: "2027-05-01", endDate: "2027-05-04", travellers: ["Dave"], tags: ["city"] }, "dave");
+    await store.createTrip({ title: "Never happened", startDate: "2027-02-01", status: "idea" }, "dave");
+    await store.createTrip({ title: "Long ago", startDate: "2026-06-01", endDate: "2026-06-05" }, "dave");
+    expect((await store.tripsToReview("2027-03-01")).map((t) => t.title)).toEqual(["Morzine", "Lisbon"]);
+    // Home today is not yet over.
+    expect((await store.tripsToReview("2027-02-22")).map((t) => t.title)).toEqual(["Lisbon"]);
+    const [tower] = await store.addItems(past.id, [{ kind: "activity", title: "Belém Tower", start: "2027-02-11", place: "Belém" }], "dave");
+
+    const { call, proposals } = await mcp(null);
+    expect((await call("trip_lessons", { tripId: next.id })).text).toContain("No trip has been reviewed yet");
+    await ops.saveReview(past.id, { rating: 4, wentWell: "Walkable", forgotToPack: ["Travel adapter"], items: [{ itemId: tower!.id, verdict: "skip", note: "long queue" }] }, "dave");
+    // Later answers leave the earlier ones alone, and an item deleted since keeps its verdict.
+    await store.deleteItem(tower!.id);
+    const later = await call("save_trip_review", { tripId: past.id, pace: "too-busy", notUsed: ["Umbrella", " umbrella ", ""], items: [{ itemId: tower!.id, verdict: "skip", note: "two hour queue" }] });
+    expect(later.text).toContain("two hour queue");
+    expect(await store.getReview(past.id)).toMatchObject({ rating: 4, wentWell: "Walkable", forgotToPack: ["Travel adapter"], notUsed: ["umbrella"], pace: "too-busy", items: [{ title: "Belém Tower", place: "Belém" }] });
+    await ops.saveReview(ski.id, { forgotToPack: ["travel adapter", "Goggles"], forgotToOrganise: ["Ski passes"] }, "dave");
+    expect(await store.tripsToReview("2027-03-01")).toHaveLength(0);
+
+    expect((await call("get_trip", { id: next.id })).text).toContain("2 past trips have a review: read trip_lessons");
+    expect((await call("get_trip", { id: past.id })).text).toContain("**Overall:** 4 out of 5");
+    const lessons = (await call("trip_lessons", { tripId: next.id })).text;
+    expect(lessons).toMatch(/Forgotten when packing\n- Travel adapter \(2 trips: Lisbon, Morzine\)\n- Goggles \(Morzine\)/);
+    expect(lessons).toContain("**Skip next time:** Belém Tower (Belém): two hour queue");
+    // Lisbon is the more like Porto (a city, with Dave), though Morzine was later.
+    expect(lessons.indexOf("## Lisbon")).toBeLessThan(lessons.indexOf("## Morzine"));
+
+    await expect(ops.saveReview(next.id, { rating: 5 }, "dave")).rejects.toThrow(/hasn't started/);
+    await expect(ops.saveReview(past.id, { items: [{ itemId: next.id, verdict: "again" }] }, "dave")).rejects.toThrow(/no itinerary item/);
+    const outside = await mcp("email");
+    await outside.call("save_trip_review", { tripId: past.id, rating: 1 });
+    expect(outside.proposals[0]!.actionType).toBe("travel.review.save");
+    expect((await store.getReview(past.id))!.rating).toBe(4);
+    expect(proposals).toHaveLength(0);
+  });
+
   it("turns writes from outside input into proposals that execute on approval", async () => {
     const t = await lisbon();
     const { call, proposals } = await mcp("email");

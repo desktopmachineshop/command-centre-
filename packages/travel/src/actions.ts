@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { type CreatedBy, ITEM_KINDS, ITEM_STATUSES, itemLine, TEMPLATE_KINDS, TRIP_STATUSES, tripLine } from "./model";
 import type { TravelOps } from "./ops";
+import { ReviewFields, reviewText } from "./review";
 import { TravelInputError } from "./store";
 
 const date = z.string().regex(/^\d{4}-\d{2}-\d{2}$/, "YYYY-MM-DD");
@@ -66,6 +67,8 @@ export const PackingFields = z.object({
 export const PackingAdd = z.object({ tripId: z.string(), items: z.array(PackingFields).min(1).max(100) });
 export const PackingTick = z.object({ tripId: z.string(), ids: z.array(z.string()).min(1).max(200), packed: z.boolean().default(true) });
 export const JobsAdd = z.object({ tripId: z.string(), items: z.array(z.object({ text: z.string().trim().min(1).max(500), due: opt(date) })).min(1).max(50) });
+
+export const ReviewSave = ReviewFields.extend({ tripId: z.string() });
 
 interface TravelAction<S extends z.ZodTypeAny> {
   description: string;
@@ -164,6 +167,12 @@ export const TRAVEL_ACTIONS = {
       const added = await ops.addJobs(trip, p.items, by);
       return `Added ${added.length} job${added.length === 1 ? "" : "s"} to ${added[0]?.listName ?? "the trip's to-do section"}.`;
     },
+  }),
+  "travel.review.save": action({
+    description:
+      "Save answers to a trip's questionnaire (what went well, what was forgotten). Only the answers given change; a list replaces the one there. payload: { tripId, rating?, wentWell?, wentBadly?, forgotToPack?, notUsed?, forgotToOrganise?, pace? (too-busy | right | too-quiet), items?: [{ itemId, verdict (again | fine | skip), note? }], nextTime? }",
+    schema: ReviewSave,
+    run: async (ops, { tripId, ...answers }, by) => `Saved. The trip's review is now:\n\n${reviewText(await ops.saveReview(tripId, answers, by)) || "(no answers)"}`,
   }),
 } as const;
 

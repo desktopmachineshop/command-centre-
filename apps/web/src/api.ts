@@ -318,6 +318,22 @@ export type TemplateItem = {
 };
 export type ListTemplate = { id: string; name: string; kind: "packing" | "tasks"; items: TemplateItem[] };
 export type TemplateItemInput = Partial<Omit<TemplateItem, "id" | "templateId">> & { text?: string };
+/** The questionnaire after a trip. */
+export type TripReview = {
+  tripId: string;
+  rating: number | null;
+  wentWell: string;
+  wentBadly: string;
+  forgotToPack: string[];
+  notUsed: string[];
+  forgotToOrganise: string[];
+  pace: "too-busy" | "right" | "too-quiet" | null;
+  items: { itemId: string; title: string; kind: TripItemKind; place: string | null; verdict: "again" | "fine" | "skip"; note: string }[];
+  nextTime: string;
+  updatedAt: string;
+};
+/** Answers to save: the ones left out stay as they are. */
+export type ReviewInput = Partial<Omit<TripReview, "tripId" | "updatedAt" | "items">> & { items?: { itemId: string; verdict: "again" | "fine" | "skip"; note?: string }[] };
 export type TripView = {
   trip: Trip;
   nights: number | null;
@@ -329,6 +345,8 @@ export type TripView = {
   maps: { on: boolean; locating: number };
   /** The task the trip's own chat is on, null before its first message. */
   chatTaskId?: string | null;
+  /** The questionnaire after the trip, null until it's filled in. */
+  review?: TripReview | null;
   /** Document checks for the travellers, files kept for the trip, and whether trip folders are set up. */
   documents?: {
     checks: DocumentCheck[];
@@ -811,6 +829,9 @@ export function createApi(conn: Connection, onUnauthorized?: () => void) {
     trip: (id: string) => call<TripView>(`/travel/trips/${id}`),
     /** A message in the trip's own chat: starts it, or carries it on (409 while the agent is still answering). */
     tripChat: (id: string, text: string, files?: string[]) => post<{ task: Task }>(`/travel/trips/${id}/chat`, { text, ...(files?.length ? { files } : {}) }),
+    /** Trips that ended in the last month and have no review yet. */
+    tripsToReview: () => call<Trip[]>("/travel/reviews/due"),
+    saveTripReview: (id: string, answers: ReviewInput) => call<TripReview>(`/travel/trips/${id}/review`, { method: "PATCH", body: JSON.stringify(answers) }),
     createTrip: (t: TripInput & { title: string }) => post<Trip>("/travel/trips", t),
     updateTrip: (id: string, t: TripInput) => call<Trip>(`/travel/trips/${id}`, { method: "PATCH", body: JSON.stringify(t) }),
     /** Its jobs on the to-do list go too, unless keepJobs. */

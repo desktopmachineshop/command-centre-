@@ -21,6 +21,7 @@ import {
   type TripStatus,
   type TripSummary,
 } from "./model";
+import { NO_ANSWERS, type ReviewAnswers, type ReviewedTrip, type TripReview } from "./review";
 
 /** What PgTravelStore needs from a pg Pool (or client): parameterised queries. */
 export interface Queryable {
@@ -174,6 +175,10 @@ function packingOf(r: any): PackingItem {
   };
 }
 
+function reviewOf(r: any): TripReview {
+  return { ...NO_ANSWERS, ...r.answers, tripId: r.trip_id, createdBy: r.created_by, createdAt: iso(r.created_at)!, updatedAt: iso(r.updated_at)! };
+}
+
 function checkTrip(t: TripInput) {
   if (t.title !== undefined && !t.title.trim()) throw new TravelInputError("a trip needs a title");
   if (t.status !== undefined && !TRIP_STATUSES.includes(t.status)) throw new TravelInputError(`status must be one of ${TRIP_STATUSES.join(", ")}`);
@@ -322,6 +327,55 @@ export class PgTravelStore {
   async deleteTrip(id: string): Promise<boolean> {
     if (!isUuid(id)) return false;
     return ((await this.db.query(`delete from trips where id = $1`, [id])).rowCount ?? 0) > 0;
+  }
+
+  // --- Reviews (the questionnaire after a trip) ---
+
+  async getReview(tripId: string): Promise<TripReview | null> {
+    if (!isUuid(tripId)) return null;
+    const { rows } = await this.db.query(`select * from trip_reviews where trip_id = $1`, [tripId]);
+    return rows[0] ? reviewOf(rows[0]) : null;
+  }
+
+  /** Saves the answers given, keeping the others. */
+  async saveReview(tripId: string, answers: Partial<ReviewAnswers>, createdBy: CreatedBy): Promise<TripReview> {
+    if (!(await this.getTrip(tripId))) throw new TravelInputError("no such trip");
+    const { rows } = await this.db.query(
+      `insert into trip_reviews (trip_id, answers, created_by) values ($1, $2::jsonb, $3)
+       on conflict (trip_id) do update set answers = trip_reviews.answers || excluded.answers, updated_at = now() returning *`,
+      [tripId, JSON.stringify(answers), createdBy],
+    );
+    return reviewOf(rows[0]);
+  }
+
+  /** Every reviewed trip, latest first. */
+  async listReviews(): Promise<ReviewedTrip[]> {
+    const { rows } = await this.db.query(
+      `select t.*, to_jsonb(r) as review from trip_reviews r join trips t on t.id = r.trip_id order by t.start_date desc nulls last, r.created_at desc`,
+    );
+    return rows.map((r) => ({ trip: tripOf(r), review: reviewOf(r.review) }));
+  }
+
+  /** Trips that ended in the `days` before `today` and have no review yet, latest first. */
+  async tripsToReview(today: string, days = 30): Promise<Trip[]> {
+    const { rows } = await this.db.query(
+      `select t.* from trips t
+       where t.status <> 'idea' and coalesce(t.end_date, t.start_date) < $1::date and coalesce(t.end_date, t.start_date) >= $1::date - $2::int
+         and not exists (select 1 from trip_reviews r where r.trip_id = t.id)
+       order by coalesce(t.end_date, t.start_date) desc`,
+      [today, days],
+    );
+    return rows.map(tripOf);
+  }
+
+  /** The brain note a trip's review is written to, once it has one. */
+  async reviewNotePath(tripId: string): Promise<string | null> {
+    const { rows } = await this.db.query(`select brain_path from trip_reviews where trip_id = $1`, [tripId]);
+    return (rows[0]?.brain_path as string | null | undefined) ?? null;
+  }
+
+  async setReviewNotePath(tripId: string, path: string): Promise<void> {
+    await this.db.query(`update trip_reviews set brain_path = $2 where trip_id = $1`, [tripId, path]);
   }
 
   // --- Itinerary ---
