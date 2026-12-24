@@ -1,5 +1,6 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { FIELD_CACHE_MAX_AGE_MS, MemoryOdooFieldCache, OdooAuthError, OdooClient, OdooHttpError, OdooRpcError, OdooTimeoutError } from "../src";
+import { pythonLiteral } from "../src/mcp-transport";
 import { demoModels, FakeOdoo } from "../src/testing";
 
 let odoo: FakeOdoo;
@@ -14,9 +15,9 @@ beforeEach(() => {
 });
 
 const client = (over: Partial<ConstructorParameters<typeof OdooClient>[0]> = {}) =>
-  new OdooClient({ url: `${odoo.url}/`, db: "testdb", username: "bot@example.com", apiKey: "test-api-key", ...over });
+  new OdooClient({ url: `${odoo.url}/`, db: "testdb", username: "bot@example.com", apiKey: "test-api-key", mcpKey: "test-mcp-key", ...over });
 
-describe.each(["jsonrpc", "json2"] as const)("OdooClient (%s)", (api) => {
+describe.each(["jsonrpc", "json2", "mcp"] as const)("OdooClient (%s)", (api) => {
   it("authenticates and caches the uid", async () => {
     const c = client({ api });
     const [a, b] = await Promise.all([c.authenticate(), c.authenticate()]);
@@ -25,7 +26,7 @@ describe.each(["jsonrpc", "json2"] as const)("OdooClient (%s)", (api) => {
     await c.searchRead("res.partner", [], ["name"]);
     await c.searchRead("res.partner", [], ["name"]);
     // jsonrpc logs in through `common` (not recorded); json2 looks the user up once.
-    expect(odoo.calls.filter((x) => x.model === "res.users")).toHaveLength(api === "json2" ? 1 : 0);
+    expect(odoo.calls.filter((x) => x.model === "res.users")).toHaveLength(api === "jsonrpc" ? 0 : 1);
   });
 
   it("search_reads with limit, order and domain", async () => {
@@ -97,7 +98,7 @@ describe.each(["jsonrpc", "json2"] as const)("OdooClient (%s)", (api) => {
   });
 
   it("rejects a bad API key", async () => {
-    await expect(client({ api, apiKey: "wrong" }).searchRead("res.partner", [], ["name"])).rejects.toBeInstanceOf(OdooAuthError);
+    await expect(client({ api, apiKey: "wrong", mcpKey: "wrong" }).searchRead("res.partner", [], ["name"])).rejects.toBeInstanceOf(OdooAuthError);
   });
 
   it("times out", async () => {
@@ -150,5 +151,89 @@ describe("OdooClient transport", () => {
   it("reports non-JSON responses as HTTP errors", async () => {
     const html: typeof fetch = async () => new Response("<html>502</html>", { status: 502 });
     await expect(client({ fetch: html }).authenticate()).rejects.toMatchObject({ name: "OdooHttpError", status: 502 });
+  });
+});
+
+describe("OdooClient over Odoo's MCP server", () => {
+  const apis = () => odoo.calls.map((c) => `${c.api} ${c.model} ${c.method}`);
+
+  it("reads over MCP, and writes and calls methods over JSON-2", async () => {
+    const c = client({ api: "mcp" });
+    await c.searchRead("res.partner", [["email", "!=", false]], ["name"]);
+    await c.searchCount("res.partner", []);
+    await c.read("res.partner", [10], ["name"]);
+    expect(odoo.calls.map((x) => x.api)).toEqual(["mcp", "mcp", "mcp"]);
+    odoo.calls.length = 0;
+    await c.write("res.partner", [10], { name: "Jane" });
+    await c.call("res.partner", "message_post", [[10]], { body: "hi" });
+    expect(apis()).toEqual(["json2 res.partner write", "json2 res.partner message_post"]);
+  });
+
+  it("reads past Odoo's 200-row pages, with an order that keeps pages apart", async () => {
+    const big = new FakeOdoo({ models: { "res.country": { fields: ["code"], records: Array.from({ length: 450 }, (_, i) => ({ id: i + 1, code: "X" })) } } });
+    await big.start();
+    try {
+      const c = client({ api: "mcp", url: big.url });
+      const all = await c.searchRead("res.country", [], ["code"], { order: "code" });
+      expect(new Set(all.map((r) => r.id)).size).toBe(450);
+      expect(big.calls.map((x) => [x.params.offset ?? 0, x.params.limit, x.params.order])).toEqual([0, 200, 400].map((o) => [o, 200, "code, id"]));
+      big.calls.length = 0;
+      expect((await c.searchRead("res.country", [], ["code"], { limit: 250, offset: 10 })).map((r) => r.id)).toEqual(Array.from({ length: 250 }, (_, i) => i + 11));
+      expect(big.calls.map((x) => x.params.limit)).toEqual([200, 50]);
+    } finally {
+      await big.stop();
+    }
+  });
+
+  it("reads archived records by id, in the order asked for", async () => {
+    const shop = new FakeOdoo({ models: { "loyalty.program": { fields: ["name", "active"], records: [{ id: 1, name: "A", active: true }, { id: 2, name: "B", active: false }, { id: 3, name: "C", active: true }] } } });
+    await shop.start();
+    try {
+      const c = client({ api: "mcp", url: shop.url });
+      expect((await c.read("loyalty.program", [3, 1], ["name"])).map((r) => r.name)).toEqual(["C", "A"]);
+      expect(shop.calls.map((x) => x.api)).toEqual(["mcp"]);
+      expect((await c.read("loyalty.program", [2, 1], ["name"])).map((r) => r.name)).toEqual(["B", "A"]);
+      // A context (active_test) is something the MCP tools can't take.
+      expect(await c.searchRead("loyalty.program", [], ["name"], { context: { active_test: false } })).toHaveLength(3);
+      expect(shop.calls.at(-1)!.api).toBe("json2");
+    } finally {
+      await shop.stop();
+    }
+  });
+
+  it("falls back to JSON-2 for models Odoo keeps from its MCP tools, and says so once", async () => {
+    const it_ = new FakeOdoo({ models: { "ir.model": { fields: ["model"], records: [{ id: 1, model: "res.partner" }] } } });
+    await it_.start();
+    try {
+      const told: string[] = [];
+      const c = client({ api: "mcp", url: it_.url, onMcpFallback: (m, why) => told.push(`${m}: ${why}`) });
+      for (let i = 0; i < 2; i++) expect(await c.searchRead("ir.model", [], ["model"])).toEqual([{ id: 1, model: "res.partner" }]);
+      expect(told).toHaveLength(1);
+      expect(told[0]).toMatch(/ir\.model: .*cannot be used by AI Agents/);
+    } finally {
+      await it_.stop();
+    }
+  });
+
+  it("reports a rejected MCP key instead of quietly using JSON-2, and needs one", async () => {
+    const c = client({ api: "mcp", mcpKey: "expired" });
+    await expect(c.searchRead("res.partner", [], ["name"])).rejects.toThrow(/rejected the MCP key/);
+    await expect(c.checkMcp()).rejects.toBeInstanceOf(OdooAuthError);
+    expect(odoo.calls).toEqual([]);
+    expect(() => client({ api: "mcp", mcpKey: undefined })).toThrow(/needs an MCP key/);
+  });
+
+  it("times out, then recovers", async () => {
+    const c = client({ api: "mcp", timeoutMs: 100 });
+    odoo.delayMs = 300;
+    await expect(c.searchRead("res.partner", [], ["name"])).rejects.toBeInstanceOf(OdooTimeoutError);
+    odoo.delayMs = 0;
+    expect((await c.searchRead("res.partner", [], ["name"])).length).toBeGreaterThan(0);
+  });
+
+  it("writes domains as Python literals", () => {
+    expect(pythonLiteral(["|", ["active", "=", true], ["ref", "=", null], ["name", "ilike", 'True "x"\n\\ é'], ["id", "in", [1, 2.5]], ["x", "!=", false]])).toBe(
+      '["|", ["active", "=", True], ["ref", "=", None], ["name", "ilike", "True \\"x\\"\\n\\\\ é"], ["id", "in", [1, 2.5]], ["x", "!=", False]]',
+    );
   });
 });

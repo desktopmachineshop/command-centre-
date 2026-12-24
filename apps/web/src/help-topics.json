@@ -4,6 +4,7 @@
   "accounts.claude": "topics/system/accounts.html#claude",
   "accounts.connect": "topics/system/accounts.html#connect",
   "accounts.developer-apps": "topics/system/accounts.html#developer-apps",
+  "accounts.odoo": "topics/system/accounts.html#odoo",
   "accounts.railway": "topics/system/accounts.html#railway",
   "accounts.social": "topics/system/accounts.html#social",
   "activity": "topics/work/activity.html",

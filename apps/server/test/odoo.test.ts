@@ -15,6 +15,8 @@ describe("odoo config", () => {
     const full = { ...base, ODOO_URL: "https://x.odoo.com", ODOO_DB: "x", ODOO_USERNAME: "bot@x.com", ODOO_API_KEY: "k" };
     expect(loadConfig(full).odoo).toEqual({ url: "https://x.odoo.com", db: "x", username: "bot@x.com", apiKey: "k", api: "jsonrpc" });
     expect(loadConfig({ ...full, ODOO_API: "json2" }).odoo?.api).toBe("json2");
+    expect(loadConfig({ ...full, ODOO_API: "mcp", ODOO_MCP_KEY: "m" }).odoo).toMatchObject({ api: "mcp", apiKey: "k", mcpKey: "m" });
+    expect(() => loadConfig({ ...full, ODOO_API: "mcp" })).toThrow(/ODOO_MCP_KEY/);
   });
 
   it("never auto-runs Odoo writes", () => {

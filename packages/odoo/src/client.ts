@@ -5,9 +5,16 @@
  * - `jsonrpc` (default): `POST /jsonrpc` with the `common` and `object` services.
  *   Works on Odoo 14+, deprecated from 19 (removal planned for Odoo 22 / Online 21.1).
  * - `json2`: Odoo 19+ `POST /json/2/<model>/<method>` with a bearer API key and named args.
+ * - `mcp`: Odoo 20+. Records are read through Odoo's own MCP server (`/mcp`, ./mcp-transport.ts)
+ *   with an MCP key. That server can't call a record's methods (confirm, post, validate, send), add
+ *   order lines, pass a context or list every field, so those go over `json2` with the API key, as
+ *   do reads its tools refuse (ir.* models, for example).
  */
+import { ErrorCode } from "@modelcontextprotocol/sdk/types.js";
+import { MCP_PAGE_SIZE, OdooMcp, OdooMcpToolError } from "./mcp-transport";
 
-export type OdooApi = "jsonrpc" | "json2";
+export const ODOO_APIS = ["jsonrpc", "json2", "mcp"] as const;
+export type OdooApi = (typeof ODOO_APIS)[number];
 export type Domain = unknown[];
 export type OdooRecord = Record<string, unknown> & { id: number };
 export type OdooContext = Record<string, unknown>;
@@ -19,6 +26,10 @@ export interface OdooClientOptions {
   username: string;
   apiKey: string;
   api?: OdooApi;
+  /** Key with the MCP scope, for `api: "mcp"` (an MCP key only opens /mcp, so `apiKey` is still needed). */
+  mcpKey?: string;
+  /** Told once per model when a read had to go over JSON-2 because Odoo's MCP tools refused it. */
+  onMcpFallback?: (model: string, reason: string) => void;
   /** Per-request timeout. Default 30s. */
   timeoutMs?: number;
   fetch?: typeof fetch;
@@ -145,6 +156,10 @@ export class OdooClient {
   private uid?: Promise<number>;
   private readonly fieldNames = new Map<string, Promise<Set<string> | null>>();
   private readonly defCache = new Map<string, Promise<OdooFieldDefs | null>>();
+  private readonly mcp?: OdooMcp;
+  /** Models Odoo keeps from its MCP tools: read over JSON-2 without asking again. */
+  private readonly mcpBlocked = new Set<string>();
+  private readonly mcpReported = new Set<string>();
   private nextId = 1;
 
   constructor(private readonly options: OdooClientOptions) {
@@ -152,6 +167,10 @@ export class OdooClient {
     this.url = options.url.replace(/\/+$/, "");
     this.timeoutMs = options.timeoutMs ?? 30_000;
     this.fetchFn = options.fetch ?? fetch;
+    if (this.api === "mcp") {
+      if (!options.mcpKey) throw new OdooError("Reading Odoo over MCP needs an MCP key");
+      this.mcp = new OdooMcp({ url: this.url, key: options.mcpKey, timeoutMs: this.timeoutMs, fetch: this.fetchFn });
+    }
   }
 
   /** The user id for the API key. Cached; concurrent callers share one request. */
@@ -164,21 +183,37 @@ export class OdooClient {
   }
 
   async searchRead(model: string, domain: Domain, fields: string[], options: SearchReadOptions = {}): Promise<OdooRecord[]> {
+    // No fields means "all of them", which the MCP search tool can't do; nor can it take a context.
+    if (fields.length && !options.context) {
+      const rows = await this.viaMcp(model, (mcp) => this.mcpSearch(mcp, model, domain, fields, options));
+      if (rows) return rows;
+    }
     const kwargs = { fields, ...stripUndefined(options) };
-    if (this.api === "json2") return (await this.json2(model, "search_read", { domain, ...kwargs })) as OdooRecord[];
+    if (this.api !== "jsonrpc") return (await this.json2(model, "search_read", { domain, ...kwargs })) as OdooRecord[];
     return (await this.executeKw(model, "search_read", [domain], kwargs)) as OdooRecord[];
   }
 
   async searchCount(model: string, domain: Domain, context?: OdooContext): Promise<number> {
+    if (!context) {
+      const total = await this.viaMcp(model, async (mcp) => (await mcp.search({ model, domain, fields: ["id"], limit: 1 })).total);
+      if (total !== undefined) return total;
+    }
     return (await this.call(model, "search_count", [], { domain, ...stripUndefined({ context }) })) as number;
   }
 
   async read(model: string, ids: number[], fields: string[], context?: OdooContext): Promise<OdooRecord[]> {
+    if (ids.length && fields.length && !context) {
+      const rows = await this.viaMcp(model, (mcp) => this.mcpSearch(mcp, model, [["id", "in", ids]], fields, {}));
+      const byId = new Map(rows?.map((r) => [r.id, r]));
+      const found = ids.map((id) => byId.get(id)).filter((r): r is OdooRecord => !!r);
+      // A search leaves out archived records, a read doesn't: when any is missing, JSON-2 has the last word.
+      if (found.length === ids.length) return found;
+    }
     return (await this.call(model, "read", [ids], { fields, ...stripUndefined({ context }) })) as OdooRecord[];
   }
 
   async create(model: string, values: Record<string, unknown>, context?: OdooContext): Promise<number> {
-    if (this.api === "json2") {
+    if (this.api !== "jsonrpc") {
       const ids = (await this.json2(model, "create", { vals_list: [values], ...stripUndefined({ context }) })) as number[] | number;
       return Array.isArray(ids) ? ids[0]! : ids;
     }
@@ -194,7 +229,7 @@ export class OdooClient {
    * be named in `kwargs` so the call works on both APIs.
    */
   async call(model: string, method: string, args: unknown[] = [], kwargs: Record<string, unknown> = {}): Promise<unknown> {
-    if (this.api === "json2") {
+    if (this.api !== "jsonrpc") {
       if (args.length > 1) throw new OdooError(`json2 calls take ids plus named arguments; pass ${method}'s arguments in kwargs`);
       return this.json2(model, method, args.length ? { ids: args[0], ...kwargs } : kwargs);
     }
@@ -269,7 +304,7 @@ export class OdooClient {
 
   private async login(): Promise<number> {
     const { db, username, apiKey } = this.options;
-    if (this.api === "json2") {
+    if (this.api !== "jsonrpc") {
       const ids = (await this.json2("res.users", "search", { domain: [["login", "=", username]], limit: 1 })) as number[];
       if (!ids[0]) throw new OdooAuthError(`No Odoo user with login ${username}`);
       return ids[0];
@@ -288,6 +323,54 @@ export class OdooClient {
       this.staleFields(model, err);
       throw err;
     }
+  }
+
+  /** Checks that the MCP server takes the MCP key and answers a search, with no fallback to hide a problem. */
+  async checkMcp(): Promise<void> {
+    if (!this.mcp) throw new OdooError("Odoo is not set to use MCP");
+    try {
+      await this.mcp.search({ model: "res.partner", domain: [], fields: ["id"], limit: 1 });
+    } catch (err) {
+      throw err instanceof OdooMcpToolError ? new OdooError(err.message) : this.mcpError(err);
+    }
+  }
+
+  /** Runs a read over MCP. Undefined when it isn't in use or its tools refuse this read, so the caller uses JSON-2. */
+  private async viaMcp<T>(model: string, run: (mcp: OdooMcp) => Promise<T>): Promise<T | undefined> {
+    if (!this.mcp || this.mcpBlocked.has(model)) return undefined;
+    try {
+      return await run(this.mcp);
+    } catch (err) {
+      // A rejected key or an unreachable server is reported, not papered over.
+      if (!(err instanceof OdooMcpToolError)) throw this.mcpError(err);
+      if (/cannot be used by AI/i.test(err.message)) this.mcpBlocked.add(model);
+      if (!this.mcpReported.has(model)) {
+        this.mcpReported.add(model);
+        this.options.onMcpFallback?.(model, err.message.slice(0, 300));
+      }
+      return undefined;
+    }
+  }
+
+  private async mcpSearch(mcp: OdooMcp, model: string, domain: Domain, fields: string[], { limit, offset = 0, order }: SearchReadOptions): Promise<OdooRecord[]> {
+    const wanted = limit || Infinity;
+    // Pages need a fixed order, or rows that sort equal can repeat or go missing between them.
+    const stable = order && wanted > MCP_PAGE_SIZE && !/\bid\b/.test(order) ? `${order}, id` : order;
+    const rows: OdooRecord[] = [];
+    while (rows.length < wanted) {
+      const page = await mcp.search({ model, domain, fields, limit: Math.min(MCP_PAGE_SIZE, wanted - rows.length), offset: offset + rows.length, order: stable });
+      rows.push(...page.records);
+      if (!page.records.length || offset + rows.length >= page.total) break;
+    }
+    return rows;
+  }
+
+  private mcpError(err: unknown): OdooError {
+    if (err instanceof OdooError) return err;
+    const { code, message } = err as { code?: unknown; message: string };
+    if (code === 401 || code === 403) return new OdooAuthError("Odoo's MCP server rejected the MCP key (it may have expired)");
+    if (code === ErrorCode.RequestTimeout) return new OdooTimeoutError(`Odoo's MCP server did not answer within ${this.timeoutMs}ms`);
+    return new OdooHttpError(`Could not reach Odoo's MCP server: ${message}`, typeof code === "number" && code > 0 ? code : undefined);
   }
 
   /** A missing field means the saved field list is out of date: read it again next time. */

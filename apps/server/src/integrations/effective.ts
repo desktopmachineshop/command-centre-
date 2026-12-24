@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import { EmailAccount } from "@cc/email";
-import { parseOdooEventsConfig } from "@cc/odoo";
+import { ODOO_APIS, parseOdooEventsConfig } from "@cc/odoo";
 import { OpenGymAccount } from "@cc/opengym";
 import { type CalendarAccount, GoogleCalendarAccount } from "@cc/pa";
 import { SendcloudAccount } from "@cc/sendcloud";
@@ -375,7 +375,10 @@ export function applyEntries(base: Config, all: EntryInput[]): { config: Config;
     const built = attempt(odooEntry, () => {
       const url = str(v.url), db = str(v.db), username = str(v.username), apiKey = str(v.apiKey);
       if (!url || !db || !username || !apiKey) throw new Error("URL, database, login and API key are all needed");
-      return { url: url.replace(/\/+$/, ""), db, username, apiKey, api: v.api === "json2" ? ("json2" as const) : ("jsonrpc" as const) };
+      const api = ODOO_APIS.find((a) => a === v.api) ?? "jsonrpc";
+      const mcpKey = str(v.mcpKey);
+      if (api === "mcp" && !mcpKey) throw new Error("The mcp connection needs an MCP key");
+      return { url: url.replace(/\/+$/, ""), db, username, apiKey, api, ...(api === "mcp" ? { mcpKey } : {}) };
     });
     odoo = built;
     if (built && !base.odoo) {
