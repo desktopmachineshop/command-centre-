@@ -94,6 +94,7 @@ import { type VoiceCalendar, VoiceService } from "./voice/service";
 import { type VideoMediaStore, VideoProductions, videoTtsFromConfig } from "./video";
 import { createVideoMcpServer } from "./video-mcp";
 import { tripChatLines, tripChatText } from "./trip-chat";
+import { writeReviewNote } from "./trip-review-note";
 import { createDriveMcpServer } from "./drive-mcp";
 import { PgVideoProjectStore } from "./video-projects";
 import { DavinciRenders } from "./davinci";
@@ -718,6 +719,10 @@ export function createServer(config: Config, overrides: Overrides = {}) {
   // --- end pa ---
   // travel: trips, itineraries, packing lists and templates; a trip's jobs are a section of the personal to-do list.
   const travelOps = new TravelOps(new PgTravelStore(pool, config.timezone), paStore, { timeZone: config.timezone });
+  // A trip's review also goes in the brain. The review itself is already saved, so a failure here is only logged.
+  travelOps.onReview = async (trip, review) => {
+    await writeReviewNote(brain, travelOps.store, trip, review).catch((err) => console.warn(`travel: the review of ${trip.title} was not written to the brain: ${(err as Error).message}`));
+  };
   // Maps: itinerary places are looked up in the background (Nominatim, paced and cached in Postgres).
   // With a Google Maps key (Accounts, Google OAuth client): Eircodes exactly, and what OpenStreetMap can't find.
   const geocoder = config.geocoderUrl

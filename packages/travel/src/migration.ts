@@ -257,3 +257,17 @@ export const TRAVEL_CHAT_MIGRATION_ID = "0037_travel_trip_chat";
 export const TRAVEL_CHAT_MIGRATION_SQL = `
   alter table trips add column chat_task_id uuid;
 `;
+
+export const TRAVEL_REVIEWS_MIGRATION_ID = "0038_travel_trip_reviews";
+
+/** The questionnaire filled in after a trip: its answers (ReviewAnswers in review.ts), and the brain note they are written to. */
+export const TRAVEL_REVIEWS_MIGRATION_SQL = `
+  create table trip_reviews (
+    trip_id uuid primary key references trips (id) on delete cascade,
+    answers jsonb not null default '{}',
+    brain_path text,
+    created_by text not null,
+    created_at timestamptz not null default now(),
+    updated_at timestamptz not null default now()
+  );
+`;

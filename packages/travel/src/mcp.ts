@@ -7,6 +7,7 @@ import type { TripFolders } from "./folders";
 import { distanceKm, type Geocoder, mapPoints } from "./geo";
 import { itineraryText, type PackingItem, tripLine, tripNights } from "./model";
 import type { TravelOps } from "./ops";
+import { lessonsText, reviewText } from "./review";
 import { TravelInputError } from "./store";
 
 /** Who is calling, and whether their writes may happen directly (as for the pa server). */
@@ -99,7 +100,8 @@ export function createTravelMcpServer(deps: TravelMcpDeps): McpServer {
     async ({ id }) => {
       const trip = await store.getTrip(id);
       if (!trip) return fail("No trip with that id (list_trips).");
-      const [items, packing, jobs] = await Promise.all([store.listItems(id), store.listPacking(id), ops.jobs(trip)]);
+      const [items, packing, jobs, reviews] = await Promise.all([store.listItems(id), store.listPacking(id), ops.jobs(trip), store.listReviews()]);
+      const review = reviews.find((r) => r.trip.id === id)?.review;
       const nights = tripNights(trip);
       const out = [
         `# ${trip.title}`,
@@ -118,8 +120,27 @@ export function createTravelMcpServer(deps: TravelMcpDeps): McpServer {
         "",
         "## Packing",
         packing.length ? `${packing.filter((p) => p.packed).length} of ${packing.length} packed (packing_list for the items).` : "Empty.",
+        ...(review ? ["", "## Dave's review of the trip", reviewText(review) || "(no answers yet)"] : []),
+        ...(!review && trip.status !== "done" && reviews.length ? ["", `${reviews.length} past trip${reviews.length === 1 ? " has" : "s have"} a review: read trip_lessons (tripId ${id}) before planning the itinerary, packing or jobs.`] : []),
       ];
       return text(out.filter((l) => l !== null).join("\n"));
+    },
+  );
+
+  server.registerTool(
+    "trip_lessons",
+    {
+      description:
+        "What past trips taught, from the questionnaire Dave fills in after each one: what was forgotten, packed and never used, or not organised in time, what to do again or skip, and what to change. Read it before building an itinerary, packing list or jobs, and use it.",
+      inputSchema: {
+        tripId: z.string().optional().describe("The trip being planned: past trips most like it (destination, tags, who went) come first"),
+        limit: z.number().int().min(1).max(50).default(8).describe("How many trips to show in full"),
+      },
+    },
+    async ({ tripId, limit }) => {
+      const trip = tripId ? await store.getTrip(tripId) : null;
+      if (tripId && !trip) return fail("No trip with that id (list_trips).");
+      return text(lessonsText((await store.listReviews()).filter((r) => r.trip.id !== tripId), trip, limit));
     },
   );
 
@@ -415,6 +436,16 @@ export function createTravelMcpServer(deps: TravelMcpDeps): McpServer {
       inputSchema: TRAVEL_ACTIONS["travel.jobs.add"].schema.shape,
     },
     async (p) => write("travel.jobs.add", p, `Trip jobs: ${p.items.map((i) => i.text).join(", ").slice(0, 200)}`),
+  );
+
+  server.registerTool(
+    "save_trip_review",
+    {
+      description:
+        "Save what Dave says about a trip once it has happened (what went well, what they forgot to pack or organise, what to do again or skip) in its questionnaire. Only the answers given change, but a list replaces the one there: read get_trip first and send the whole list. Record only what Dave said, never your own guesses.",
+      inputSchema: TRAVEL_ACTIONS["travel.review.save"].schema.shape,
+    },
+    async (p) => write("travel.review.save", p, "Save a trip's review"),
   );
 
   return server;

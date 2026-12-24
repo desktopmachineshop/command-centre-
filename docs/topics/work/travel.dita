@@ -76,6 +76,19 @@
       <p>Things to do before leaving, like booking airport parking or ordering currency. They are kept on your Personal to-do list in a section for the trip (for example <uicontrol>Trips / Lisbon</uicontrol>), so they also show on <xref href="today.dita">Today</xref> and can have reminders. Task templates add them with due dates counted back from the day you leave. Deleting a trip deletes its jobs too.</p>
     </body>
   </topic>
+  <topic id="review">
+    <title>Review a trip</title>
+    <prolog><resourceid appname="command-centre" appid="travel.review"/></prolog>
+    <body>
+      <p>A short questionnaire for after a trip, so the next one is planned better. For a month after you're back, the Travel page asks how the trip was until you've answered. The trip's <uicontrol>Review</uicontrol> tab is there from the day you leave, so you can note things as you go.</p>
+      <ul>
+        <li>Answer what you like: how it was overall, what went well and what didn't, what you forgot to pack, what you packed and didn't use, what you should have organised before leaving, how busy the days were, and what you'd do again or skip. Then choose <uicontrol>Save</uicontrol>. You can change your answers later.</li>
+        <li><uicontrol>Update my templates from this</uicontrol> asks the travel assistant, in the trip's chat, to add what you forgot to your packing and task templates.</li>
+        <li>You can also tell the assistant in the trip's chat, for example <userinput>We forgot the travel adapter and never used the beach towels</userinput>, and it fills in the review.</li>
+      </ul>
+      <p>The assistant reads the reviews of your past trips, the most similar first, before it plans an itinerary, a packing list or jobs. Each review is also kept in the <xref href="../knowledge/brain.dita">Brain</xref>, in a note for the trip under <filepath>personal/trips</filepath>.</p>
+    </body>
+  </topic>
   <topic id="trip-documents">
     <title>A trip's documents</title>
     <prolog><resourceid appname="command-centre" appid="travel.trip-documents"/></prolog>

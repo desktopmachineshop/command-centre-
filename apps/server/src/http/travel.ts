@@ -13,6 +13,7 @@ import {
   tripKml,
   itineraryDays,
   PackingFields,
+  ReviewFields,
   TemplateItemFields,
   TEMPLATE_KINDS,
   type TravelOps,
@@ -123,6 +124,8 @@ export function travelApiRoutes({ ops, mapsOn = false, documents, folders, drive
       maps: { on: mapsOn, locating },
       // The task the trip's chat is on (POST /travel/trips/:id/chat), null before its first message.
       chatTaskId: await store.tripChat(trip.id),
+      // The questionnaire after the trip, null until it's filled in.
+      review: await store.getReview(trip.id),
       documents: { checks: documentChecks(trip, items, docs), files, canKeepFiles: !!settings?.trips, drive: folders ? await folders.links(trip.id) : null },
     });
   });
@@ -131,6 +134,15 @@ export function travelApiRoutes({ ops, mapsOn = false, documents, folders, drive
     return trip ? c.json(trip) : c.json(notFound, 404);
   });
   app.delete("/travel/trips/:id", async (c) => ((await ops.deleteTrip(c.req.param("id"), { keepJobs: c.req.query("keepJobs") === "1" })) ? c.json({ ok: true }) : c.json(notFound, 404)));
+
+  // --- The questionnaire after a trip ---
+  /** Trips that ended in the last month and haven't been reviewed. */
+  app.get("/travel/reviews/due", async (c) => c.json(await store.tripsToReview(ops.today())));
+  /** Saves the answers sent, keeping the others. */
+  app.patch("/travel/trips/:id/review", async (c) => {
+    if (!(await store.getTrip(c.req.param("id")))) return c.json(notFound, 404);
+    return c.json(await ops.saveReview(c.req.param("id"), ReviewFields.parse(await c.req.json()), "dave"));
+  });
 
   // --- Itinerary ---
   app.post("/travel/trips/:id/items", async (c) => {

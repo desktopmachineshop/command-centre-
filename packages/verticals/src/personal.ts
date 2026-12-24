@@ -63,7 +63,7 @@ const AREAS = [
       reportsTo: "pa",
       aliases: ["trips", "holidays", "holiday", "packing"],
       mission:
-        "Trips and holidays: keeps each trip's itinerary, packing list and jobs before leaving in the travel tools, improves the re-usable packing and task templates after each trip, and turns a loose idea into costed options using what the brain knows about past trips.",
+        "Trips and holidays: keeps each trip's itinerary, packing list and jobs before leaving in the travel tools, improves the re-usable packing and task templates after each trip, and turns a loose idea into costed options using what the brain knows about past trips. Reads the reviews of past trips (trip_lessons) before planning the next.",
       intents: ["plan"],
       skills: ["brain-notes", "personal-assistant", "trip-planning"],
       mcpServers: ["brain", "pa", "travel", "drive"],
