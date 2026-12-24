@@ -65,7 +65,8 @@ The repo (`desktopmachineshop/command-centre-`, branch `ccr-fa6f7f74-51z3o9`) is
   `travel.*` proposals. Places on itinerary items are geocoded in the background on Nominatim
   (paced, cached in `places`) for the trip map (MapLibre with OpenFreeMap tiles, in the browser).
   Travel documents and trip files are on Google Drive (`drive.file`), in the account and folders
-  Travel settings name; the database keeps their details and Drive ids.
+  Travel settings name; the database keeps their details and Drive ids. A questionnaire after each
+  trip (`trip_reviews`) is written to the trip's brain note and read back with `trip_lessons`.
   See docs/plans/travel-and-holidays.md.
 - `mcp/odoo`: our read-only Odoo tools for agents. The server reads Odoo through Odoo 20's own MCP server (or JSON-2/JSON-RPC on older versions).
   - Read tools: products, stock, orders, customers, helpdesk/chatter, website/blog posts for both the DMS and 3dpandme sites.

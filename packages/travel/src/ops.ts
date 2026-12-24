@@ -1,6 +1,7 @@
 import { addTodos, localDate, type PgPaStore, type TodoItem } from "@cc/pa";
 import type { TravelLocator } from "./geo";
 import { type CreatedBy, expandTasksTemplate, type PackingItem, type Trip, tripJobsSection } from "./model";
+import type { ItemVerdict, ReviewInput, TripReview } from "./review";
 import { type PgTravelStore, TravelInputError, type TripInput } from "./store";
 
 /** Trips' jobs live on Dave's personal to-do list. */
@@ -31,6 +32,34 @@ export class TravelOps {
   /** Starts looking up the trip's new places (doesn't wait for it). */
   locate(tripId: string): void {
     void this.locator?.locate(tripId);
+  }
+
+  /** Called after a trip's review is saved (its brain note is written from it). */
+  onReview: ((trip: Trip, review: TripReview) => Promise<void>) | null = null;
+
+  /** Today where Dave is, YYYY-MM-DD. */
+  today = () => localDate(this.now(), this.opts.timeZone);
+
+  /** Saves the answers given to the questionnaire after a trip, keeping the others. */
+  async saveReview(tripId: string, input: ReviewInput, createdBy: CreatedBy): Promise<TripReview> {
+    const trip = await this.store.getTrip(tripId);
+    if (!trip) throw new TravelInputError("no such trip");
+    if (trip.startDate && trip.startDate > this.today()) throw new TravelInputError(`${trip.title} hasn't started yet: review it once it's under way or over`);
+    const { items: verdicts, ...answers } = input;
+    let items: ItemVerdict[] | undefined;
+    if (verdicts) {
+      const [now, before] = await Promise.all([this.store.listItems(tripId), this.store.getReview(tripId)]);
+      items = [...new Map(verdicts.map((v) => [v.itemId, v])).values()].map(({ itemId, verdict, note }) => {
+        // An item deleted since it was first reviewed keeps what was said about it.
+        const item = now.find((i) => i.id === itemId);
+        const known = item ? { title: item.title, kind: item.kind, place: item.toPlace ?? item.place } : before?.items.find((i) => i.itemId === itemId);
+        if (!known) throw new TravelInputError(`no itinerary item ${itemId} on this trip`);
+        return { itemId, title: known.title, kind: known.kind, place: known.place, verdict, note: note ?? "" };
+      });
+    }
+    const review = await this.store.saveReview(tripId, { ...answers, ...(items ? { items } : {}) }, createdBy);
+    await this.onReview?.(trip, review);
+    return review;
   }
 
   private now = () => this.opts.now?.() ?? new Date();

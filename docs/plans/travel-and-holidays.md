@@ -207,7 +207,9 @@ Each step is useful on its own and ships as its own PR:
 4. **Booking import**: JSON-LD parsing in `packages/email`, the agent fallback, `travel.*`
    proposals and calendar entries.
 5. **Travel agent**: the org-chart area, the `trip-planning` skill, options as `idea` trips,
-   post-trip brain notes.
+   post-trip brain notes. The post-trip part is done: a questionnaire on each trip's Review tab
+   (migration `0038_travel_trip_reviews`), written to the trip's brain note and read back by the
+   agent with `trip_lessons` before it plans the next trip; `save_trip_review` fills it in from chat.
 6. **On-trip extras**: Today cards, brief/wrap changes, then flight status if wanted.
 
 ## Questions for Dave

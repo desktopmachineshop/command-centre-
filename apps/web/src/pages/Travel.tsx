@@ -7,6 +7,7 @@ import { go } from "../router";
 import { routeSummary } from "../travel-map";
 import { TravelDocuments, TripDocuments, TripFolderField } from "./TravelDocs";
 import { TripChat } from "./TripChat";
+import { TripReview } from "./TripReview";
 import { tripThumbnail } from "../map-thumbs";
 
 /** An old address that now lives elsewhere (#/travel/settings → Settings, Travel). */
@@ -131,6 +132,7 @@ function Trips({ api, feed }: { api: Api; feed: LiveFeed }) {
   const [done, setDone] = useState(false);
   const { data, error, reload } = useLoad(() => api.trips(done), feed, (m) => m.type === "travel.updated" || (m.type === "task.updated" && m.task.status !== "running"), [done]);
   const [creating, setCreating] = useState(false);
+  const due = useLoad(() => api.tripsToReview(), feed, (m) => m.type === "travel.updated", []);
   return (
     <section className="travel-page">
       <PageHead title="Travel" sub="Trips and holidays: itineraries, packing lists and jobs before you go.">
@@ -149,6 +151,14 @@ function Trips({ api, feed }: { api: Api; feed: LiveFeed }) {
       </PageHead>
       <AskTravel api={api} placeholder="Plan a week somewhere warm at half term · we've booked Lisbon 10–14 April" />
       {error && <ErrorBanner>{error}</ErrorBanner>}
+      {due.data?.map((t) => (
+        <a key={t.id} className="card row between trip-review-due" href={`#/travel/${t.id}`}>
+          <span>
+            <strong>How was {t.title}?</strong> <span className="muted small">A few questions, so the next trip is planned better.</span>
+          </span>
+          <span className="small">Review it</span>
+        </a>
+      ))}
       {!data && !error && <Skeleton />}
       {data && !data.length && (
         <Empty icon="plane">
@@ -370,7 +380,12 @@ function TripDialog({ title, trip, close, save, extra }: { title: string; trip?:
 
 // --- One trip ---
 
-type Tab = "itinerary" | "map" | "packing" | "jobs" | "documents";
+type Tab = "itinerary" | "map" | "packing" | "jobs" | "documents" | "review";
+
+/** Whether there is anything to say about it yet: it's under way or over. */
+const canReview = (t: Trip) => (t.startDate ? t.startDate <= todayUk() : t.status === "done");
+/** Whether they're home again. */
+const isOver = (t: Trip) => t.status === "done" || (!!t.startDate && (t.endDate ?? t.startDate) < todayUk());
 
 function TripPage({ api, feed, id }: { api: Api; feed: LiveFeed; id: string }) {
   // Reloads whenever a trip changes (the agent in its chat, another device) and when a task finishes.
@@ -391,11 +406,15 @@ function TripPage({ api, feed, id }: { api: Api; feed: LiveFeed; id: string }) {
     await reload();
     await templates.reload();
   });
-  const [tab, setTab] = useState<Tab>("itinerary");
+  // A trip that's over and not reviewed opens on its questionnaire; otherwise the itinerary, until a tab is chosen.
+  const [chosen, setTab] = useState<Tab | null>(null);
+  const first = useRef<Tab | null>(null);
   const [editing, setEditing] = useState(false);
   if (error) return <ErrorBanner>{error}</ErrorBanner>;
   if (!data) return <Skeleton />;
   const { trip } = data;
+  first.current ??= isOver(trip) && canReview(trip) && !data.review ? "review" : "itinerary";
+  const tab = chosen ?? first.current;
   const when = countdown(trip);
   const remove = () => {
     const jobs = data.jobs.length;
@@ -451,6 +470,7 @@ function TripPage({ api, feed, id }: { api: Api; feed: LiveFeed; id: string }) {
             ["packing", `Packing${data.packing.length ? ` (${packed}/${data.packing.length})` : ""}`],
             ["jobs", `Jobs${openJobs ? ` (${openJobs})` : ""}`],
             ["documents", `Documents${(data.documents?.checks ?? []).some((c) => c.level === "bad" || c.level === "warn") ? " (!)" : ""}`],
+            ...(canReview(trip) || data.review ? [["review", "Review"]] : []),
           ] as [Tab, string][]
         ).map(([key, label]) => (
           <button key={key} role="tab" aria-selected={tab === key} className={tab === key ? "small is-on" : "small"} onClick={() => setTab(key)}>
@@ -462,6 +482,12 @@ function TripPage({ api, feed, id }: { api: Api; feed: LiveFeed; id: string }) {
       {tab === "packing" && <Packing api={api} view={data} templates={templates.data ?? []} run={run} />}
       {tab === "jobs" && <Jobs api={api} view={data} templates={templates.data ?? []} run={run} />}
       {tab === "documents" && <TripDocuments api={api} view={data} run={run} />}
+      {/* Kept while another tab is open, so half-written answers aren't lost. */}
+      {(canReview(trip) || data.review) && (
+        <div hidden={tab !== "review"}>
+          <TripReview api={api} view={data} reload={reload} />
+        </div>
+      )}
       {tab === "map" && (
         <Suspense fallback={<Skeleton rows={1} />}>
           <TripMap api={api} view={data} run={run} />
