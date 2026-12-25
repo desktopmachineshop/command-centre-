@@ -1,33 +1,9 @@
+import { distanceKm, stopRanges, type TripLeg, type TripStop } from "@cc/travel/stops";
 import type { TripItem, TripItemKind } from "./api";
-
-/** One located end of an itinerary item (its place, or where travel arrives). */
-export type MapPoint = {
-  item: TripItem;
-  end: "place" | "to";
-  day: string | null;
-  time: string | null;
-  label: string;
-  lat: number;
-  lng: number;
-};
 
 /** Day colours: distinct, readable on light and dark maps, cycled for long trips. */
 export const DAY_COLOURS = ["#2563eb", "#d9480f", "#2f9e44", "#9c36b5", "#c2255c", "#0c8599", "#e67700", "#5f3dc4"];
 export const dayColour = (index: number) => DAY_COLOURS[((index % DAY_COLOURS.length) + DAY_COLOURS.length) % DAY_COLOURS.length]!;
-
-const sortKey = (i: TripItem) => i.startsAt ?? `${i.day ?? "9999"}T00`;
-
-/** Located points in itinerary order (as the itinerary shows them). */
-export function mapPoints(items: TripItem[]): MapPoint[] {
-  const out: MapPoint[] = [];
-  for (const i of [...items].sort((a, b) => sortKey(a).localeCompare(sortKey(b)))) {
-    const day = i.startLocal?.slice(0, 10) ?? i.day ?? null;
-    if (i.placeLat != null && i.placeLng != null) out.push({ item: i, end: "place", day, time: i.startLocal?.slice(11, 16) ?? null, label: i.place ?? i.title, lat: i.placeLat, lng: i.placeLng });
-    if (i.toLat != null && i.toLng != null)
-      out.push({ item: i, end: "to", day: i.endLocal?.slice(0, 10) ?? day, time: i.endLocal?.slice(11, 16) ?? null, label: i.toPlace ?? i.title, lat: i.toLat, lng: i.toLng });
-  }
-  return out;
-}
 
 /**
  * Points along the great circle from a to b, as [lng, lat], with longitudes kept continuous
@@ -97,20 +73,41 @@ export function flightArc(a: { lat: number; lng: number }, b: { lat: number; lng
 }
 
 /** What a segment is: a flight (dashed arc), a routed road or rail journey, or a straight hop. */
-export type RouteSegment = { line: [number, number][]; flight: boolean; routed: boolean; /** The item whose journey this is; null for a hop between items. */ itemId: string | null };
+export type RouteSegment = { line: [number, number][]; flight: boolean; routed: boolean; /** The item whose journey this is; null for a hop between items. */ itemId: string | null; /** The day it's made on, for its colour. */ day: string | null };
 
-/** A day's route: each item's own journey (flights as arcs, drives and trains as they really go), and straight hops between items. */
-export function dayRoute(points: MapPoint[]): RouteSegment[] {
-  const segs: RouteSegment[] = [];
-  for (let n = 1; n < points.length; n++) {
-    const a = points[n - 1]!;
-    const b = points[n]!;
-    const journey = a.item.id === b.item.id && a.end === "place" && b.end === "to";
-    const flight = journey && ARC_KINDS.includes(a.item.kind);
-    const route = journey && !flight && a.item.route && a.item.route.length > 1 ? a.item.route : null;
-    segs.push({ line: flight ? flightArc(a, b) : route ? unwrap(route) : unwrap([[a.lng, a.lat], [b.lng, b.lat]]), flight, routed: !!route, itemId: journey ? a.item.id : null });
+/** The lines to draw: each item's own journey (flights as arcs, drives and trains as they really go), and straight hops between items. */
+export function routeSegments(legs: TripLeg<TripItem>[]): RouteSegment[] {
+  return legs.map(({ from, to, journey, day }) => {
+    const flight = !!journey && ARC_KINDS.includes(journey.kind);
+    const route = journey && !flight && journey.route && journey.route.length > 1 ? journey.route : null;
+    return { line: flight ? flightArc(from, to) : route ? unwrap(route) : unwrap([[from.lng, from.lat], [to.lng, to.lat]]), flight, routed: !!route, itemId: journey?.id ?? null, day };
+  });
+}
+
+/** The colour of stops from different days together. */
+export const MIXED_COLOUR = "#3b4252";
+
+/**
+ * What a pin says: a part for each stop made there, in the colour of the day it's reached ("1",
+ * "8"), at most `max` with the rest counted; or, for a stack of places too close to tell apart at
+ * this zoom, one part with the stops it covers ("2–4").
+ */
+export function pinParts(stops: Pick<TripStop, "n" | "days">[], colourOf: (day: string) => string, opts: { stacked?: boolean; max?: number } = {}): { text: string; colour: string }[] {
+  const { stacked = false, max = 3 } = opts;
+  if (!stops.length) return [];
+  if (stacked) {
+    const colours = new Set(stops.map((s) => colourOf(s.days[0]!)));
+    return [{ text: stopRanges(stops.map((s) => s.n)), colour: colours.size === 1 ? [...colours][0]! : MIXED_COLOUR }];
   }
-  return segs;
+  const shown = stops.length > max ? stops.slice(0, max - 1) : stops;
+  const parts = shown.map((s) => ({ text: String(s.n), colour: colourOf(s.days[0]!) }));
+  return shown.length < stops.length ? [...parts, { text: `+${stops.length - shown.length}`, colour: MIXED_COLOUR }] : parts;
+}
+
+/** "Stop 2", "Stops 1 and 8", "Stops 2–4": the numbers in words, for headings and screen readers. */
+export function stopsText(ns: number[]): string {
+  const text = stopRanges(ns).replace(/·(?=[^·]*$)/, " and ").replace(/·/g, ", ");
+  return `Stop${new Set(ns).size > 1 ? "s" : ""} ${text}`;
 }
 
 /** "28 km by road, about 26 min", for a journey with a route. */
@@ -136,12 +133,6 @@ export function framePoints<P extends { lat: number; lng: number }>(points: P[],
   const centre = { lat: median(points.map((p) => p.lat)), lng: median(points.map((p) => p.lng)) };
   const near = points.filter((p) => distanceKm(p, centre) <= km);
   return near.length >= 2 ? near : points;
-}
-
-export function distanceKm(a: { lat: number; lng: number }, b: { lat: number; lng: number }): number {
-  const rad = Math.PI / 180;
-  const h = Math.sin(((b.lat - a.lat) * rad) / 2) ** 2 + Math.cos(a.lat * rad) * Math.cos(b.lat * rad) * Math.sin(((b.lng - a.lng) * rad) / 2) ** 2;
-  return 2 * 6371 * Math.asin(Math.min(1, Math.sqrt(h)));
 }
 
 /**
@@ -176,10 +167,10 @@ export function fanOffsets(others: number, dir: 1 | -1 = -1, perRow = 5, gap = 3
   });
 }
 
-/** The slot-shaped bubble round a fanned stack: its size, and its middle relative to the pin that stayed. */
-export function fanBox(offsets: [number, number][], pad = 19): { width: number; height: number; centre: [number, number] } {
+/** The slot-shaped bubble round a fanned stack: its size, and its middle relative to the pin that stayed (`padX`: room for wide pins). */
+export function fanBox(offsets: [number, number][], pad = 19, padX = pad): { width: number; height: number; centre: [number, number] } {
   const xs = [0, ...offsets.map((o) => o[0])];
   const ys = [0, ...offsets.map((o) => o[1])];
   const [x0, x1, y0, y1] = [Math.min(...xs), Math.max(...xs), Math.min(...ys), Math.max(...ys)];
-  return { width: x1 - x0 + 2 * pad, height: y1 - y0 + 2 * pad, centre: [(x0 + x1) / 2, (y0 + y1) / 2] };
+  return { width: x1 - x0 + 2 * padX, height: y1 - y0 + 2 * pad, centre: [(x0 + x1) / 2, (y0 + y1) / 2] };
 }

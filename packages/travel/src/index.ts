@@ -10,4 +10,5 @@ export * from "./model";
 export * from "./ops";
 export * from "./review";
 export * from "./route";
+export * from "./stops";
 export * from "./store";

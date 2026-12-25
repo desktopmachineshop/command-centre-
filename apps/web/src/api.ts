@@ -3,6 +3,7 @@ import { keepsOffline, savedResponse, saveResponse } from "./offline/store";
 import type { AgentChoice, AgentProvider, Event, Job, SetupRoleId, OrgConfig, OrgConfigVersion, OrgTree, Proposal, Task, VerticalManifest, WorkerNode, NodeLive, AgentMessage, AgentRun, VoiceResponse } from "@cc/core";
 import type { NotificationCategory, NotificationDevice, NotificationPrefs, NotificationPriority, StoredNotification } from "@cc/core";
 import type { CardResult } from "@cc/core";
+import type { TravelHome } from "@cc/travel/stops";
 import type { IntegrationsView, SavePatch, SaveResult } from "./integrations";
 
 /**
@@ -262,6 +263,8 @@ export type TripSummary = Trip & {
   toPack: number;
   /** Its located itinerary items (routes thinned), for the trips page's thumbnail maps. */
   mapItems?: TripItem[];
+  /** Where home is (Settings, Travel), drawn as a house. */
+  home?: TravelHome | null;
 };
 export type TripItem = {
   id: string;
@@ -274,6 +277,7 @@ export type TripItem = {
   startsAt: string | null;
   endLocal: string | null;
   endTz: string | null;
+  endsAt?: string | null;
   day: string | null;
   place: string | null;
   toPlace: string | null;
@@ -299,7 +303,7 @@ export type TripItem = {
 };
 /** What the item forms send: times as "YYYY-MM-DDTHH:MM" (or a bare date) local to their zone. */
 export type TripItemInput = Partial<
-  Omit<TripItem, "id" | "tripId" | "startLocal" | "endLocal" | "startsAt" | "day" | "createdBy" | "placeGeo" | "toGeo" | "route" | "routeState" | "routeKm" | "routeMinutes">
+  Omit<TripItem, "id" | "tripId" | "startLocal" | "endLocal" | "startsAt" | "endsAt" | "day" | "createdBy" | "placeGeo" | "toGeo" | "route" | "routeState" | "routeKm" | "routeMinutes">
 > & {
   start?: string | null;
   end?: string | null;
@@ -343,6 +347,8 @@ export type TripView = {
   jobs: TodoItem[];
   /** on: places are looked up for the map; locating: how many are still being looked up. */
   maps: { on: boolean; locating: number };
+  /** Where home is (Settings, Travel): a house on the map, and what "Home" means as a place. */
+  home?: TravelHome | null;
   /** The task the trip's own chat is on, null before its first message. */
   chatTaskId?: string | null;
   /** The questionnaire after the trip, null until it's filled in. */
@@ -861,6 +867,9 @@ export function createApi(conn: Connection, onUnauthorized?: () => void) {
       call<DriveLocation>(`/travel/settings/${which}`, { method: "PUT", body: JSON.stringify(to) }),
     clearTravelLocation: (which: "documents" | "trips") => call(`/travel/settings/${which}`, { method: "DELETE" }),
     pickerToken: (accountId: string) => post<{ accessToken: string; expiresAt: number; apiKey: string; appId: string }>("/travel/settings/picker-token", { accountId }),
+    travelHome: () => call<{ home: TravelHome | null }>("/travel/home"),
+    setTravelHome: (place: string) => call<{ home: TravelHome }>("/travel/home", { method: "PUT", body: JSON.stringify({ place }) }),
+    clearTravelHome: () => call("/travel/home", { method: "DELETE" }),
     travelDocuments: () => call<TravelDocument[]>("/travel/documents"),
     /** Fields and an optional file (a scan or photo), as a multipart form. */
     saveTravelDocument: async (id: string | null, form: FormData) => {

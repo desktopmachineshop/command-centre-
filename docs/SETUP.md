@@ -1454,6 +1454,8 @@ Each trip's Map tab (Travel page) shows its itinerary on OpenStreetMap. Nothing 
   request a second (its usage policy), and each answer is kept in the `places` table so a place is
   looked up once. Places typed as coordinates (`38.7139, -9.1394`) or pinned on the map aren't
   looked up. Requests identify as `CommandCentre/1.0` and carry nothing about you but the place.
+- **Home**: its address is in Settings, Travel (kept in `travel_settings`). It shows as a house on
+  every trip's map, and `Home` typed as a place is that address.
 - `GEOCODER_URL`: a self-hosted Nominatim instead (its base URL), or `off` to not look places
   up (then pin them by hand). Default `https://nominatim.openstreetmap.org`.
 - **Routes**: once both ends of a car, bus or train journey are on the map, the server works out

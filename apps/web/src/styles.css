@@ -4131,6 +4131,31 @@ a.card.trip-card:hover {
   font-size: var(--fs-xs);
   color: var(--text-3);
 }
+.trip-item-head {
+  gap: 6px;
+}
+/* An item's stop on the map ("3", "3 → 4"), as its pin is numbered and coloured. */
+.stop-chips {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  color: var(--text-3);
+  font-size: var(--fs-xs);
+}
+.stop-chip {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 2px;
+  min-width: 20px;
+  height: 20px;
+  padding: 0 5px;
+  border-radius: 10px;
+  color: #fff;
+  font-size: 11px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
 .trip-item-meta {
   display: flex;
   flex-wrap: wrap;
@@ -4350,42 +4375,90 @@ a.card.trip-review-due > :last-child {
   font-size: var(--fs-sm);
   font-weight: 600;
 }
+/* A place on the trip's map: its stop numbers, a part for each in its day's colour ("1", "8").
+   Never set `position` on a pin: MapLibre places it absolutely, and anything else shifts it off its spot. */
 button.map-pin {
-  width: 26px;
+  display: block;
+  width: auto;
   height: 26px;
+  min-width: 26px;
   min-height: 0;
   padding: 0;
-  border-radius: 50%;
-  border: 2px solid #fff;
+  border: 0;
+  border-radius: 13px;
+  background: none;
   color: #fff;
-  font-size: 12px;
-  font-weight: 700;
-  box-shadow: 0 1px 4px rgb(0 0 0 / 35%);
   cursor: pointer;
 }
-button.map-pin.arrive {
-  border-radius: 6px;
+.pin-stops {
+  display: flex;
+  height: 26px;
+  border: 2px solid #fff;
+  border-radius: 13px;
+  overflow: hidden;
+  background: #fff;
+  box-shadow: 0 1px 4px rgb(0 0 0 / 35%);
+  font-size: 12px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  line-height: 22px;
+  white-space: nowrap;
+}
+.pin-stops span {
+  flex: 1 0 auto;
+  min-width: 22px;
+  padding: 0 5px;
+  box-sizing: border-box;
+  text-align: center;
+}
+.pin-stops span + span {
+  margin-left: 2px;
 }
 button.map-pin:hover:not(:disabled) {
+  background: none;
   filter: brightness(1.1);
 }
-/* Pins stacked on one spot (TripMap stackPins): a count on the top one; fanned out on hover or tap.
-   Never set `position` on a pin: MapLibre places it absolutely, and anything else shifts it off its spot. */
-button.map-pin[data-stack]::after {
-  content: attr(data-stack);
+/* Home: a house on the spot, with its stop numbers small beside it. */
+button.map-pin.is-home {
+  width: 30px;
+  height: 30px;
+}
+button.map-pin.is-home > svg {
+  display: block;
+  filter: drop-shadow(0 1px 2px rgb(0 0 0 / 40%));
+}
+.is-home > .pin-stops {
   position: absolute;
-  top: -9px;
-  right: -11px;
+  left: 25px;
+  top: -5px;
+  height: 18px;
+  border-width: 1.5px;
+  border-radius: 9px;
+  font-size: 10px;
+  line-height: 15px;
+}
+.is-home > .pin-stops span {
+  min-width: 15px;
+  padding: 0 4px;
+}
+.is-home > .pin-stops span + span {
+  margin-left: 1.5px;
+}
+/* Only things with no date there: on the map, but not in the order yet. */
+button.map-pin.is-undated:not(.is-home) {
+  width: 16px;
   min-width: 16px;
   height: 16px;
-  padding: 0 3px;
-  border-radius: 8px;
-  background: #1a1d24;
-  color: #fff;
-  font-size: 10px;
-  line-height: 16px;
-  text-align: center;
-  box-shadow: 0 0 0 1.5px #fff;
+  border: 2px solid #fff;
+  background: #6b7486;
+  box-shadow: 0 1px 4px rgb(0 0 0 / 35%);
+}
+.is-undated > .pin-stops {
+  display: none;
+}
+/* Under the pin that stands for its stack (TripMap stackPins), until that is fanned out on hover or tap. */
+button.map-pin.is-under {
+  visibility: hidden;
 }
 button.map-pin.is-fanned {
   z-index: 3;
@@ -4418,7 +4491,12 @@ button.map-pin.is-dim {
 button.map-pin.is-selected {
   z-index: 4;
   transform-origin: center;
+}
+button.map-pin.is-selected:not(.is-home) {
   box-shadow: 0 0 0 3px var(--accent), 0 2px 8px rgb(0 0 0 / 45%);
+}
+button.map-pin.is-selected.is-home > svg {
+  filter: drop-shadow(0 0 2px var(--accent)) drop-shadow(0 0 3px var(--accent));
 }
 button.map-pin.is-selected.is-fanned,
 button.map-pin.is-dim.is-fanned {
@@ -4497,6 +4575,44 @@ button.map-pin.is-dim.is-fanned {
 }
 .map-popup .muted {
   color: #586174;
+}
+.map-popup-stops {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  max-height: 180px;
+  overflow-y: auto;
+}
+.map-popup-stop {
+  flex: none;
+  margin-top: 4px;
+  font-weight: 700;
+}
+/* The small map beside the itinerary has less room. */
+.itinerary-map .map-popup-stops {
+  max-height: calc(var(--itin-map-h) - 180px);
+}
+.map-popup-item {
+  display: flex;
+  flex: none;
+  flex-direction: column;
+  align-items: flex-start;
+  font-size: var(--fs-sm);
+}
+button.map-popup-item {
+  height: auto;
+  min-height: 0;
+  padding: 3px 6px;
+  border: 0;
+  border-radius: 6px;
+  background: #eef1f6;
+  color: inherit;
+  font-weight: 400;
+  text-align: left;
+  white-space: normal;
+}
+button.map-popup-item:hover:not(:disabled) {
+  background: #e0e5ee;
 }
 .maplibregl-popup-content {
   border-radius: var(--r-md);

@@ -3,6 +3,7 @@
  * putting its path data in PATHS; `<Icon name="…" />` sizes to 1.25em by default.
  */
 const PATHS = {
+  home: "M3.5 11.5L12 4l8.5 7.5 M6 9.8V20h12V9.8 M10 20v-5.5h4V20",
   inbox: "M3 13h5l1.5 3h5L16 13h5M5.5 5h13L21 13v6a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1v-6z",
   approvals: "M9 12l2 2 4-4M12 3l7 3v5c0 4.5-3 8.3-7 10-4-1.7-7-5.5-7-10V6z",
   chat: "M4 5h16v11H9l-5 4z M8 9.5h8 M8 12.5h5",

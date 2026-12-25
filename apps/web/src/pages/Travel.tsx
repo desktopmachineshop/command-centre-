@@ -1,10 +1,11 @@
-import { type FormEvent, lazy, type ReactNode, Suspense, useEffect, useRef, useState } from "react";
+import { itemStops, stopsOn, type TripStop, tripPoints, tripStops } from "@cc/travel/stops";
+import { type FormEvent, Fragment, lazy, type ReactNode, Suspense, useEffect, useMemo, useRef, useState } from "react";
 import { LinkCards, LinkedText } from "../links";
 import type { Api, ListTemplate, PackingItem, TemplateItem, Trip, TripInput, TripItem, TripItemInput, TripItemKind, TripStatus, TripSummary, TripView } from "../api";
 import { Icon } from "../icons";
 import { type LiveFeed, useLoad } from "../live";
 import { go } from "../router";
-import { routeSummary } from "../travel-map";
+import { dayColour, routeSummary, stopsText } from "../travel-map";
 import { TravelDocuments, TripDocuments, TripFolderField } from "./TravelDocs";
 import { TripChat } from "./TripChat";
 import { TripReview } from "./TripReview";
@@ -225,7 +226,7 @@ function TripThumb({ trip }: { trip: TripSummary }) {
   useEffect(() => {
     if (!items.length) return;
     let gone = false;
-    tripThumbnail(trip.id, items, trip.startDate)
+    tripThumbnail(trip.id, items, trip.startDate, trip.home)
       .then((u) => !gone && setUrl(u))
       .catch(() => !gone && setFailed(true));
     return () => {
@@ -529,6 +530,27 @@ function ItemWhen({ item }: { item: TripItem }) {
   );
 }
 
+type Stop = TripStop<TripItem>;
+
+/** An item's stop on the map, numbered and coloured as its pin is: "3", or "3 → 4" for a journey. */
+function StopChips({ at, colourOf }: { at: { place?: Stop; to?: Stop } | undefined; colourOf: (day: string) => string }) {
+  const stops = [...new Set([at?.place, at?.to].filter((s): s is Stop => !!s))];
+  if (!stops.length) return null;
+  return (
+    <span className="stop-chips" role="img" aria-label={stops.map((s) => `stop ${s.n}${s.home ? " (home)" : ""}`).join(" to ")}>
+      {stops.map((s, n) => (
+        <Fragment key={s.n}>
+          {n > 0 && "→"}
+          <span className="stop-chip" style={{ background: colourOf(s.days[0]!) }}>
+            {s.home && <Icon name="home" size={12} />}
+            {s.n}
+          </span>
+        </Fragment>
+      ))}
+    </span>
+  );
+}
+
 /** Whether the item has a place on the map. */
 const located = (i: TripItem) => (i.placeLat != null && i.placeLng != null) || (i.toLat != null && i.toLng != null);
 
@@ -536,7 +558,7 @@ const located = (i: TripItem) => (i.placeLat != null && i.placeLng != null) || (
  * One itinerary item. With a map beside the itinerary (`onPick`), choosing an item on the map
  * shows it there and its pencil edits it; otherwise choosing it edits it.
  */
-function ItemRow({ item, onEdit, onPick, selected }: { item: TripItem; onEdit: () => void; onPick?: () => void; selected?: boolean }) {
+function ItemRow({ item, chips, onEdit, onPick, selected }: { item: TripItem; chips?: ReactNode; onEdit: () => void; onPick?: () => void; selected?: boolean }) {
   const travel = TRAVEL_KINDS.includes(item.kind);
   const endsLater = item.endLocal && item.startLocal && item.endLocal.slice(0, 10) !== item.startLocal.slice(0, 10);
   const pick = onPick && located(item) ? onPick : null;
@@ -544,7 +566,10 @@ function ItemRow({ item, onEdit, onPick, selected }: { item: TripItem; onEdit: (
     <li className={`trip-item row ${item.status}${selected ? " is-selected" : ""}`} data-item={item.id}>
       <ItemWhen item={item} />
       <button type="button" className="ghost grow trip-item-body" onClick={pick ?? onEdit} aria-pressed={pick ? !!selected : undefined} title={pick ? "Show on the map" : undefined}>
-        <span className="trip-kind small">{kindLabel(item.kind)}</span>
+        <span className="row trip-item-head">
+          {chips}
+          <span className="trip-kind small">{kindLabel(item.kind)}</span>
+        </span>
         <strong>{item.title}</strong>
         {(item.place || item.toPlace) && (
           <span className="muted small">{travel && item.toPlace ? `${item.place ?? "?"} → ${item.toPlace}` : (item.place ?? item.toPlace)}</span>
@@ -598,6 +623,10 @@ function Itinerary({ api, view, run }: { api: Api; view: TripView; run: Run }) {
     }
   };
   const { days, undated } = view.itinerary;
+  const stops = useMemo(() => tripStops(tripPoints(view.items, view.home)), [view]);
+  const stopsOfItem = useMemo(() => itemStops(stops), [stops]);
+  // As on the map: a colour a day.
+  const colourOf = (day: string) => dayColour(days.findIndex((d) => d.day === day));
   const hasMap = view.maps.on && view.items.some(located);
   const withMap = hasMap && mapShown;
   const add = (day?: string) => {
@@ -610,11 +639,11 @@ function Itinerary({ api, view, run }: { api: Api; view: TripView; run: Run }) {
     if (id) document.querySelector(`.itinerary li[data-item="${CSS.escape(id)}"]`)?.scrollIntoView({ block: "nearest", behavior: "smooth" });
   };
   const row = (i: TripItem) => (
-    <ItemRow key={i.id} item={i} onEdit={() => setEditing(i)} onPick={withMap ? () => setSelected((s) => (s === i.id ? null : i.id)) : undefined} selected={withMap && selected === i.id} />
+    <ItemRow key={i.id} item={i} chips={<StopChips at={stopsOfItem.get(i.id)} colourOf={colourOf} />} onEdit={() => setEditing(i)} onPick={withMap ? () => setSelected((s) => (s === i.id ? null : i.id)) : undefined} selected={withMap && selected === i.id} />
   );
   return (
     <div className={`itinerary${withMap ? " with-map" : ""}`} data-help-pane="travel.itinerary">
-      <div className="row between">
+      <div className="row between wrap">
         <span className="muted small">Times are local to where each thing happens.</span>
         <span className="row">
           {hasMap && (
@@ -641,6 +670,7 @@ function Itinerary({ api, view, run }: { api: Api; view: TripView; run: Run }) {
             <h3>
               {fmtDay(d.day, { weekday: "long", day: "numeric", month: "long" })}
               {view.trip.startDate && <span className="muted small"> · Day {daysBetween(view.trip.startDate, d.day) + 1}</span>}
+              {stopsOn(stops, d.day).length > 0 && <span className="muted small"> · {stopsText(stopsOn(stops, d.day).map((s) => s.n))}</span>}
             </h3>
             <button className="ghost small" aria-label={`Add to ${fmtDay(d.day)}`} onClick={() => add(d.day)}>
               <Icon name="plus" />

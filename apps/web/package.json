@@ -13,6 +13,7 @@
   },
   "dependencies": {
     "@cc/core": "workspace:*",
+    "@cc/travel": "workspace:*",
     "@cc/voice": "workspace:*",
     "kokoro-js": "1.2.1",
     "maplibre-gl": "6.18.0",

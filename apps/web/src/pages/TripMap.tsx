@@ -1,9 +1,11 @@
+import { type TripPlace, type TripPoint, tripLegs, tripPlaces, tripPoints, tripStops } from "@cc/travel/stops";
 import type { GeoJSONSource, Map as MapLibreMap, Marker } from "maplibre-gl";
 import { useEffect, useRef, useState } from "react";
 import type { Api, TripItem, TripView } from "../api";
 import { Icon } from "../icons";
+import { houseSvg } from "../map-house";
 import { BLANK_STYLE, isDark, loadMapLib, MAP_STYLE } from "../map-thumbs";
-import { fanBox, fanOffsets, pinStacks, dayColour, dayRoute, framePoints, googleMapsUrl, type MapPoint, mapPoints, routeSummary } from "../travel-map";
+import { dayColour, fanBox, fanOffsets, framePoints, googleMapsUrl, pinParts, pinStacks, routeSegments, routeSummary, stopsText } from "../travel-map";
 
 type Run = (fn: () => Promise<unknown>) => Promise<void>;
 type Lib = typeof import("maplibre-gl");
@@ -32,7 +34,69 @@ function chevronImage(): { width: number; height: number; data: Uint8Array } {
   return { width: size, height: size, data: new Uint8Array(ctx.getImageData(0, 0, size, size).data.buffer) };
 }
 
-type Pin = { marker: Marker; el: HTMLElement; popup: import("maplibre-gl").Popup; lngLat: [number, number]; itemId: string };
+type Place = TripPlace<TripItem>;
+type Point = TripPoint<TripItem>;
+type Pin = {
+  marker: Marker;
+  el: HTMLElement;
+  popup: import("maplibre-gl").Popup;
+  lngLat: [number, number];
+  /** The place, with only what the map is showing (the chosen day's stops). */
+  place: Place;
+  /** The itinerary items that happen there. */
+  itemIds: string[];
+  /** The items of every place it stands for: its own, and those of the pins folded under it. */
+  covers: string[];
+  /** Writes the pin's numbers: its own, or those of the whole stack it stands for. */
+  face: (stack?: Place[]) => void;
+};
+
+/** A place's pin: its stop numbers, each in its day's colour; home is a house with them beside it. */
+function pinElement(place: Place, colourOf: (day: string | null) => string): Pick<Pin, "el" | "face"> {
+  const el = document.createElement("button");
+  el.type = "button";
+  el.className = `map-pin${place.home ? " is-home" : ""}`;
+  const numbers = document.createElement("span");
+  numbers.className = "pin-stops";
+  if (place.home) el.append(houseSvg());
+  el.append(numbers);
+  const face = (stack: Place[] = [place]) => {
+    const stops = stack.flatMap((p) => p.stops).sort((a, b) => a.n - b.n);
+    numbers.replaceChildren(
+      ...pinParts(stops, colourOf, { stacked: stack.length > 1 }).map(({ text, colour }) => {
+        const part = document.createElement("span");
+        part.textContent = text;
+        part.style.background = colour;
+        return part;
+      }),
+    );
+    // Only things with no date there: a plain dot, as they aren't in the order yet.
+    el.classList.toggle("is-undated", !stops.length);
+    const names = [...new Set(stack.map((p) => p.label))].join(", ");
+    el.setAttribute("aria-label", stops.length ? `${stopsText(stops.map((s) => s.n))}: ${names}` : `No date yet: ${names}`);
+  };
+  face();
+  return { el, face };
+}
+
+/** The picked item's pins in front, the rest greyed out (or none, for null). A pin standing for a stack counts for all of it. */
+function markPins(pins: Pin[], itemId: string | null) {
+  for (const pin of pins) {
+    const mine = !!itemId && pin.covers.includes(itemId);
+    pin.el.classList.toggle("is-selected", mine);
+    pin.el.classList.toggle("is-dim", !!itemId && !mine);
+  }
+}
+
+/** Moves the map just enough to show all of a popup just opened near its edge. */
+function showWhole(m: MapLibreMap, popup: import("maplibre-gl").Popup) {
+  const map = m.getContainer().getBoundingClientRect();
+  const box = popup.getElement()?.getBoundingClientRect();
+  if (!box) return;
+  const over = (low: number, high: number, min: number, max: number) => (low < min ? low - min : high > max ? Math.min(high - max, low - min) : 0);
+  const [dx, dy] = [over(box.left, box.right, map.left + 8, map.right - 8), over(box.top, box.bottom, map.top + 8, map.bottom - 8)];
+  if (dx || dy) m.panBy([dx, dy], { duration: 250 });
+}
 
 /** A map button (MapLibre control) that frames the whole trip, or the chosen day, again. */
 class FitControl {
@@ -60,16 +124,18 @@ class FitControl {
 }
 
 /**
- * Pins on top of each other (a place visited on several days, the hotel you leave from and come
- * back to) show as a stack with its count. Hovering it (or, on a phone, a first tap) fans the
+ * Places too close to tell apart at this zoom show as one pin with the stops it covers ("2–4"),
+ * home's house if it is one of them. Hovering it (or, on a phone, a first tap) fans the
  * stack out in a row beside the spot so each can be chosen; it folds back when the pointer
  * leaves, the map is tapped elsewhere, or the map moves. Stacks are worked out again whenever the zoom changes.
  */
-function stackPins(L: Lib, m: MapLibreMap, pins: Pin[], picked: (itemId: string) => void): () => void {
+function stackPins(L: Lib, m: MapLibreMap, pins: Pin[], picked: (itemId: string) => void, restacked: () => void): () => void {
   let stacks: number[][] = [];
   let open: number[] | null = null;
   let closing: ReturnType<typeof setTimeout> | undefined;
   const stackOf = (i: number) => stacks.find((s) => s.includes(i)) ?? [i];
+  /** The pin that stands for a stack: home, if it's there, else the last. */
+  const hubOf = (stack: number[]) => stack.find((i) => pins[i]!.place.home) ?? stack[stack.length - 1]!;
   // A soft disc behind a fanned stack: it keeps the eye on the stack, and the stack open while
   // the pointer crosses from one pin to another.
   const disc = document.createElement("div");
@@ -78,6 +144,9 @@ function stackPins(L: Lib, m: MapLibreMap, pins: Pin[], picked: (itemId: string)
   disc.addEventListener("pointerleave", (e) => e.pointerType === "mouse" && foldSoon());
   disc.addEventListener("click", (e) => e.stopPropagation());
   const bubble = new L.Marker({ element: disc });
+
+  /** Which side of its pin a popup goes: `below` it or above, and clear of the map's left and right edges. */
+  const anchorAt = (x: number, below: boolean) => `${below ? "top" : "bottom"}${x < 140 ? "-left" : x > m.getContainer().clientWidth - 140 ? "-right" : ""}` as const;
 
   const fold = () => {
     clearTimeout(closing);
@@ -90,21 +159,30 @@ function stackPins(L: Lib, m: MapLibreMap, pins: Pin[], picked: (itemId: string)
     }
     bubble.remove();
     open = null;
-    badge();
+    cover();
   };
   const fan = (stack: number[]) => {
     clearTimeout(closing);
     if (open === stack) return;
     fold();
     if (stack.length < 2) return;
-    // The pin on top (the one you can see, under the pointer) stays put; the others line up
-    // beside it, to its left unless that would run off the map.
-    const hub = stack[stack.length - 1]!;
-    const others = stack.slice(0, -1);
+    // The pin you can see (under the pointer) stays put; the others line up beside it, to its
+    // left unless that would run off the map.
+    const hub = hubOf(stack);
+    const others = stack.filter((i) => i !== hub);
+    for (const i of stack) {
+      pins[i]!.el.classList.remove("is-under", "is-stack");
+      pins[i]!.face();
+      pins[i]!.covers = pins[i]!.itemIds;
+    }
+    restacked();
     const centre = m.project(pins[hub]!.lngLat);
     pins[hub]!.el.classList.add("is-fanned", "is-hub");
-    const reach = Math.min(others.length, 5) * 32 + 20;
-    const offsets = fanOffsets(others.length, centre.x - reach < 0 && centre.x + reach < m.getContainer().clientWidth ? 1 : -1);
+    // Far enough apart for the widest of them (a place come back to has several numbers).
+    const widest = Math.max(...stack.map((i) => pins[i]!.el.offsetWidth));
+    const gap = Math.max(32, widest + 6);
+    const reach = Math.min(others.length, 5) * gap + 20;
+    const offsets = fanOffsets(others.length, centre.x - reach < 0 && centre.x + reach < m.getContainer().clientWidth ? 1 : -1, 5, gap);
     // Held to the hub's place while fanned, so the row stays together if the map zooms.
     const spot = pins[hub]!.lngLat;
     offsets.forEach(([dx, dy], k) => {
@@ -113,32 +191,42 @@ function stackPins(L: Lib, m: MapLibreMap, pins: Pin[], picked: (itemId: string)
       pin.el.classList.add("is-fanned");
     });
     // Details open above or below the whole row, never over the pins just revealed.
-    const { clientWidth, clientHeight } = m.getContainer();
+    const { clientHeight } = m.getContainer();
     const below = centre.y < clientHeight / 2;
     const top = Math.min(0, ...offsets.map((o) => o[1]));
-    stack.forEach((i, k) => {
+    [...others, hub].forEach((i, k) => {
       const dx = offsets[k]?.[0] ?? 0; // the hub is last, and has no offset
       const x = centre.x + dx;
-      const side = x < 140 ? "-left" : x > clientWidth - 140 ? "-right" : "";
-      pins[i]!.popup.options.anchor = `${below ? "top" : "bottom"}${side}`;
+      pins[i]!.popup.options.anchor = anchorAt(x, below);
       pins[i]!.popup.setLngLat(spot).setOffset([dx, below ? 20 : top - 20]);
-      pins[i]!.el.removeAttribute("data-stack");
     });
-    const box = fanBox(offsets);
+    const box = fanBox(offsets, 19, Math.max(19, widest / 2 + 6));
     disc.style.width = `${box.width}px`;
     disc.style.height = `${box.height}px`;
     bubble.setOffset(box.centre).setLngLat(spot).addTo(m);
     open = stack;
   };
-  /** The count on the top pin of each folded stack. */
-  const badge = () => {
-    for (const p of pins) p.el.removeAttribute("data-stack");
-    for (const s of stacks) if (s.length > 1 && s !== open) pins[s[s.length - 1]!]!.el.setAttribute("data-stack", String(s.length));
+  /** Each folded stack as one pin, with the numbers of all of it; the rest are out of sight under it. */
+  const cover = () => {
+    for (const p of pins) {
+      p.el.classList.remove("is-under", "is-stack");
+      p.face();
+      p.covers = p.itemIds;
+    }
+    for (const s of stacks) {
+      if (s.length < 2 || s === open) continue;
+      const hub = hubOf(s);
+      for (const i of s) if (i !== hub) pins[i]!.el.classList.add("is-under");
+      pins[hub]!.el.classList.add("is-stack");
+      pins[hub]!.face(s.map((i) => pins[i]!.place));
+      pins[hub]!.covers = s.flatMap((i) => pins[i]!.itemIds);
+    }
+    restacked();
   };
   const regroup = () => {
     fold();
     stacks = pinStacks(pins.map((p) => m.project(p.lngLat)));
-    badge();
+    cover();
   };
 
   /** Folds a fanned stack a moment after the pointer leaves it, unless one of its pins' details is open. */
@@ -152,7 +240,10 @@ function stackPins(L: Lib, m: MapLibreMap, pins: Pin[], picked: (itemId: string)
     // Only a real mouse hovers: a tap also fires these, and would fan out and open a pin at once.
     pin.el.addEventListener("pointerenter", (e) => e.pointerType === "mouse" && fan(stackOf(i)));
     pin.el.addEventListener("pointerleave", (e) => e.pointerType === "mouse" && foldSoon());
-    pin.popup.on("close", foldSoon);
+    pin.popup.on("close", () => {
+      if (!open?.includes(i)) delete pin.popup.options.anchor;
+      foldSoon();
+    });
     pin.el.addEventListener("click", (e) => {
       e.stopPropagation();
       const stack = stackOf(i);
@@ -160,8 +251,13 @@ function stackPins(L: Lib, m: MapLibreMap, pins: Pin[], picked: (itemId: string)
       if (stack.length > 1 && open !== stack) return fan(stack);
       if (pin.popup.isOpen()) pin.popup.remove();
       else {
+        // On the side with more room, and staying there while the map moves to show all of it.
+        const at = m.project(pin.lngLat);
+        pin.popup.options.anchor ??= anchorAt(at.x, at.y < m.getContainer().clientHeight / 2);
         pin.popup.setLngLat(pin.marker.getLngLat()).addTo(m);
-        picked(pin.itemId);
+        showWhole(m, pin.popup);
+        // One thing happens there: that's what was chosen. With more, they're listed to choose from.
+        if (pin.itemIds.length === 1) picked(pin.itemIds[0]!);
       }
     });
   });
@@ -174,6 +270,7 @@ function stackPins(L: Lib, m: MapLibreMap, pins: Pin[], picked: (itemId: string)
   m.once("moveend", regroup);
   regroup();
   return () => {
+    for (const p of pins) p.popup.remove();
     clearTimeout(closing);
     bubble.remove();
     m.off("movestart", moved);
@@ -183,7 +280,7 @@ function stackPins(L: Lib, m: MapLibreMap, pins: Pin[], picked: (itemId: string)
   };
 }
 
-/** The trip on a map: pins coloured by day, each day's route, places not found yet, and GPX/KML export. */
+/** The trip on a map: its places, numbered in order through the whole trip and coloured by day, each day's route, places not found yet, and GPX/KML export. */
 export function TripMap({
   api,
   view,
@@ -225,7 +322,7 @@ export function TripMap({
 
   const days = view.itinerary.days.map((d) => d.day);
   const colourOf = (d: string | null) => (d && days.includes(d) ? dayColour(days.indexOf(d)) : "#6b7486");
-  const points = mapPoints(view.items);
+  const points = tripPoints(view.items, view.home);
   const shown = day ? points.filter((p) => p.day === day) : points;
 
   // The map itself, once: MapLibre is loaded only when the Map tab is opened.
@@ -279,21 +376,31 @@ export function TripMap({
     if (!m || !L || !ready) return;
     for (const mk of markers.current) mk.remove();
     markers.current = [];
-    const byDay = new Map<string | null, MapPoint[]>();
-    for (const p of shown) byDay.set(p.day, [...(byDay.get(p.day) ?? []), p]);
-    const features = [...byDay.entries()].flatMap(([d, pts]) =>
-      dayRoute(pts).map((seg) => ({
-        type: "Feature" as const,
-        properties: { colour: colourOf(d), flight: seg.flight, routed: seg.routed, item: seg.itemId ?? "" },
-        geometry: { type: "LineString" as const, coordinates: seg.line },
-      })),
-    );
+    // One day: its journeys (one that runs into the next day belongs to both) and the hops within it.
+    const legs = tripLegs(points).filter((l) => !day || (l.journey ? l.from.day === day || l.to.day === day : l.from.day === day && l.to.day === day));
+    const features = routeSegments(legs).map((seg) => ({
+      type: "Feature" as const,
+      properties: { colour: colourOf(day ?? seg.day), flight: seg.flight, routed: seg.routed, item: seg.itemId ?? "" },
+      geometry: { type: "LineString" as const, coordinates: seg.line },
+    }));
     const data = { type: "FeatureCollection" as const, features };
     const source = m.getSource("routes") as GeoJSONSource | undefined;
     if (source) source.setData(data);
     else {
       m.addSource("routes", { type: "geojson", data });
-      m.addLayer({ id: "routes", type: "line", source: "routes", filter: ["!", ["get", "flight"]], paint: { "line-color": ["get", "colour"], "line-width": ["case", ["get", "routed"], 4, 3], "line-opacity": ["case", ["get", "routed"], 0.9, 0.7] } });
+      m.addLayer({
+        id: "routes",
+        type: "line",
+        source: "routes",
+        filter: ["!", ["get", "flight"]],
+        paint: {
+          "line-color": ["get", "colour"],
+          "line-width": ["case", ["get", "routed"], 4, 3],
+          "line-opacity": ["case", ["get", "routed"], 0.9, 0.7],
+          // Kept to the left of the way it goes, as on the road: there and back by the same road show side by side.
+          "line-offset": -2.5,
+        },
+      });
       m.addLayer({ id: "flights", type: "line", source: "routes", filter: ["get", "flight"], paint: { "line-color": ["get", "colour"], "line-width": 2.5, "line-dasharray": [2, 2] } });
       // Little chevrons along each flight (› › ›) pointing the way it goes.
       if (!m.hasImage("chevron")) m.addImage("chevron", chevronImage(), { sdf: true });
@@ -306,34 +413,36 @@ export function TripMap({
         paint: { "icon-color": ["get", "colour"] },
       });
     }
-    const pins: Pin[] = [];
-    for (const [d, pts] of byDay) {
-      pts.forEach((p, n) => {
-        const el = document.createElement("button");
-        el.type = "button";
-        el.className = `map-pin${p.end === "to" ? " arrive" : ""}`;
-        el.style.background = colourOf(d);
-        el.textContent = String(n + 1);
-        el.setAttribute("aria-label", `${p.item.title}${p.time ? ` at ${p.time}` : ""}`);
-        const popup = new L.Popup({ offset: 16, maxWidth: "260px" }).setDOMContent(popupContent(p));
-        const marker = new L.Marker({ element: el }).setLngLat([p.lng, p.lat]).addTo(m);
-        markers.current.push(marker);
-        pins.push({ marker, el, popup, lngLat: [p.lng, p.lat], itemId: p.item.id });
-      });
-    }
-    unstack.current?.();
-    unstack.current = stackPins(L, m, pins, (itemId) => {
+    const choose = (itemId: string) => {
       pickedHere.current = itemId;
       onSelectRef.current?.(itemId);
+    };
+    // The numbers are the whole trip's, whichever day is shown.
+    const pins: Pin[] = tripPlaces(points, tripStops(points)).flatMap((whole) => {
+      const place = day
+        ? { ...whole, stops: whole.stops.filter((s) => s.days.includes(day)).map((s) => ({ ...s, points: s.points.filter((p) => p.day === day) })), undated: [] }
+        : whole;
+      const here = [...place.stops.flatMap((s) => s.points), ...place.undated];
+      if (!here.length) return [];
+      const itemIds = [...new Set(here.map((p) => p.item.id))];
+      const { el, face } = pinElement(place, (d) => colourOf(day ?? d));
+      const popup = new L.Popup({ offset: 16, maxWidth: "280px", focusAfterOpen: false }).setDOMContent(popupContent(place, view.home?.place ?? null, onSelectRef.current ? choose : null));
+      const marker = new L.Marker({ element: el }).setLngLat([place.lng, place.lat]).addTo(m);
+      markers.current.push(marker);
+      return [{ marker, el, popup, lngLat: [place.lng, place.lat] as [number, number], place, itemIds, covers: itemIds, face }];
     });
+    unstack.current?.();
+    unstack.current = stackPins(L, m, pins, choose, () => markPins(pins, selectedRef.current));
     const fitAll = () => {
       if (!shown.length) return;
-      // All days: frame the destination, not the flights home; one day: everything on it.
-      const frame = day ? shown : framePoints(shown);
+      // All days: frame the destination, not the flights home. By road or rail, or one day: everything.
+      const frame = !day && features.some((f) => f.properties.flight) ? framePoints(shown) : shown;
       const b = new L.LngLatBounds();
       if (frame === shown) for (const f of features) for (const c of f.geometry.coordinates) b.extend(c as [number, number]);
       for (const p of frame) b.extend([p.lng, p.lat]);
-      m.fitBounds(b, { padding: 48, maxZoom: 14, duration: 400 });
+      // Clear of the map's credits along the bottom, which take two lines on a phone.
+      const bottom = m.getContainer().clientWidth < 480 ? 80 : 60;
+      m.fitBounds(b, { padding: { top: 48, left: 48, right: 48, bottom }, maxZoom: 14, duration: 400 });
     };
     drawn.current = { pins, lines: features.map((f) => ({ itemId: f.properties.item || null, line: f.geometry.coordinates })), fitAll };
     showSelection(selectedRef.current);
@@ -347,10 +456,7 @@ export function TripMap({
   const showSelection = (itemId: string | null) => {
     const m = map.current;
     if (!m || !m.getLayer("routes")) return;
-    for (const pin of drawn.current.pins) {
-      pin.el.classList.toggle("is-selected", !!itemId && pin.itemId === itemId);
-      pin.el.classList.toggle("is-dim", !!itemId && pin.itemId !== itemId);
-    }
+    markPins(drawn.current.pins, itemId);
     // MapLibre expressions (typed loosely: the spec's tuple types don't follow these through).
     const mine: any = ["==", ["get", "item"], itemId ?? "\u0000"];
     const colour: any = itemId ? ["case", mine, ["get", "colour"], DIM] : ["get", "colour"];
@@ -367,7 +473,7 @@ export function TripMap({
   const focus = (itemId: string): boolean => {
     const m = map.current;
     const L = lib.current;
-    const pts = drawn.current.pins.filter((p) => p.itemId === itemId);
+    const pts = drawn.current.pins.filter((p) => p.itemIds.includes(itemId));
     if (!m || !L || !pts.length) return false;
     const b = new L.LngLatBounds();
     for (const p of pts) b.extend(p.lngLat);
@@ -508,28 +614,49 @@ export function TripMap({
   );
 }
 
-/** A pin's popup, built from DOM nodes (titles can come from emails and agents, so never as HTML). */
-function popupContent(p: MapPoint): HTMLElement {
+/**
+ * A place's popup: its name, then each stop made there with what happens (chosen from there, with
+ * the itinerary beside the map). Built from DOM nodes: titles can come from emails and agents, so
+ * never as HTML.
+ */
+function popupContent(place: Place, homePlace: string | null, choose: ((itemId: string) => void) | null): HTMLElement {
+  const make = (tag: string, className: string, text: string) => {
+    const el = document.createElement(tag);
+    if (className) el.className = className;
+    el.textContent = text;
+    return el;
+  };
+  const line = (p: Point, day: string | null) => {
+    const el = make(choose ? "button" : "div", "map-popup-item", "");
+    // The day is said when it isn't the heading's (a night's stay carries on into the next).
+    const when = [p.day && p.day !== day ? fmtDay(p.day) : null, p.time, p.end === "to" ? "arrive" : null].filter(Boolean).join(" · ");
+    const title = make("span", "", "");
+    if (when) title.append(make("span", "muted", `${when} · `));
+    title.append(p.item.title);
+    el.append(title);
+    const journey = p.end === "to" ? routeSummary(p.item) : null;
+    if (journey) el.append(make("span", "muted small", journey));
+    if (choose) {
+      (el as HTMLButtonElement).type = "button";
+      el.addEventListener("click", () => choose(p.item.id));
+    }
+    return el;
+  };
   const root = document.createElement("div");
   root.className = "map-popup";
-  const title = document.createElement("strong");
-  title.textContent = p.item.title;
-  const when = document.createElement("div");
-  when.className = "muted small";
-  when.textContent = [p.day ? fmtDay(p.day) : null, p.time, p.end === "to" ? "arrive" : null].filter(Boolean).join(" · ");
-  const where = document.createElement("div");
-  where.className = "small";
-  where.textContent = p.label;
-  const journey = p.end === "to" ? routeSummary(p.item) : null;
-  const route = document.createElement("div");
-  route.className = "muted small";
-  route.textContent = journey ?? "";
-  const link = document.createElement("a");
-  link.href = googleMapsUrl(p);
+  root.append(make("strong", "", place.label));
+  if (place.home && homePlace) root.append(make("div", "muted small", homePlace));
+  const list = make("div", "map-popup-stops", "");
+  for (const s of place.stops) {
+    // The chosen day's part of a stop may start after the day it was reached.
+    const day = s.points[0]!.day;
+    list.append(make("div", "map-popup-stop small", `Stop ${s.n}${day ? ` · ${fmtDay(day)}` : ""}`), ...s.points.map((p) => line(p, day)));
+  }
+  if (place.undated.length) list.append(make("div", "map-popup-stop small", "No date yet"), ...place.undated.map((p) => line(p, null)));
+  const link = make("a", "small", "Open in Google Maps") as HTMLAnchorElement;
+  link.href = googleMapsUrl(place);
   link.target = "_blank";
   link.rel = "noreferrer";
-  link.className = "small";
-  link.textContent = "Open in Google Maps";
-  root.append(title, when, where, ...(journey ? [route] : []), link);
+  root.append(list, link);
   return root;
 }

@@ -159,6 +159,9 @@ importers:
       '@cc/core':
         specifier: workspace:*
         version: link:../../packages/core
+      '@cc/travel':
+        specifier: workspace:*
+        version: link:../../packages/travel
       '@cc/voice':
         specifier: workspace:*
         version: link:../../packages/voice

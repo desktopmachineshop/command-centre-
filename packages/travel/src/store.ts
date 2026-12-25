@@ -22,6 +22,7 @@ import {
   type TripSummary,
 } from "./model";
 import { NO_ANSWERS, type ReviewAnswers, type ReviewedTrip, type TripReview } from "./review";
+import type { TravelHome } from "./stops";
 
 /** What PgTravelStore needs from a pg Pool (or client): parameterised queries. */
 export interface Queryable {
@@ -556,6 +557,21 @@ export class PgTravelStore {
       n += rowCount ?? 0;
     }
     return n;
+  }
+
+  /** Where Dave lives (Settings, Travel), or null until he says. */
+  async home(): Promise<TravelHome | null> {
+    const { rows } = await this.db.query(`select value from travel_settings where key = 'home'`);
+    return (rows[0]?.value as TravelHome | undefined) ?? null;
+  }
+
+  /** Sets (or, with null, forgets) home, and has places typed as "Home" looked up again. */
+  async saveHome(home: TravelHome | null): Promise<void> {
+    if (home) await this.db.query(`insert into travel_settings (key, value) values ('home', $1) on conflict (key) do update set value = excluded.value, updated_at = now()`, [JSON.stringify(home)]);
+    else await this.db.query(`delete from travel_settings where key = 'home'`);
+    for (const [end, col] of [["place", "place"], ["to", "to_place"]] as const) {
+      await this.db.query(`update trip_items set ${end}_geo = null, ${end}_lat = null, ${end}_lng = null where ${col} ~* '^\\s*home\\s*([,:]|$)' and ${end}_geo in ('found', 'missing')`);
+    }
   }
 
   async cachePlace(query: string, hit: { name: string; lat: number; lng: number } | null, provider: string): Promise<void> {

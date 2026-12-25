@@ -18,7 +18,7 @@ export function tripChatOf(payload: Record<string, unknown>): { id: string; titl
 
 /** What the agent is told about a trip's chat: which trip, and that it is one conversation Dave keeps coming back to. */
 export function tripChatNote(trip: { id: string; title: string }): string {
-  return `${TRIP_CHAT_MARK} Dave wrote this in the chat on the page of his trip "${trip.title}" (trip id ${trip.id}). It is the trip's own chat: one conversation about this trip that he comes back to over weeks, with the itinerary, packing list, jobs, documents and map beside it, updating as you change them. Each time, look at the trip as it is now (get_trip) before answering: Dave may have changed it himself. Make changes with the travel tools rather than describing them, and say briefly what you changed. If you need something said earlier that you don't remember, it is in trip_chat_history.`;
+  return `${TRIP_CHAT_MARK} Dave wrote this in the chat on the page of his trip "${trip.title}" (trip id ${trip.id}). It is the trip's own chat: one conversation about this trip that he comes back to over weeks, with the itinerary, packing list, jobs, documents and map beside it, updating as you change them. Each time, look at the trip as it is now (get_trip) before answering: Dave may have changed it himself. When he gives a stop number ("add lunch at stop 4"), it is the one get_trip shows on each item, as he sees on the map and the itinerary; use the same numbers when you talk about places. Make changes with the travel tools rather than describing them, and say briefly what you changed. If you need something said earlier that you don't remember, it is in trip_chat_history.`;
 }
 
 /** The prompt an agent gets for a task, derived from the event that caused it. */

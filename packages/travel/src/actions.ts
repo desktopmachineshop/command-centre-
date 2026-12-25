@@ -101,7 +101,7 @@ export const TRAVEL_ACTIONS = {
     run: async (ops, p, by) => {
       const added = await ops.store.addItems(p.tripId, p.items, by);
       ops.locate(p.tripId);
-      return `Added to the itinerary:\n${added.map(itemLine).join("\n")}`;
+      return `Added to the itinerary:\n${added.map((i) => itemLine(i)).join("\n")}`;
     },
   }),
   "travel.item.update": action({

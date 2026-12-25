@@ -1,6 +1,7 @@
 import { eircodeOf } from "./eircode";
-import { itemDay, type Trip, type TripItem } from "./model";
+import type { Trip, TripItem } from "./model";
 import { ROUTE_MODES, type RouteFinder, routeKey } from "./route";
+import { homeAddress, isHomeText, stopRanges, type TravelHome, type TripPoint, tripPlaces, tripPoints, type TripStop, tripStops } from "./stops";
 import type { PgTravelStore } from "./store";
 
 export interface GeoHit {
@@ -22,15 +23,6 @@ export function parseCoordinates(text: string): { lat: number; lng: number } | n
 export function geoQuery(text: string): string {
   const t = text.trim().replace(/\s+/g, " ");
   return (/^[A-Z]{3}$/.test(t) ? `${t} airport` : t).toLowerCase();
-}
-
-/** Great-circle distance in km. */
-export function distanceKm(a: { lat: number; lng: number }, b: { lat: number; lng: number }): number {
-  const rad = Math.PI / 180;
-  const dLat = (b.lat - a.lat) * rad;
-  const dLng = (b.lng - a.lng) * rad;
-  const h = Math.sin(dLat / 2) ** 2 + Math.cos(a.lat * rad) * Math.cos(b.lat * rad) * Math.sin(dLng / 2) ** 2;
-  return 2 * 6371 * Math.asin(Math.min(1, Math.sqrt(h)));
 }
 
 export interface GeocoderOptions {
@@ -214,8 +206,34 @@ export class TravelLocator {
     return this.running;
   }
 
+  /** Where `text` is, or null; without place lookups, only coordinates are understood. */
+  async find(text: string): Promise<GeoHit | null> {
+    if (this.geocoder) return this.geocoder.lookup(text);
+    const at = parseCoordinates(text);
+    return at && { name: text.trim(), ...at };
+  }
+
+  /** False when place lookups are off. */
+  get finds(): boolean {
+    return !!this.geocoder;
+  }
+
+  /** Where a place on a trip is: home from Settings, anything else looked up near the destination first. */
+  private async locatePlace(text: string, destination: string | null, home: TravelHome | null): Promise<GeoHit | null> {
+    if (home?.lat != null && home.lng != null && isHomeText(text, home)) return { name: home.place, lat: home.lat, lng: home.lng };
+    // "Home, 1 High Street" is looked up as its address, not near the destination; "Home" alone waits for Settings.
+    const address = homeAddress(text);
+    if (address !== null) return address ? this.geocoder!.lookup(address) : null;
+    for (const q of placeQueries(text, destination)) {
+      const hit = await this.geocoder!.lookup(q);
+      if (hit) return hit;
+    }
+    return null;
+  }
+
   private async run(tripId?: string) {
     const trips = new Map<string, Trip | null>();
+    const home = await this.store.home();
     const changed = new Set<string>();
     try {
       for (let round = 0; round < 20 && this.geocoder; round++) {
@@ -229,8 +247,7 @@ export class TravelLocator {
             ["to", item.toPlace, item.toGeo],
           ] as const) {
             if (!text || geo) continue;
-            let hit: GeoHit | null = null;
-            for (const q of placeQueries(text, destination)) if ((hit = await this.geocoder!.lookup(q))) break;
+            const hit = await this.locatePlace(text, destination, home);
             if (await this.store.setLocated(item.id, end, text, hit)) changed.add(item.tripId);
           }
         }
@@ -253,50 +270,28 @@ export class TravelLocator {
   }
 }
 
-export interface MapPoint {
-  itemId: string;
-  /** "place" (where it is, or leaves from) or "to" (where it arrives). */
-  end: "place" | "to";
-  kind: TripItem["kind"];
-  title: string;
-  label: string;
-  day: string | null;
-  /** Local "HH:MM", when it has a time. */
-  time: string | null;
-  lat: number;
-  lng: number;
-}
-
-/** The trip's located points in itinerary order: each item's place, then where it arrives. */
-export function mapPoints(items: TripItem[]): MapPoint[] {
-  const sorted = [...items].sort((a, b) => (a.startsAt ?? `${a.day ?? "9999"}T00`).localeCompare(b.startsAt ?? `${b.day ?? "9999"}T00`));
-  const out: MapPoint[] = [];
-  for (const i of sorted) {
-    const day = itemDay(i);
-    if (i.placeLat != null && i.placeLng != null) {
-      out.push({ itemId: i.id, end: "place", kind: i.kind, title: i.title, label: i.place ?? i.title, day, time: i.startLocal?.slice(11, 16) ?? null, lat: i.placeLat, lng: i.placeLng });
-    }
-    if (i.toLat != null && i.toLng != null) {
-      out.push({ itemId: i.id, end: "to", kind: i.kind, title: i.title, label: i.toPlace ?? i.title, day: i.endLocal?.slice(0, 10) ?? day, time: i.endLocal?.slice(11, 16) ?? null, lat: i.toLat, lng: i.toLng });
-    }
-  }
-  return out;
-}
-
 const xml = (s: string) => s.replace(/[<>&'"]/g, (c) => ({ "<": "&lt;", ">": "&gt;", "&": "&amp;", "'": "&apos;", '"': "&quot;" })[c]!);
 const fixed = (n: number) => n.toFixed(6);
 
-/** GPX 1.1: a waypoint for every located place, and one route through them in order. */
-export function tripGpx(trip: Trip, items: TripItem[]): string {
-  const pts = mapPoints(items);
-  const desc = (p: MapPoint) => [p.day, p.time, p.label].filter(Boolean).join(" · ");
+const pointTitle = (p: TripPoint<TripItem>) => (p.end === "to" ? `${p.item.title} (arrive)` : p.item.title);
+const pointLine = (p: TripPoint<TripItem>, day = true) => [day ? p.day : null, p.time, pointTitle(p)].filter(Boolean).join(" · ");
+/** "2·7 Lancaster Services": a place with its stop numbers, as on the app's map. */
+const numbered = (stops: TripStop<TripItem>[], label: string) => [stopRanges(stops.map((s) => s.n)), label].filter(Boolean).join(" ");
+
+/** GPX 1.1: a waypoint for each place with its stop numbers, one route through the stops in order, and a track for each drive and train. */
+export function tripGpx(trip: Trip, items: TripItem[], home: TravelHome | null = null): string {
+  const points = tripPoints(items, home);
+  const stops = tripStops(points);
   return [
     `<?xml version="1.0" encoding="UTF-8"?>`,
     `<gpx version="1.1" creator="Command Centre" xmlns="http://www.topografix.com/GPX/1/1">`,
     `  <metadata><name>${xml(trip.title)}</name></metadata>`,
-    ...pts.map((p) => `  <wpt lat="${fixed(p.lat)}" lon="${fixed(p.lng)}"><name>${xml(p.end === "to" ? `${p.title} (arrive)` : p.title)}</name><desc>${xml(desc(p))}</desc></wpt>`),
+    ...tripPlaces(points, stops).map(
+      (p) =>
+        `  <wpt lat="${fixed(p.lat)}" lon="${fixed(p.lng)}"><name>${xml(numbered(p.stops, p.label))}</name><desc>${xml([...p.stops.flatMap((s) => s.points), ...p.undated].map((x) => pointLine(x)).join("; "))}</desc></wpt>`,
+    ),
     `  <rte><name>${xml(trip.title)}</name>`,
-    ...pts.map((p) => `    <rtept lat="${fixed(p.lat)}" lon="${fixed(p.lng)}"><name>${xml(p.title)}</name></rtept>`),
+    ...stops.map((s) => `    <rtept lat="${fixed(s.lat)}" lon="${fixed(s.lng)}"><name>${xml(`${s.n} ${s.label}`)}</name></rtept>`),
     `  </rte>`,
     // Drives and train journeys as they actually go.
     ...items
@@ -307,17 +302,23 @@ export function tripGpx(trip: Trip, items: TripItem[]): string {
   ].join("\n");
 }
 
-/** KML: a folder per day with its places and the day's route as a line. */
-export function tripKml(trip: Trip, items: TripItem[]): string {
-  const pts = mapPoints(items);
-  const days = [...new Set(pts.map((p) => p.day ?? "No date"))];
-  const folder = (day: string) => {
-    const on = pts.filter((p) => (p.day ?? "No date") === day);
-    const routed = items.filter((i) => i.route?.length && on.some((p) => p.itemId === i.id));
-    const line = on.length > 1 ? [`      <Placemark><name>${xml(day)} route</name><LineString><tessellate>1</tessellate><coordinates>${on.map((p) => `${fixed(p.lng)},${fixed(p.lat)}`).join(" ")}</coordinates></LineString></Placemark>`] : [];
+/** KML: a folder per day with that day's stops, numbered as on the app's map, and the day's route as a line. */
+export function tripKml(trip: Trip, items: TripItem[], home: TravelHome | null = null): string {
+  const points = tripPoints(items, home);
+  const stops = tripStops(points);
+  const days = [...new Set(points.map((p) => p.day))];
+  const folder = (day: string | null) => {
+    const on = points.filter((p) => p.day === day);
+    const name = day ?? "No date";
+    // Each stop once a day, with what happens there that day; undated places have no number.
+    const marks = day
+      ? stops.flatMap((s) => (s.days.includes(day) ? [{ name: `${s.n} ${s.label}`, at: s, points: s.points.filter((p) => p.day === day) }] : []))
+      : on.map((p) => ({ name: p.home ? "Home" : p.label, at: p, points: [p] }));
+    const routed = items.filter((i) => i.route?.length && on.some((p) => p.item.id === i.id));
+    const line = marks.length > 1 ? [`      <Placemark><name>${xml(name)} route</name><LineString><tessellate>1</tessellate><coordinates>${marks.map((m) => `${fixed(m.at.lng)},${fixed(m.at.lat)}`).join(" ")}</coordinates></LineString></Placemark>`] : [];
     return [
-      `    <Folder><name>${xml(day)}</name>`,
-      ...on.map((p) => `      <Placemark><name>${xml(p.end === "to" ? `${p.title} (arrive)` : p.title)}</name><description>${xml([p.time, p.label].filter(Boolean).join(" · "))}</description><Point><coordinates>${fixed(p.lng)},${fixed(p.lat)}</coordinates></Point></Placemark>`),
+      `    <Folder><name>${xml(name)}</name>`,
+      ...marks.map((m) => `      <Placemark><name>${xml(m.name)}</name><description>${xml(m.points.map((p) => pointLine(p, false)).join("; "))}</description><Point><coordinates>${fixed(m.at.lng)},${fixed(m.at.lat)}</coordinates></Point></Placemark>`),
       ...line,
       ...routed.map((i) => `      <Placemark><name>${xml(i.title)} (${i.kind === "train" ? "rail" : "road"})</name><LineString><tessellate>1</tessellate><coordinates>${i.route!.map(([lng, lat]) => `${fixed(lng)},${fixed(lat)}`).join(" ")}</coordinates></LineString></Placemark>`),
       `    </Folder>`,
