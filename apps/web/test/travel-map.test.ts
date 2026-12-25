@@ -1,6 +1,7 @@
+import { tripLegs, tripPlaces, tripPoints, tripStops } from "@cc/travel/stops";
 import { describe, expect, it } from "vitest";
 import type { TripItem } from "../src/api";
-import { dayColour, dayRoute, fanBox, fanOffsets, flightArc, framePoints, greatCircle, mapPoints, pinStacks, routeSummary, unwrap } from "../src/travel-map";
+import { dayColour, fanBox, fanOffsets, flightArc, framePoints, greatCircle, MIXED_COLOUR, pinParts, pinStacks, routeSegments, routeSummary, stopsText, unwrap } from "../src/travel-map";
 
 const item = (over: Partial<TripItem>): TripItem => ({
   id: over.title ?? "i",
@@ -52,7 +53,7 @@ describe("trip map", () => {
     expect(unwrap([[170, 0], [-170, 0]])).toEqual([[170, 0], [190, 0]]);
   });
 
-  it("puts points in itinerary order, and routes a day through them", () => {
+  it("puts points in the order they happen, and draws the way through them", () => {
     const items = [
       item({ title: "Lunch", startLocal: "2027-04-10T13:00", startsAt: "2027-04-10T12:00:00.000Z", placeLat: 38.71, placeLng: -9.14 }),
       item({
@@ -68,9 +69,9 @@ describe("trip map", () => {
       }),
       item({ title: "Somewhere", day: "2027-04-11" }),
     ];
-    const pts = mapPoints(items);
+    const pts = tripPoints(items);
     expect(pts.map((p) => `${p.item.title}:${p.end}:${p.time}`)).toEqual(["Flight:place:07:10", "Flight:to:10:40", "Lunch:place:13:00"]);
-    const route = dayRoute(pts);
+    const route = routeSegments(tripLegs(pts));
     expect(route.map((r) => r.flight)).toEqual([true, false]);
     expect(route.map((r) => r.routed)).toEqual([false, false]);
     // The flight is the flight item's own; the hop to lunch belongs to no item.
@@ -112,8 +113,8 @@ describe("trip map", () => {
   it("draws a drive or train along its route, and says how far and how long", () => {
     const route: [number, number][] = [[-9.1379, 38.714], [-9.2, 38.75], [-9.3854, 38.7993]];
     const drive = item({ title: "Drive", kind: "car", startLocal: "2027-04-12T09:00", startsAt: "2027-04-12T08:00:00.000Z", endLocal: "2027-04-12T09:30", placeLat: 38.714, placeLng: -9.1379, toLat: 38.7993, toLng: -9.3854, route, routeState: "found", routeKm: 27.8, routeMinutes: 26 });
-    const [seg] = dayRoute(mapPoints([drive]));
-    expect(seg).toEqual({ line: route, flight: false, routed: true, itemId: "Drive" });
+    const [seg] = routeSegments(tripLegs(tripPoints([drive])));
+    expect(seg).toEqual({ line: route, flight: false, routed: true, itemId: "Drive", day: "2027-04-12" });
     expect(routeSummary(drive)).toBe("28 km by road, about 26 min");
     expect(routeSummary({ ...drive, kind: "train", routeKm: 190.4, routeMinutes: 95 })).toBe("190 km by rail, about 1 h 35 min");
     expect(routeSummary({ ...drive, routeKm: 4.25, routeMinutes: 120 })).toBe("4.3 km by road, about 2 h");
@@ -136,5 +137,33 @@ describe("trip map", () => {
     }
     // The bubble: a slot round the row.
     expect(fanBox(fanOffsets(2))).toEqual({ width: 64 + 38, height: 38, centre: [-32, 0] });
+    // Wider pins: further apart, in a wider bubble.
+    expect(fanBox(fanOffsets(1, -1, 5, 60), 19, 33)).toEqual({ width: 60 + 66, height: 38, centre: [-30, 0] });
+  });
+
+  it("writes a pin's stop numbers, and a stack's as the stops it covers", () => {
+    const colour = (d: string) => `c${d}`;
+    const s = (n: number, day: string) => ({ n, days: [day] });
+    expect(pinParts([s(2, "1")], colour)).toEqual([{ text: "2", colour: "c1" }]);
+    // Come back to on another day: both numbers, each in its day's colour.
+    expect(pinParts([s(1, "1"), s(8, "4")], colour)).toEqual([{ text: "1", colour: "c1" }, { text: "8", colour: "c4" }]);
+    expect(pinParts([1, 3, 5, 7, 9].map((n) => s(n, "1")), colour).map((p) => p.text)).toEqual(["1", "3", "+3"]);
+    expect(pinParts([s(2, "1"), s(3, "1"), s(4, "1")], colour, { stacked: true })).toEqual([{ text: "2–4", colour: "c1" }]);
+    expect(pinParts([s(2, "1"), s(3, "2"), s(7, "4")], colour, { stacked: true })).toEqual([{ text: "2–3·7", colour: MIXED_COLOUR }]);
+    expect(pinParts([], colour)).toEqual([]);
+    expect(stopsText([2])).toBe("Stop 2");
+    expect(stopsText([1, 8])).toBe("Stops 1 and 8");
+    expect(stopsText([5, 6, 7, 8])).toBe("Stops 5–8");
+  });
+
+  it("draws an overnight ferry, and no straight line back from a hire car's return", () => {
+    const items = [
+      item({ title: "Ferry", kind: "ferry", startLocal: "2027-03-01T21:00", startsAt: "2027-03-01T21:00:00.000Z", endLocal: "2027-03-02T08:00", endsAt: "2027-03-02T07:00:00.000Z", placeLat: 53.74, placeLng: -0.28, toLat: 51.96, toLng: 4.12 }),
+      item({ title: "Hire car", kind: "car", startLocal: "2027-03-02T09:00", startsAt: "2027-03-02T08:00:00.000Z", endLocal: "2027-03-05T09:00", endsAt: "2027-03-05T08:00:00.000Z", placeLat: 51.92, placeLng: 4.48, toLat: 52.37, toLng: 4.9 }),
+      item({ title: "Delft", startLocal: "2027-03-03T10:00", startsAt: "2027-03-03T09:00:00.000Z", placeLat: 52.01, placeLng: 4.36 }),
+    ];
+    const points = tripPoints(items);
+    expect(tripPlaces(points, tripStops(points)).map((p) => p.stops.map((x) => x.n))).toEqual([[1], [2], [3], [4], [5]]);
+    expect(routeSegments(tripLegs(points)).map((x) => [x.itemId, x.day])).toEqual([["Ferry", "2027-03-01"], [null, "2027-03-02"], [null, "2027-03-03"], [null, "2027-03-05"]]);
   });
 });

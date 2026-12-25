@@ -99,8 +99,9 @@ confirmations and tickets.
 
 ## 3. Maps of the itinerary
 
-A **Map** tab on each trip: every item with a place as a pin, coloured by day, with the day's
-route drawn between them. Flights are drawn as great-circle arcs, trains and drives as lines.
+A **Map** tab on each trip: every place as a pin, numbered by stop through the whole trip
+(`packages/travel/src/stops.ts`) and coloured by day, home as a house, with the route drawn
+between them. Flights are drawn as great-circle arcs, trains and drives as lines.
 Pick a day to see only that day; tap a pin to open the item. The trip list shows a small static
 map for each trip.
 

@@ -1,4 +1,5 @@
 import { addDays, isDate, zonedToUtc } from "@cc/pa";
+import { itemStops, startKey, stopText, type TravelHome, tripPoints, tripStops } from "./stops";
 
 export const TRIP_STATUSES = ["idea", "planning", "booked", "travelling", "done"] as const;
 export type TripStatus = (typeof TRIP_STATUSES)[number];
@@ -212,15 +213,12 @@ export interface ItineraryDay {
   staying: TripItem | null;
 }
 
-/** Sort key: the instant when there is one, else the day at midnight UTC, then the title. */
-const sortKey = (i: TripItem) => i.startsAt ?? (i.day ? `${i.day}T00:00:00.000Z` : "9999");
-
 /**
  * The itinerary by day: every day of the trip (and any item's day outside it), what starts
  * on it, and where we're staying that night. Items with no date are `undated`.
  */
 export function itineraryDays(trip: Pick<Trip, "startDate" | "endDate">, items: TripItem[]): { days: ItineraryDay[]; undated: TripItem[] } {
-  const sorted = [...items].sort((a, b) => sortKey(a).localeCompare(sortKey(b)) || a.title.localeCompare(b.title));
+  const sorted = [...items].sort((a, b) => startKey(a).localeCompare(startKey(b)) || a.title.localeCompare(b.title));
   const dated = sorted.filter((i) => itemDay(i));
   const undated = sorted.filter((i) => !itemDay(i));
   const daySet = new Set<string>(dated.map((i) => itemDay(i)!));
@@ -238,12 +236,13 @@ export function itineraryDays(trip: Pick<Trip, "startDate" | "endDate">, items: 
 
 const time = (local: string | null) => (local ? local.slice(11, 16) : "");
 
-/** One line for an agent: time, kind, title, places, booking and status. */
-export function itemLine(i: TripItem): string {
+/** One line for an agent: time, kind, title, places, its stop numbers on the map, booking and status. */
+export function itemLine(i: TripItem, stop: string | null = null): string {
   const t = i.startLocal ? `${time(i.startLocal)}${i.endLocal ? `–${i.endLocal.slice(0, 10) === i.startLocal.slice(0, 10) ? time(i.endLocal) : `${i.endLocal.slice(0, 10)} ${time(i.endLocal)}`}` : ""} ` : "";
   const where = i.place ? (i.toPlace ? ` ${i.place} → ${i.toPlace}` : ` at ${i.place}`) : i.toPlace ? ` to ${i.toPlace}` : "";
   const zone = i.startTz && i.endTz && i.startTz !== i.endTz ? ` (${i.startTz} → ${i.endTz})` : i.startTz ? ` (${i.startTz})` : "";
   const extra = [
+    stop ? `stop ${stop}` : null,
     i.provider,
     i.bookingRef ? `ref ${i.bookingRef}` : null,
     i.cost != null ? `${i.cost.toFixed(2)} ${i.currency ?? ""}`.trim() : null,
@@ -252,16 +251,18 @@ export function itemLine(i: TripItem): string {
   return `- ${t}[${i.kind}] ${i.title}${where}${zone}${extra.length ? ` · ${extra.join(" · ")}` : ""} (id ${i.id})`;
 }
 
-/** The trip and its itinerary as text, for agents. */
-export function itineraryText(trip: Trip, items: TripItem[]): string {
+/** The trip and its itinerary as text, for agents, with the stop numbers Dave sees on the map and the itinerary. */
+export function itineraryText(trip: Trip, items: TripItem[], home: TravelHome | null = null): string {
+  const stops = itemStops(tripStops(tripPoints(items, home)));
+  const line = (i: TripItem) => itemLine(i, stopText(stops.get(i.id)));
   const { days, undated } = itineraryDays(trip, items);
   const out: string[] = [];
   for (const d of days) {
     out.push(`${d.day}:`);
     if (d.staying) out.push(`- staying at ${d.staying.title}${d.staying.place ? `, ${d.staying.place}` : ""}`);
-    out.push(...(d.items.length ? d.items.map(itemLine) : d.staying ? [] : ["- nothing planned"]));
+    out.push(...(d.items.length ? d.items.map(line) : d.staying ? [] : ["- nothing planned"]));
   }
-  if (undated.length) out.push("No date yet:", ...undated.map(itemLine));
+  if (undated.length) out.push("No date yet:", ...undated.map(line));
   return out.join("\n") || "Nothing on the itinerary yet.";
 }
 

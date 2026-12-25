@@ -107,16 +107,81 @@ const LOCATIONS = [
   { which: "trips" as const, title: "Trip folders", help: "Each trip gets its own folder in here, for bookings, tickets and boarding passes.", path: "Travel/Trips" },
 ];
 
-/** Settings → Travel: where documents and trip folders go on Google Drive. */
+/** Home's address: a house on every trip's map, and what "Home" means as a place on an itinerary. */
+function HomeCard({ api }: { api: Api }) {
+  const [saved, setSaved] = useState<string | null>(null);
+  const [place, setPlace] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState<string | null>(null);
+  const [done, setDone] = useState<string | null>(null);
+  useEffect(() => {
+    api
+      .travelHome()
+      .then(({ home }) => {
+        setSaved(home?.place ?? null);
+        setPlace(home?.place ?? "");
+      })
+      .catch((e: Error) => setErr(e.message));
+  }, [api]);
+  const act = async (fn: () => Promise<string | null>, said: string) => {
+    setBusy(true);
+    setErr(null);
+    setDone(null);
+    try {
+      const now = await fn();
+      setSaved(now);
+      setPlace(now ?? "");
+      setDone(said);
+    } catch (e) {
+      setErr((e as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <section className="card travel-location" data-help-pane="travel.settings">
+      <h3>Home address</h3>
+      <p className="muted small">Shown as a house on every trip's map. On an itinerary, you can type Home as the place.</p>
+      <div className="travel-form">
+        <form
+          className="row wrap travel-add"
+          onSubmit={(e) => {
+            e.preventDefault();
+            void act(async () => (await api.setTravelHome(place.trim())).home.place, "Saved: home is on the map.");
+          }}
+        >
+          <input className="grow" value={place} onChange={(e) => setPlace(e.target.value)} aria-label="Home address" placeholder="1 High Street, Leeds, LS1 1AA" autoComplete="street-address" maxLength={300} />
+          <button type="submit" className="primary" disabled={busy || !place.trim() || place.trim() === saved}>
+            {busy ? "Finding it…" : "Save"}
+          </button>
+        </form>
+        {saved && (
+          <a className="small danger-link" onClick={() => void act(async () => (await api.clearTravelHome(), null), "Home address cleared.")}>
+            Clear
+          </a>
+        )}
+        {done && (
+          <p className="row small travel-saved" role="status">
+            <Icon name="check" size={16} /> {done}
+          </p>
+        )}
+        {err && <p className="error">{err}</p>}
+      </div>
+    </section>
+  );
+}
+
+/** Settings → Travel: where home is, and where documents and trip folders go on Google Drive. */
 export function TravelSettings({ api, feed, embedded = false }: { api: Api; feed: LiveFeed; embedded?: boolean }) {
   const { data, error, reload } = useLoad(() => api.travelSettings(), feed, (m) => m.type === "integrations.updated", []);
   return (
     <section className="travel-page travel-settings">
       {embedded ? (
-        <p className="muted small">Where travel documents and trip files are kept on Google Drive.</p>
+        <p className="muted small">Where home is, and where travel documents and trip files are kept on Google Drive.</p>
       ) : (
-        <PageHead title="Travel settings" sub="Where travel documents and trip files are kept on Google Drive." />
+        <PageHead title="Travel settings" sub="Where home is, and where travel documents and trip files are kept on Google Drive." />
       )}
+      <HomeCard api={api} />
       {error && <ErrorBanner>{error}</ErrorBanner>}
       {!data && !error && <Skeleton rows={2} />}
       {data && !data.accounts.length && (

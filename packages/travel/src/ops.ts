@@ -2,6 +2,7 @@ import { addTodos, localDate, type PgPaStore, type TodoItem } from "@cc/pa";
 import type { TravelLocator } from "./geo";
 import { type CreatedBy, expandTasksTemplate, type PackingItem, type Trip, tripJobsSection } from "./model";
 import type { ItemVerdict, ReviewInput, TripReview } from "./review";
+import { homeAddress, type TravelHome } from "./stops";
 import { type PgTravelStore, TravelInputError, type TripInput } from "./store";
 
 /** Trips' jobs live on Dave's personal to-do list. */
@@ -32,6 +33,25 @@ export class TravelOps {
   /** Starts looking up the trip's new places (doesn't wait for it). */
   locate(tripId: string): void {
     void this.locator?.locate(tripId);
+  }
+
+  /** Sets where home is, found on the map: trips show it as a house, and "Home" works as a place. */
+  async setHome(text: string): Promise<TravelHome> {
+    const place = homeAddress(text) || text.trim();
+    if (homeAddress(place) === "") throw new TravelInputError("give home's address, or its coordinates");
+    const hit = await this.locator?.find(place).catch((err: Error) => {
+      throw new TravelInputError(`couldn't look the address up just now (${err.message}): try again, or give coordinates like 38.7139, -9.1394`);
+    });
+    if (!hit && this.locator?.finds) throw new TravelInputError(`couldn't find "${place}" on the map: try the street, town and postcode, or coordinates like 38.7139, -9.1394`);
+    const home = { place, lat: hit?.lat ?? null, lng: hit?.lng ?? null };
+    await this.store.saveHome(home);
+    void this.locator?.locate();
+    return home;
+  }
+
+  async clearHome(): Promise<void> {
+    await this.store.saveHome(null);
+    void this.locator?.locate();
   }
 
   /** Called after a trip's review is saved (its brain note is written from it). */

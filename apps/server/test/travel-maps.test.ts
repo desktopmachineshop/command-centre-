@@ -82,8 +82,22 @@ describe.skipIf(!DB_URL)("travel maps (server)", () => {
     expect(res.headers.get("content-type")).toBe("application/gpx+xml");
     expect(res.headers.get("content-disposition")).toBe('attachment; filename="Lisbon-co.gpx"');
     const body = await res.text();
-    expect(body).toContain("<name>TP1331 (arrive)</name>");
-    expect(body).toContain('<wpt lat="38.700000" lon="-9.100000"><name>Lost</name>');
+    expect(body).toContain("TP1331 (arrive)</desc>");
+    expect(body).toContain('<wpt lat="38.700000" lon="-9.100000"><name>4 Nowhere</name><desc>2030-04-11 · Lost</desc>');
+  });
+
+  it("keeps home's address, for the trips and their maps", async () => {
+    expect((await ctx.api("/api/travel/home")).body).toEqual({ home: null });
+    expect((await ctx.api("/api/travel/home", { method: "PUT", json: { place: "Nowhere at all" } })).status).toBe(400);
+    const home = { place: "Bristol Airport", lat: 51.3827, lng: -2.7191 };
+    expect((await ctx.api("/api/travel/home", { method: "PUT", json: { place: "Bristol Airport" } })).body).toEqual({ home });
+    const [trip] = (await ctx.api("/api/travel/trips")).body;
+    expect(trip.home).toEqual(home);
+    expect((await ctx.api(`/api/travel/trips/${trip.id}`)).body.home).toEqual(home);
+    const body = await (await ctx.server.app.request(`/api/travel/trips/${trip.id}/export/gpx`, { headers: { authorization: `Bearer ${ADMIN}` } })).text();
+    expect(body).toContain("<name>1 Home</name>");
+    await ctx.api("/api/travel/home", { method: "DELETE" });
+    expect((await ctx.api("/api/travel/home")).body).toEqual({ home: null });
   });
 
   it("routes a drive along the roads, and says when a train has no rail route", async () => {

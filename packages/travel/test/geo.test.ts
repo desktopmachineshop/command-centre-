@@ -2,7 +2,7 @@ import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import type pg from "pg";
 import { afterAll, beforeEach, describe, expect, it } from "vitest";
-import { createTravelMcpServer, distanceKm, EIRCODE_AREAS, eircodeOf, Geocoder, geoQuery, mapPoints, parseCoordinates, placeQueries, type PgTravelStore, TravelLocator, tripGpx, tripKml } from "../src";
+import { createTravelMcpServer, distanceKm, EIRCODE_AREAS, eircodeOf, Geocoder, geoQuery, itineraryText, parseCoordinates, placeQueries, type PgTravelStore, TravelLocator, tripGpx, tripKml, tripPoints } from "../src";
 import { DB_URL, freshOps } from "./db";
 
 describe("place text", () => {
@@ -194,7 +194,7 @@ describe.skipIf(!DB_URL)("finding places", () => {
     expect((await store.getItem(hotel!.id))!.placeGeo).toBe("missing");
 
     const all = await store.listItems(trip.id);
-    expect(mapPoints(all).map((p) => `${p.day} ${p.end} ${p.title}`)).toEqual([
+    expect(tripPoints(all).map((p) => `${p.day} ${p.end} ${p.item.title}`)).toEqual([
       "2027-04-10 place TP1331",
       "2027-04-10 to TP1331",
       // Untimed items on a day keep the itinerary's order (by title).
@@ -202,11 +202,53 @@ describe.skipIf(!DB_URL)("finding places", () => {
       "2027-04-11 place Tram 28 ride",
     ]);
     const gpx = tripGpx(trip, all);
-    expect(gpx).toContain('<wpt lat="51.382700" lon="-2.719100"><name>TP1331</name>');
-    expect(gpx).toContain("<name>TP1331 (arrive)</name>");
+    // One waypoint a place, with its stop number and what happens there.
+    expect(gpx).toContain('<wpt lat="51.382700" lon="-2.719100"><name>1 Bristol Airport</name><desc>2027-04-10 · 07:10 · TP1331</desc></wpt>');
+    expect(gpx).toContain("<name>2 Lisbon Airport</name><desc>2027-04-10 · 10:40 · TP1331 (arrive)</desc>");
+    expect(gpx.match(/<name>\d+ [^<]+<\/name><\/rtept>/g)).toHaveLength(4);
     const kml = tripKml(trip, all);
     expect(kml).toContain("<Folder><name>2027-04-11</name>");
+    expect(kml).toContain("<Placemark><name>4 Martim Moniz</name><description>Tram 28 ride</description>");
     expect(kml).toContain("<coordinates>-9.130000,38.700000 -9.136000,38.716000</coordinates>");
+  });
+
+  it("knows home from Settings: Home as a place, and its address found once", async () => {
+    const osm = nominatim({ "1 high street, leeds": [53.8, -1.54], "2 low road, york": [53.96, -1.08] });
+    ops.locator = new TravelLocator(store, new Geocoder(store, { fetch: osm.fetch, minIntervalMs: 0 }));
+    const trip = await store.createTrip({ title: "Scotland", destination: "Scotland", startDate: "2027-04-10" }, "dave");
+    const [out, back, other] = await store.addItems(
+      trip.id,
+      [
+        { kind: "car", title: "Out", start: "2027-04-10T07:00", place: "Home", toPlace: "38.7, -9.1" },
+        { kind: "car", title: "Back", start: "2027-04-12T07:00", place: "38.7, -9.1", toPlace: "Home, 1 High Street, Leeds" },
+        { kind: "activity", title: "Other", start: "2027-04-11", place: "Home, 2 Low Road, York" },
+      ],
+      "dave",
+    );
+    await ops.locator.locate(trip.id);
+    const now = async () => Object.fromEntries((await store.listItems(trip.id)).map((i) => [i.id, i]));
+    // Not set yet: "Home" alone can't be found (and isn't searched for as a word); an address after it can.
+    expect((await now())[out!.id]).toMatchObject({ placeGeo: "missing" });
+    expect((await now())[back!.id]).toMatchObject({ toGeo: "found", toLat: 53.8 });
+    expect(osm.calls.map((c) => c.q).sort()).toEqual(["1 high street, leeds", "2 low road, york"]);
+
+    await expect(ops.setHome("Nowhere Lane")).rejects.toThrow(/couldn't find "Nowhere Lane"/);
+    expect(await store.home()).toBeNull();
+    expect(await ops.setHome("1 High Street, Leeds")).toEqual({ place: "1 High Street, Leeds", lat: 53.8, lng: -1.54 });
+    await ops.locator.locate();
+    expect(await store.home()).toEqual({ place: "1 High Street, Leeds", lat: 53.8, lng: -1.54 });
+    expect((await now())[out!.id]).toMatchObject({ placeGeo: "found", placeLat: 53.8 });
+    expect((await now())[other!.id]).toMatchObject({ placeGeo: "found", placeLat: 53.96 });
+    const gpx = tripGpx(trip, await store.listItems(trip.id), await store.home());
+    expect(gpx).toContain('<wpt lat="53.800000" lon="-1.540000"><name>1·5 Home</name>');
+
+    // The chat's agent sees the same numbers.
+    expect(itineraryText(trip, await store.listItems(trip.id), await store.home())).toMatch(/Back 38\.7, -9\.1 → Home, 1 High Street, Leeds .*stop 4 → 5/);
+
+    await ops.clearHome();
+    await ops.locator.locate();
+    expect(await store.home()).toBeNull();
+    expect((await now())[out!.id]).toMatchObject({ placeGeo: "missing" });
   });
 
   it("shows agents the map and looks places up for them", async () => {
@@ -234,6 +276,8 @@ describe.skipIf(!DB_URL)("finding places", () => {
     const map = await call("trip_map", { tripId: trip.id });
     expect(map).toContain("- 10:00 Belem: Belem Tower, Lisbon [38.69160, -9.21600]");
     expect(map).toMatch(/- 12:00 Pasteis: Pasteis de Belem \[38.69750, -9.20320\] \(1.3 km from the last, straight line\)/);
+    expect(map).toMatch(/Belem Tower, Lisbon \[38.69160, -9.21600\] · stop 1$/m);
+    expect(await call("get_trip", { id: trip.id })).toMatch(/Pasteis at Pasteis de Belem \(Europe\/Lisbon\) · stop 2/);
     expect(map).toContain('Not found on the map (give a fuller address, or coordinates): Mystery: "Nowhere at all"');
   });
 });

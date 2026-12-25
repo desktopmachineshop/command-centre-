@@ -4,10 +4,11 @@ import { z } from "zod";
 import { runTravelAction, TRAVEL_ACTIONS, type TravelActionType } from "./actions";
 import { DOCUMENT_LABELS, documentChecks, type TravelDocuments } from "./documents";
 import type { TripFolders } from "./folders";
-import { distanceKm, type Geocoder, mapPoints } from "./geo";
+import type { Geocoder } from "./geo";
 import { itineraryText, type PackingItem, tripLine, tripNights } from "./model";
 import type { TravelOps } from "./ops";
 import { lessonsText, reviewText } from "./review";
+import { distanceKm, tripPoints, tripStops } from "./stops";
 import { TravelInputError } from "./store";
 
 /** Who is calling, and whether their writes may happen directly (as for the pa server). */
@@ -94,13 +95,13 @@ export function createTravelMcpServer(deps: TravelMcpDeps): McpServer {
   server.registerTool(
     "get_trip",
     {
-      description: "One trip: details, the itinerary day by day (times are local where each thing happens), jobs before leaving and packing progress.",
+      description: "One trip: details, the itinerary day by day (times are local where each thing happens; 'stop 3' and 'stop 3 → 4' are the numbers Dave sees on the map and the itinerary, which shift when stops are added or moved), jobs before leaving and packing progress.",
       inputSchema: { id: z.string() },
     },
     async ({ id }) => {
       const trip = await store.getTrip(id);
       if (!trip) return fail("No trip with that id (list_trips).");
-      const [items, packing, jobs, reviews] = await Promise.all([store.listItems(id), store.listPacking(id), ops.jobs(trip), store.listReviews()]);
+      const [items, packing, jobs, reviews, home] = await Promise.all([store.listItems(id), store.listPacking(id), ops.jobs(trip), store.listReviews(), store.home()]);
       const review = reviews.find((r) => r.trip.id === id)?.review;
       const nights = tripNights(trip);
       const out = [
@@ -111,9 +112,10 @@ export function createTravelMcpServer(deps: TravelMcpDeps): McpServer {
         trip.travellers.length ? `Travellers: ${trip.travellers.join(", ")}` : null,
         trip.tags.length ? `Tags: ${trip.tags.join(", ")}` : null,
         trip.notes ? `Notes: ${trip.notes}` : null,
+        home ? `Dave's home: ${home.place} (give it as the place "Home")` : null,
         "",
         "## Itinerary",
-        itineraryText(trip, items),
+        itineraryText(trip, items, home),
         "",
         "## Jobs before leaving",
         jobs.length ? jobs.map((j) => `- ${j.done ? "[x]" : "[ ]"} ${j.text}${j.dueDate ? ` (due ${formatUkDate(j.dueDate)})` : ""} (id ${j.id})`).join("\n") : "None yet.",
@@ -195,15 +197,15 @@ export function createTravelMcpServer(deps: TravelMcpDeps): McpServer {
     "trip_map",
     {
       description:
-        "Where a trip's itinerary is on the map: located places by day in order, with straight-line distances between them, and the places not found yet (fix those by giving coordinates with update_trip_item).",
+        "Where a trip's itinerary is on the map: located places by day in order, with their stop numbers (one for each place it goes to, through the whole trip), straight-line distances between them, and the places not found yet (fix those by giving coordinates with update_trip_item).",
       inputSchema: { tripId: z.string() },
     },
     async ({ tripId }) => {
       const trip = await store.getTrip(tripId);
       if (!trip) return fail("No trip with that id (list_trips).");
-      const items = await store.listItems(tripId);
-      const pts = mapPoints(items);
-      const byId = new Map(items.map((i) => [i.id, i]));
+      const [items, home] = await Promise.all([store.listItems(tripId), store.home()]);
+      const pts = tripPoints(items, home);
+      const stopOf = new Map(tripStops(pts).flatMap((s) => s.points.map((p) => [p, s.n] as const)));
       const out: string[] = [];
       let day: string | null | undefined;
       let prev: (typeof pts)[number] | null = null;
@@ -213,14 +215,14 @@ export function createTravelMcpServer(deps: TravelMcpDeps): McpServer {
           prev = null;
           out.push(`${day ?? "No date"}:`);
         }
-        const it = byId.get(p.itemId);
-        const routed = p.end === "to" && it?.routeState === "found" && it.routeKm != null;
+        const it = p.item;
+        const routed = p.end === "to" && it.routeState === "found" && it.routeKm != null;
         const km = routed
-          ? ` (by ${it!.kind === "train" ? "rail" : "road"}: ${it!.routeKm!.toFixed(0)} km${it!.routeMinutes != null ? `, about ${it!.routeMinutes} min` : ""})`
+          ? ` (by ${it.kind === "train" ? "rail" : "road"}: ${it.routeKm!.toFixed(0)} km${it.routeMinutes != null ? `, about ${it.routeMinutes} min` : ""})`
           : prev
             ? ` (${distanceKm(prev, p).toFixed(1)} km from the last, straight line)`
             : "";
-        out.push(`- ${p.time ? `${p.time} ` : ""}${p.end === "to" ? "arrive " : ""}${p.title}: ${p.label} [${p.lat.toFixed(5)}, ${p.lng.toFixed(5)}]${km}`);
+        out.push(`- ${p.time ? `${p.time} ` : ""}${p.end === "to" ? "arrive " : ""}${it.title}: ${p.home ? "home, " : ""}${p.label} [${p.lat.toFixed(5)}, ${p.lng.toFixed(5)}]${km}${stopOf.has(p) ? ` · stop ${stopOf.get(p)}` : ""}`);
         prev = p;
       }
       const waiting = items.filter((i) => (i.place && !i.placeGeo) || (i.toPlace && !i.toGeo));

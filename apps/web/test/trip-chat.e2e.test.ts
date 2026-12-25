@@ -42,7 +42,7 @@ describe.skipIf(!existsSync(CHROMIUM))("Trip chat (Playwright)", () => {
   });
 
   /** The trip page with the server mocked; `state` is changed by the test as the "server" moves on. */
-  async function open(page: Page, state: { chatTaskId: string | null; items: ReturnType<typeof item>[]; posted: string[]; answered: boolean; list?: boolean; maps?: boolean }) {
+  async function open(page: Page, state: { chatTaskId: string | null; items: ReturnType<typeof item>[]; posted: string[]; answered: boolean; list?: boolean; maps?: boolean; home?: { place: string; lat: number; lng: number } }) {
     await page.addInitScript(() => {
       // A live feed the test can push messages into (window.__push).
       (window as unknown as { WebSocket: unknown }).WebSocket = class {
@@ -83,7 +83,7 @@ describe.skipIf(!existsSync(CHROMIUM))("Trip chat (Playwright)", () => {
       }
       if (path === `/travel/trips/${TRIP}`) {
         const days = ["2027-12-03", "2027-12-04", "2027-12-05"].map((day) => ({ day, items: state.items.filter((i) => i.day === day), staying: null }));
-        return json({ trip, nights: 2, items: state.items, itinerary: { days, undated: [] }, packing: [], jobs: [], maps: { on: !!state.maps, locating: 0 }, chatTaskId: state.chatTaskId });
+        return json({ trip, nights: 2, items: state.items, itinerary: { days, undated: [] }, packing: [], jobs: [], maps: { on: !!state.maps, locating: 0 }, home: state.home ?? null, chatTaskId: state.chatTaskId });
       }
       if (path === `/travel/trips/${TRIP}/chat` && route.request().method() === "POST") {
         state.posted.push((route.request().postDataJSON() as { text: string }).text);
@@ -111,31 +111,116 @@ describe.skipIf(!existsSync(CHROMIUM))("Trip chat (Playwright)", () => {
     await page.locator(state.list ? ".trip-card" : ".trip-chat").first().waitFor({ timeout: 20_000 });
   }
 
-  it("fans out pins stacked on one spot when hovered, so each can be chosen", async () => {
+  it("shows places too close to tell apart as one pin with their stops, fanned out when hovered", async () => {
     const page = await browser.newPage({ viewport: { width: 1200, height: 900 } });
-    const at = (id: string, title: string, day: string) => ({ ...item(id, title, day), place: "Trinity College", placeLat: 53.3438, placeLng: -6.2546, placeGeo: "found" as const });
-    const state = { chatTaskId: null, items: [at("a", "Walking tour", "2027-12-03"), at("b", "Book of Kells", "2027-12-04"), at("c", "Long Room", "2027-12-05"), { ...item("d", "Guinness Storehouse", "2027-12-04"), place: "x", placeLat: 53.3419, placeLng: -6.2867, placeGeo: "found" as const }], posted: [] as string[], answered: false };
+    const at = (id: string, title: string, day: string, lat: number, lng: number) => ({ ...item(id, title, day), place: title, placeLat: lat, placeLng: lng, placeGeo: "found" as const });
+    const state = {
+      chatTaskId: null,
+      items: [at("a", "Walking tour", "2027-12-03", 53.3438, -6.2546), at("b", "Book of Kells", "2027-12-04", 53.344, -6.257), at("d", "Howth Head", "2027-12-04", 53.3736, -6.0657), at("c", "Long Room", "2027-12-05", 53.3447, -6.2555)],
+      posted: [] as string[],
+      answered: false,
+    };
     await open(page, state as never);
     await page.getByRole("tab", { name: "Map" }).click();
-    const top = page.locator("button.map-pin[data-stack]");
+    const top = page.locator("button.map-pin.is-stack");
     await top.waitFor({ timeout: 30_000 });
-    // Once the map has zoomed to the trip, only the three at Trinity College are a stack.
-    await expect.poll(() => top.getAttribute("data-stack"), { timeout: 10_000 }).toBe("3");
-    const where = async () => Promise.all([0, 1, 2].map(async (n) => (await page.getByRole("button", { name: ["Walking tour", "Book of Kells", "Long Room"][n]! }).boundingBox())!));
-    const before = await where();
-    expect(Math.hypot(before[0]!.x - before[1]!.x, before[0]!.y - before[1]!.y)).toBeLessThan(10);
+    // Once the map has zoomed to the trip, only the three at Trinity College are together.
+    await expect.poll(() => top.textContent(), { timeout: 10_000 }).toBe("1–2·4");
+    expect(await page.locator("button.map-pin:visible").count()).toBe(2);
+    const names = ["Walking tour", "Book of Kells", "Long Room"];
+    const where = async () => Promise.all(names.map(async (n, i) => (await page.locator(`button.map-pin[aria-label="Stop ${[1, 2, 4][i]}: ${n}"]`).boundingBox())!));
+    const before = (await top.boundingBox())!;
     await top.hover();
     await page.waitForTimeout(200);
     const after = await where();
     for (let a = 0; a < 3; a++) for (let b = a + 1; b < 3; b++) expect(Math.hypot(after[a]!.x - after[b]!.x, after[a]!.y - after[b]!.y)).toBeGreaterThan(24);
-    // The one on top (the last) stays under the pointer; the others ring it, on a disc.
-    expect(Math.hypot(after[2]!.x - before[2]!.x, after[2]!.y - before[2]!.y)).toBeLessThan(2);
+    // The one that stood for them stays under the pointer, with its own number again; the others line up beside it.
+    const middle = (x: { x: number; width: number }) => x.x + x.width / 2;
+    expect(Math.abs(middle(after[2]!) - middle(before))).toBeLessThan(2);
     await page.locator(".map-fan-disc").waitFor();
-    expect(await page.locator("button.map-pin[data-stack]").count()).toBe(0);
+    expect(await page.locator("button.map-pin.is-stack").count()).toBe(0);
     if (SHOTS) await page.screenshot({ path: `${SHOTS}/map-fanned.png` });
-    // Pick one from the ring: its details open.
-    await page.getByRole("button", { name: "Book of Kells" }).click();
-    await page.locator(".maplibregl-popup").getByText("Book of Kells").waitFor({ timeout: 5000 });
+    // Pick one from the row: its details open.
+    await page.getByRole("button", { name: "Stop 2: Book of Kells" }).click();
+    await page.locator(".maplibregl-popup").getByText("Stop 2").waitFor({ timeout: 5000 });
+    await page.close();
+  }, 60_000);
+
+  it("numbers each place once through the whole trip, on the map and the itinerary, with home as a house", async () => {
+    const page = await browser.newPage({ viewport: { width: 1400, height: 1000 } });
+    type At = [string, number, number];
+    const HOME: At = ["1 High Street, Leeds", 53.8, -1.55];
+    const SERVICES: At = ["Lancaster Services", 53.9614, -2.7597];
+    const TOWN: At = ["Cumnock", 55.4541, -4.2661];
+    const go = (id: string, title: string, day: string, time: string, from: At, to: At, until: string) => ({
+      ...item(id, title, day), kind: "car", day: null, startLocal: `${day}T${time}`, startsAt: `${day}T${time}:00.000Z`, endLocal: `${day}T${until}`, endsAt: `${day}T${until}:00.000Z`,
+      place: from[0], placeLat: from[1], placeLng: from[2], placeGeo: "found", toPlace: to[0], toLat: to[1], toLng: to[2], toGeo: "found",
+    });
+    const at = (id: string, title: string, day: string, time: string, where: At) => ({
+      ...item(id, title, day), day: null, startLocal: `${day}T${time}`, startsAt: `${day}T${time}:00.000Z`, place: where[0], placeLat: where[1], placeLng: where[2], placeGeo: "found",
+    });
+    const state = {
+      chatTaskId: null,
+      items: [
+        go("a", "Drive to the services", "2027-12-03", "07:00", HOME, SERVICES, "08:30"),
+        at("b", "Charge stop", "2027-12-03", "08:30", SERVICES),
+        go("c", "Drive to Cumnock", "2027-12-03", "09:00", SERVICES, TOWN, "12:00"),
+        at("d", "Day in Cumnock", "2027-12-04", "10:00", TOWN),
+        go("e", "Back to the services", "2027-12-05", "09:00", TOWN, SERVICES, "12:00"),
+        go("f", "Drive home", "2027-12-05", "12:30", SERVICES, HOME, "14:00"),
+      ],
+      posted: [] as string[],
+      answered: false,
+      maps: true,
+      home: { place: HOME[0], lat: HOME[1], lng: HOME[2] },
+    };
+    // The mock puts items on days by `day`; these are timed, so by their start.
+    for (const i of state.items) Object.assign(i, { day: i.startLocal.slice(0, 10) });
+    await open(page, state as never);
+    const map = page.locator(".itinerary-map");
+    await map.locator("button.map-pin").first().waitFor({ timeout: 30_000 });
+    // Six entries, ten ends: three places.
+    await expect.poll(() => map.locator("button.map-pin:visible").count(), { timeout: 10_000 }).toBe(3);
+    const house = map.getByRole("button", { name: "Stops 1 and 5: Home" });
+    expect(await house.locator("svg").count()).toBe(1);
+    expect(await house.locator(".pin-stops span").allTextContents()).toEqual(["1", "5"]);
+    expect(await map.getByRole("button", { name: "Stops 2 and 4: Lancaster Services" }).locator("svg").count()).toBe(0);
+    expect(await map.getByRole("button", { name: "Stop 3: Cumnock" }).textContent()).toBe("3");
+
+    // The itinerary has the same numbers.
+    const chips = await page.locator(".trip-item .stop-chips").evaluateAll((els) => els.map((e) => e.getAttribute("aria-label")));
+    expect(chips).toEqual(["stop 1 (home) to stop 2", "stop 2", "stop 2 to stop 3", "stop 3", "stop 3 to stop 4", "stop 4 to stop 5 (home)"]);
+    expect(await page.locator(".trip-day h3").allInnerTexts()).toEqual([expect.stringContaining("Stops 1–3"), expect.stringContaining("Stop 3"), expect.stringContaining("Stops 3–5")]);
+    if (SHOTS) await page.screenshot({ path: `${SHOTS}/itinerary-stops.png` });
+
+    // Everything that happens at a place is in its details; choosing one picks it on the itinerary.
+    await map.getByRole("button", { name: "Stops 2 and 4: Lancaster Services" }).click();
+    const popup = page.locator(".map-popup");
+    expect(await popup.locator(".map-popup-stop").allTextContents()).toEqual([expect.stringMatching(/^Stop 2 · /), expect.stringMatching(/^Stop 4 · /)]);
+    expect(await popup.locator(".map-popup-item").count()).toBe(5);
+    if (SHOTS) await page.screenshot({ path: `${SHOTS}/map-popup.png` });
+    await popup.getByRole("button", { name: "Charge stop" }).click();
+    await expect.poll(() => page.locator(".trip-item.is-selected").getAttribute("data-item")).toBe("b");
+    // Zoomed right out, the pin that stands for the stack it's in stays lit.
+    for (let n = 0; n < 5; n++) {
+      await map.locator(".maplibregl-ctrl-zoom-out").click();
+      await page.waitForTimeout(450);
+    }
+    await expect.poll(() => map.locator("button.map-pin:visible").evaluateAll((els) => els.map((e) => `${e.getAttribute("aria-label")} ${e.className.match(/is-(selected|dim)/)?.[1]}`))).toEqual(["Stops 1–5: Home, Lancaster Services, Cumnock selected"]);
+    expect(await map.locator("button.map-pin:visible svg").count()).toBe(1);
+
+    // One day keeps the trip's numbers.
+    await page.getByRole("tab", { name: "Map" }).click();
+    await page.getByRole("button", { name: "Day 3" }).click();
+    const tab = page.locator(".trip-map-tab");
+    await tab.getByRole("button", { name: "Stop 5: Home" }).waitFor({ timeout: 30_000 });
+    await expect.poll(async () => (await tab.locator("button.map-pin:visible").evaluateAll((els) => els.map((e) => e.getAttribute("aria-label")))).sort()).toEqual(["Stop 3: Cumnock", "Stop 4: Lancaster Services", "Stop 5: Home"]);
+    if (SHOTS) await page.screenshot({ path: `${SHOTS}/map-day.png` });
+    // Details left open don't outlast the day they were for.
+    await tab.getByRole("button", { name: "Stop 3: Cumnock" }).click();
+    await page.locator(".map-popup").waitFor();
+    await page.getByRole("button", { name: "All days" }).click();
+    await expect.poll(() => page.locator(".map-popup").count()).toBe(0);
     await page.close();
   }, 60_000);
 
@@ -161,7 +246,7 @@ describe.skipIf(!existsSync(CHROMIUM))("Trip chat (Playwright)", () => {
     for (const c of [".maplibregl-ctrl-zoom-in", "button.map-fit", ".maplibregl-ctrl-fullscreen"]) await map.locator(c).waitFor();
 
     // Choose Howth Head: the others go grey, it is ringed, and the map moves to it.
-    const pinX = async (name: string) => (await map.getByRole("button", { name, exact: true }).boundingBox())!;
+    const pinX = async (name: string) => (await map.locator(`button.map-pin[aria-label$=": ${name}"]`).boundingBox())!;
     const before = await pinX("Trinity College");
     await page.locator(".trip-item", { hasText: "Howth Head" }).locator(".trip-item-body").click();
     await expect.poll(() => page.locator(".trip-item.is-selected").count()).toBe(1);
@@ -200,6 +285,7 @@ describe.skipIf(!existsSync(CHROMIUM))("Trip chat (Playwright)", () => {
     await page.route("**/api/**", async (route) => {
       const path = new URL(route.request().url()).pathname.replace(/^\/api/, "");
       const json = (data: unknown) => route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify(data) });
+      if (path === "/travel/home") return json({ home: null });
       if (path === "/travel/settings") return json({ documents: null, trips, accounts: [{ id: "g1", email: "me@example.com" }], picker: null });
       if (path === "/travel/settings/trips") {
         trips = { accountId: "g1", folderId: "F1", folderName: "Family trips", path: null, webViewLink: null, how: "linked" };

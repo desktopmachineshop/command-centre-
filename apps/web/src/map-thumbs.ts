@@ -1,6 +1,8 @@
 import type { Map as MapLibreMap } from "maplibre-gl";
 import type { TripItem } from "./api";
-import { dayColour, dayRoute, mapPoints } from "./travel-map";
+import { type TravelHome, tripLegs, tripPlaces, tripPoints } from "@cc/travel/stops";
+import { houseImage } from "./map-house";
+import { dayColour, routeSegments } from "./travel-map";
 
 type Lib = typeof import("maplibre-gl");
 
@@ -32,9 +34,9 @@ const HEIGHT = 180;
 const CACHE = "cc.tripThumb.";
 
 /** What a thumbnail shows, as a key: it is drawn again only when this changes. */
-function thumbKey(items: TripItem[], dark: boolean): string {
-  const geo = items.map((i) => [i.id, i.kind, i.placeLat, i.placeLng, i.toLat, i.toLng, i.startsAt, i.day, i.route?.length ?? 0]);
-  const s = JSON.stringify([dark, geo]);
+function thumbKey(items: TripItem[], home: TravelHome | null, dark: boolean): string {
+  const geo = items.map((i) => [i.id, i.kind, i.placeLat, i.placeLng, i.toLat, i.toLng, i.startsAt, i.endsAt, i.day, i.route?.length ?? 0]);
+  const s = JSON.stringify([dark, home?.lat, home?.lng, geo]);
   let h = 0;
   for (let n = 0; n < s.length; n++) h = (h * 31 + s.charCodeAt(n)) | 0;
   return `${s.length}:${h}`;
@@ -119,14 +121,14 @@ const settled = (map: MapLibreMap) =>
 
 /**
  * A small picture of the trip's map (a data URL), zoomed out to fit all of it: each day's route
- * in its colour, flights as dashed arcs, and its places as dots. Null when nothing is located.
+ * in its colour, flights as dashed arcs, its places as dots and home as a house. Null when nothing is located.
  * Kept per trip, and drawn again only when its places change.
  */
-export async function tripThumbnail(tripId: string, items: TripItem[], startDate: string | null = null): Promise<string | null> {
-  const points = mapPoints(items);
+export async function tripThumbnail(tripId: string, items: TripItem[], startDate: string | null = null, home: TravelHome | null = null): Promise<string | null> {
+  const points = tripPoints(items, home);
   if (!points.length) return null;
   const dark = isDark();
-  const key = `${startDate ?? ""}:${thumbKey(items, dark)}`;
+  const key = `${startDate ?? ""}:${thumbKey(items, home, dark)}`;
   const hit = cached(tripId, key);
   if (hit) return hit;
   const job = queue.then(async () => {
@@ -135,12 +137,8 @@ export async function tripThumbnail(tripId: string, items: TripItem[], startDate
     const days = [...new Set(points.map((p) => p.day).filter((d): d is string => !!d))].sort();
     const dayIndex = (d: string) => (startDate && d >= startDate ? Math.round((Date.parse(`${d}T12:00:00Z`) - Date.parse(`${startDate}T12:00:00Z`)) / 86_400_000) : days.indexOf(d));
     const colourOf = (d: string | null) => (d ? dayColour(dayIndex(d)) : "#6b7486");
-    const byDay = new Map<string | null, typeof points>();
-    for (const p of points) byDay.set(p.day, [...(byDay.get(p.day) ?? []), p]);
-    const lines = [...byDay.entries()].flatMap(([d, pts]) =>
-      dayRoute(pts).map((seg) => ({ type: "Feature" as const, properties: { colour: colourOf(d), flight: seg.flight }, geometry: { type: "LineString" as const, coordinates: seg.line } })),
-    );
-    const dots = points.map((p) => ({ type: "Feature" as const, properties: { colour: colourOf(p.day) }, geometry: { type: "Point" as const, coordinates: [p.lng, p.lat] } }));
+    const lines = routeSegments(tripLegs(points)).map((seg) => ({ type: "Feature" as const, properties: { colour: colourOf(seg.day), flight: seg.flight }, geometry: { type: "LineString" as const, coordinates: seg.line } }));
+    const dots = tripPlaces(points).map((p) => ({ type: "Feature" as const, properties: { colour: colourOf(p.stops[0]?.days[0] ?? null), home: p.home }, geometry: { type: "Point" as const, coordinates: [p.lng, p.lat] } }));
     const lineData = { type: "FeatureCollection" as const, features: lines };
     const dotData = { type: "FeatureCollection" as const, features: dots };
     const lineSource = map.getSource("thumb-lines") as import("maplibre-gl").GeoJSONSource | undefined;
@@ -152,7 +150,9 @@ export async function tripThumbnail(tripId: string, items: TripItem[], startDate
       map.addSource("thumb-dots", { type: "geojson", data: dotData });
       map.addLayer({ id: "thumb-routes", type: "line", source: "thumb-lines", filter: ["!", ["get", "flight"]], paint: { "line-color": ["get", "colour"], "line-width": 2.5, "line-opacity": 0.85 } });
       map.addLayer({ id: "thumb-flights", type: "line", source: "thumb-lines", filter: ["get", "flight"], paint: { "line-color": ["get", "colour"], "line-width": 2, "line-dasharray": [2, 1.5] } });
-      map.addLayer({ id: "thumb-dots", type: "circle", source: "thumb-dots", paint: { "circle-radius": 4, "circle-color": ["get", "colour"], "circle-stroke-width": 1.5, "circle-stroke-color": dark ? "#1b1f27" : "#ffffff" } });
+      map.addLayer({ id: "thumb-dots", type: "circle", source: "thumb-dots", filter: ["!", ["get", "home"]], paint: { "circle-radius": 4, "circle-color": ["get", "colour"], "circle-stroke-width": 1.5, "circle-stroke-color": dark ? "#1b1f27" : "#ffffff" } });
+      if (!map.hasImage("house")) map.addImage("house", houseImage(), { pixelRatio: 3 });
+      map.addLayer({ id: "thumb-home", type: "symbol", source: "thumb-dots", filter: ["get", "home"], layout: { "icon-image": "house", "icon-allow-overlap": true, "icon-ignore-placement": true } });
     }
     const b = new m.LngLatBounds();
     for (const f of lines) for (const c of f.geometry.coordinates) b.extend(c as [number, number]);

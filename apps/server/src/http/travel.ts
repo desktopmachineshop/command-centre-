@@ -93,10 +93,11 @@ export function travelApiRoutes({ ops, mapsOn = false, documents, folders, drive
   /** Each trip with its located places and routes (`mapItems`), for the thumbnail maps on the trips page. */
   app.get("/travel/trips", async (c) => {
     const trips = await store.listTrips({ includeDone: c.req.query("done") === "1" });
-    const items = await Promise.all(trips.map((t) => store.listItems(t.id)));
+    const [home, ...items] = await Promise.all([store.home(), ...trips.map((t) => store.listItems(t.id))]);
     return c.json(
       trips.map((t, n) => ({
         ...t,
+        home,
         mapItems: items[n]!
           .filter((i) => (i.placeLat != null && i.placeLng != null) || (i.toLat != null && i.toLng != null))
           .map((i) => ({ ...i, route: i.route ? thinLine(i.route, 80) : null })),
@@ -108,7 +109,7 @@ export function travelApiRoutes({ ops, mapsOn = false, documents, folders, drive
   app.get("/travel/trips/:id", async (c) => {
     const trip = await store.getTrip(c.req.param("id"));
     if (!trip) return c.json(notFound, 404);
-    const [items, packing, jobs] = await Promise.all([store.listItems(trip.id), store.listPacking(trip.id), ops.jobs(trip)]);
+    const [items, packing, jobs, home] = await Promise.all([store.listItems(trip.id), store.listPacking(trip.id), ops.jobs(trip), store.home()]);
     // Places not looked up yet (null) are on their way: the page checks back while there are some.
     const routes = ops.locator?.routes;
     const locating = items.filter((i) => (mapsOn && ((i.place && !i.placeGeo) || (i.toPlace && !i.toGeo))) || needsRoute(i, routes)).length;
@@ -122,6 +123,7 @@ export function travelApiRoutes({ ops, mapsOn = false, documents, folders, drive
       packing,
       jobs,
       maps: { on: mapsOn, locating },
+      home,
       // The task the trip's chat is on (POST /travel/trips/:id/chat), null before its first message.
       chatTaskId: await store.tripChat(trip.id),
       // The questionnaire after the trip, null until it's filled in.
@@ -171,13 +173,21 @@ export function travelApiRoutes({ ops, mapsOn = false, documents, folders, drive
   app.get("/travel/trips/:id/export/:format{gpx|kml}", async (c) => {
     const trip = await store.getTrip(c.req.param("id"));
     if (!trip) return c.json(notFound, 404);
-    const items = await store.listItems(trip.id);
+    const [items, home] = await Promise.all([store.listItems(trip.id), store.home()]);
     const gpx = c.req.param("format") === "gpx";
     const name = `${trip.title.replace(/[^\w\- ]+/g, "").trim().replace(/\s+/g, "-") || "trip"}.${gpx ? "gpx" : "kml"}`;
-    return c.body(gpx ? tripGpx(trip, items) : tripKml(trip, items), 200, {
+    return c.body(gpx ? tripGpx(trip, items, home) : tripKml(trip, items, home), 200, {
       "content-type": gpx ? "application/gpx+xml" : "application/vnd.google-earth.kml+xml",
       "content-disposition": `attachment; filename="${name}"`,
     });
+  });
+
+  // --- Home: a house on every trip's map, and "Home" as a place ---
+  app.get("/travel/home", async (c) => c.json({ home: await store.home() }));
+  app.put("/travel/home", async (c) => c.json({ home: await ops.setHome(z.object({ place: z.string().trim().min(1).max(300) }).parse(await c.req.json()).place) }));
+  app.delete("/travel/home", async (c) => {
+    await ops.clearHome();
+    return c.json({ home: null });
   });
 
   // --- Settings, documents and trip files (Google Drive) ---
