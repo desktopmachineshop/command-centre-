@@ -186,7 +186,11 @@ Each step is useful on its own and ships as its own PR:
    contacts; cards and the post-trip "add to the template?" prompt are still to do (a packing item's
    **Keep** button covers the second by hand). **Generate packing list** on the Packing tab asks the
    agent for the whole list in the trip's chat, and the agent can take items off
-   (`remove_packing_items`).
+   (`remove_packing_items`) or change them (`update_packing_items`). What past trips taught about
+   an item is its note (migration `0039_travel_packing_notes`), shown on pointing at it, and
+   template items carry theirs onto each trip. How much each traveller needs (2 outfits a day, 2
+   warm layers when it's cold, never formula) is a brain note each, `personal/packing/<name>.md`,
+   which the agent starts, follows and keeps up to date (the `trip-planning` skill has the layout).
 2. **Maps** (done): coordinates on itinerary items and a `places` cache (migration
    `0032_travel_places`), Nominatim lookups in the background (paced, cached, destination first:
    "Rossio station, Lisbon"), a Map tab (MapLibre, OpenFreeMap tiles; pins by day, routes, flights

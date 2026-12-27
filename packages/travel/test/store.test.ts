@@ -2,7 +2,7 @@ import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import type pg from "pg";
 import { afterAll, beforeEach, describe, expect, it } from "vitest";
-import { createTravelExecutors, createTravelMcpServer, type PgTravelStore, TravelInputError, type TravelOps } from "../src";
+import { createTravelExecutors, createTravelMcpServer, type PgTravelStore, TRAVEL_PACKING_NOTES_MIGRATION_SQL, TravelInputError, type TravelOps } from "../src";
 import { DB_URL, freshOps } from "./db";
 
 describe.skipIf(!DB_URL)("travel store", () => {
@@ -158,6 +158,65 @@ describe.skipIf(!DB_URL)("travel store", () => {
     expect(await store.listPacking(t.id)).toHaveLength(1);
     expect(await createTravelExecutors(ops)["travel.packing.remove"]!.execute(outside.proposals[0]!.payload)).toContain("Removed 1 item from the packing list: Hat");
     expect(await store.listPacking(t.id)).toHaveLength(0);
+  });
+
+  it("lets a trusted run put numbers, names and notes right on a packing list, and on a template", async () => {
+    const t = await lisbon();
+    const other = await store.createTrip({ title: "Porto" }, "dave");
+    const { call } = await mcp(null);
+    await call("save_template", { name: "Baby", items: [{ text: "Muslins", section: "Noah", perNight: 1 }, { text: "Bibs", section: "Noah" }] });
+    // Saved again: only the rules given change, and the note goes onto a trip's list with the item.
+    const again = await call("save_template", { name: "Baby", items: [{ text: "muslins", section: "noah", perNight: 2, note: "Dublin 2026: didn't pack enough" }, { text: "Bibs", section: "Noah" }, { text: "Buggy", section: "Noah" }] });
+    expect(again.text).toContain("1 item added, 1 changed, 1 already on it");
+    // Without its section it's still the same item, unless two share the name.
+    const [baby] = await store.listTemplates();
+    expect((await call("save_template", { name: "Baby", items: [{ text: "Buggy", maxQty: 1 }] })).text).toContain("0 items added, 1 changed");
+    await store.addTemplateItems(baby!.id, [{ text: "Towel", section: "Bath" }, { text: "Towel", section: "Beach" }]);
+    expect((await call("save_template", { name: "Baby", items: [{ text: "Towel", maxQty: 2 }] })).text).toContain("1 item added");
+    for (const i of (await store.getTemplate(baby!.id))!.items.filter((i) => i.text === "Towel")) await store.deleteTemplateItem(i.id);
+    expect((await call("list_templates")).text).toContain("Muslins (Noah; 2 a night) note: Dublin 2026: didn't pack enough");
+    await call("apply_templates", { tripId: t.id, templates: ["Baby"] });
+    const [muslins, bibs] = await store.listPacking(t.id);
+    expect(muslins).toMatchObject({ text: "Muslins", qty: 10, note: "Dublin 2026: didn't pack enough" });
+    await store.setPacked(t.id, [bibs!.id], true);
+
+    const done = await call("update_packing_items", { tripId: t.id, items: [{ id: muslins!.id, qty: 11 }, { id: bibs!.id, qty: 12, traveller: "Noah", note: "Porto 2025: never used\nBath 2025: never used" }] });
+    expect(done.text).toBe("Changed 2 items on the packing list: Muslins ×11, Bibs ×12 (Noah).");
+    // Only what was given changed: the tick, the note and the template it came from stay.
+    expect(await store.getPacking(muslins!.id)).toMatchObject({ qty: 11, note: "Dublin 2026: didn't pack enough", templateItemId: muslins!.templateItemId });
+    expect(await store.getPacking(bibs!.id)).toMatchObject({ packed: true, section: "Noah" });
+    expect((await call("packing_list", { tripId: t.id })).text).toContain(`[x] Bibs ×12 (Noah) (id ${bibs!.id}) note: Porto 2025: never used; Bath 2025: never used`);
+
+    // Given to Noah since, the bibs are still the template's: applying it again doesn't double them.
+    expect((await call("apply_templates", { tripId: t.id, templates: ["Baby"] })).text).toContain("0 packing items");
+
+    // One that isn't on this trip's list: nothing changes, the others included.
+    const [theirs] = await store.addPacking(other.id, [{ text: "Umbrella" }]);
+    expect(await call("update_packing_items", { tripId: t.id, items: [{ id: muslins!.id, qty: 1 }, { id: theirs!.id, qty: 2 }] })).toMatchObject({ isError: true, text: expect.stringContaining(theirs!.id) });
+    expect((await store.getPacking(muslins!.id))!.qty).toBe(11);
+
+    const outside = await mcp("email");
+    await outside.call("update_packing_items", { tripId: t.id, items: [{ id: muslins!.id, qty: 3 }] });
+    expect(outside.proposals).toMatchObject([{ actionType: "travel.packing.update", summary: "Change on the packing list: Muslins ×3" }]);
+    expect((await store.getPacking(muslins!.id))!.qty).toBe(11);
+  });
+
+  it("moves comments in brackets out of the names of packing items, losing nothing", async () => {
+    await pool.query("alter table template_items drop column note; alter table trip_list_items drop column note");
+    const [soon, past] = [await lisbon(), await store.createTrip({ title: "Dublin", status: "done" }, "dave")];
+    const [packing, tasks] = [await store.createTemplate("Baby", "packing"), await store.createTemplate("Before", "tasks")];
+    const line = (table: string, owner: string, id: string, text: string) => pool.query(`insert into ${table} (id, ${owner}, text, position) values (gen_random_uuid(), $1, $2, 0)`, [id, text]);
+    await line("template_items", "template_id", packing.id, "Muslins (we ran short in Dublin, Dec 2026)");
+    await line("template_items", "template_id", tasks.id, "Check in (24 hours before)");
+    for (const text of ["Nappies (2 days plus spares)", "Phone (Dave's) charger", "Bibs", "(spare)", "Socks ()"]) await line("trip_list_items", "trip_id", soon.id, text);
+    await line("trip_list_items", "trip_id", past.id, "Travel cot (one free)");
+    await pool.query(TRAVEL_PACKING_NOTES_MIGRATION_SQL);
+    const texts = async (id: string) => (await store.listPacking(id)).map((i) => `${i.text}|${i.note}`).sort();
+    expect((await store.getTemplate(packing.id))!.items).toMatchObject([{ text: "Muslins", note: "We ran short in Dublin, Dec 2026" }]);
+    expect((await store.getTemplate(tasks.id))!.items).toMatchObject([{ text: "Check in (24 hours before)", note: "" }]);
+    expect(await texts(soon.id)).toEqual(["(spare)|", "Bibs|", "Nappies|2 days plus spares", "Phone (Dave's) charger|", "Socks ()|"]);
+    // A trip that's over stays as it was.
+    expect(await texts(past.id)).toEqual(["Travel cot (one free)|"]);
   });
 
   it("reviews a trip and brings its lessons to the next one, most alike first", async () => {

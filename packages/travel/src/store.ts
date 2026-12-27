@@ -12,6 +12,7 @@ import {
   type ListTemplate,
   localInstant,
   type PackingItem,
+  type PackingLine,
   TEMPLATE_KINDS,
   type TemplateItem,
   type TemplateKind,
@@ -75,6 +76,7 @@ export interface TemplateItemInput {
   maxQty?: number | null;
   tags?: string[];
   daysBefore?: number | null;
+  note?: string;
 }
 
 export interface PackingInput {
@@ -82,6 +84,7 @@ export interface PackingInput {
   section?: string;
   traveller?: string | null;
   qty?: number | null;
+  note?: string;
 }
 
 const iso = (v: unknown) => (v instanceof Date ? v.toISOString() : v == null ? null : String(v));
@@ -157,6 +160,7 @@ function templateItemOf(r: any): TemplateItem {
     maxQty: r.max_qty,
     tags: r.tags ?? [],
     daysBefore: r.days_before,
+    note: r.note,
     position: r.position,
   };
 }
@@ -169,6 +173,7 @@ function packingOf(r: any): PackingItem {
     section: r.section,
     traveller: r.traveller,
     qty: r.qty,
+    note: r.note,
     packed: r.packed,
     templateId: r.template_id,
     templateItemId: r.template_item_id,
@@ -639,9 +644,9 @@ export class PgTravelStore {
     const out: TemplateItem[] = [];
     for (const i of items) {
       const { rows } = await this.db.query(
-        `insert into template_items (id, template_id, text, section, per_person, per_night, max_qty, tags, days_before, position)
-         values ($1, $2, $3, $4, $5, $6, $7, $8, $9, (select coalesce(max(position), -1) + 1 from template_items where template_id = $2)) returning *`,
-        [randomUUID(), templateId, i.text.trim(), i.section?.trim() ?? "", i.perPerson ?? false, i.perNight ?? null, i.maxQty ?? null, cleanList(i.tags).map((t) => t.toLowerCase()), i.daysBefore ?? null],
+        `insert into template_items (id, template_id, text, section, per_person, per_night, max_qty, tags, days_before, note, position)
+         values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, (select coalesce(max(position), -1) + 1 from template_items where template_id = $2)) returning *`,
+        [randomUUID(), templateId, i.text.trim(), i.section?.trim() ?? "", i.perPerson ?? false, i.perNight ?? null, i.maxQty ?? null, cleanList(i.tags).map((t) => t.toLowerCase()), i.daysBefore ?? null, i.note?.trim() ?? ""],
       );
       out.push(templateItemOf(rows[0]));
     }
@@ -659,6 +664,7 @@ export class PgTravelStore {
     if (patch.maxQty !== undefined) cols.max_qty = patch.maxQty;
     if (patch.tags !== undefined) cols.tags = cleanList(patch.tags).map((t) => t.toLowerCase());
     if (patch.daysBefore !== undefined) cols.days_before = patch.daysBefore;
+    if (patch.note !== undefined) cols.note = patch.note.trim();
     return this.patchRow("template_items", id, cols, templateItemOf, false);
   }
 
@@ -690,9 +696,9 @@ export class PgTravelStore {
     const out: PackingItem[] = [];
     for (const i of items) {
       const { rows } = await this.db.query(
-        `insert into trip_list_items (id, trip_id, text, section, traveller, qty, template_id, template_item_id, position)
-         values ($1, $2, $3, $4, $5, $6, $7, $8, (select coalesce(max(position), -1) + 1 from trip_list_items where trip_id = $2)) returning *`,
-        [randomUUID(), tripId, i.text.trim(), i.section?.trim() ?? "", clean(i.traveller), i.qty ?? null, i.templateId ?? null, i.templateItemId ?? null],
+        `insert into trip_list_items (id, trip_id, text, section, traveller, qty, template_id, template_item_id, note, position)
+         values ($1, $2, $3, $4, $5, $6, $7, $8, $9, (select coalesce(max(position), -1) + 1 from trip_list_items where trip_id = $2)) returning *`,
+        [randomUUID(), tripId, i.text.trim(), i.section?.trim() ?? "", clean(i.traveller), i.qty ?? null, i.templateId ?? null, i.templateItemId ?? null, i.note?.trim() ?? ""],
       );
       out.push(packingOf(rows[0]));
     }
@@ -710,9 +716,10 @@ export class PgTravelStore {
     const template = await this.getTemplate(templateId);
     if (!template) throw new TravelInputError("no such template");
     if (template.kind !== "packing") throw new TravelInputError(`${template.name} is a tasks template: its items go on the to-do list`);
-    const existing = await this.listPacking(tripId);
-    const have = new Set(existing.filter((p) => p.templateItemId).map((p) => `${p.templateItemId}|${p.traveller ?? ""}`));
-    const lines = expandPackingTemplate(template.items, trip).filter((l) => !have.has(`${l.templateItemId}|${l.traveller ?? ""}`));
+    const existing = (await this.listPacking(tripId)).filter((p) => p.templateItemId);
+    // A line for nobody in particular is there already even if it has since been given to someone.
+    const has = (l: PackingLine) => existing.some((p) => p.templateItemId === l.templateItemId && (l.traveller == null || p.traveller === l.traveller));
+    const lines = expandPackingTemplate(template.items, trip).filter((l) => !has(l));
     return this.addPacking(tripId, lines.map((l) => ({ ...l, templateId: template.id })));
   }
 
@@ -725,6 +732,7 @@ export class PgTravelStore {
     if (patch.section !== undefined) cols.section = patch.section.trim();
     if (patch.traveller !== undefined) cols.traveller = clean(patch.traveller);
     if (patch.qty !== undefined) cols.qty = patch.qty;
+    if (patch.note !== undefined) cols.note = patch.note.trim();
     if (patch.packed !== undefined) cols.packed = patch.packed;
     return this.patchRow("trip_list_items", id, cols, packingOf);
   }

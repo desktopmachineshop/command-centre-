@@ -349,7 +349,7 @@ describe.skipIf(!existsSync(CHROMIUM))("Trip chat (Playwright)", () => {
 
   for (const [name, viewport] of [["desktop", { width: 1400, height: 900 }], ["phone", { width: 390, height: 844 }]] as const) {
     it(`asks the agent for the packing list from the Packing tab (${name})`, async () => {
-      const page = await browser.newPage({ viewport });
+      const page = await browser.newPage({ viewport, hasTouch: name === "phone", isMobile: name === "phone" });
       const state = { chatTaskId: null as string | null, items: [] as ReturnType<typeof item>[], posted: [] as string[], answered: false, busy: false, packing: [] as unknown[] };
       await open(page, state);
       await page.getByRole("tab", { name: "Packing" }).click();
@@ -360,17 +360,33 @@ describe.skipIf(!existsSync(CHROMIUM))("Trip chat (Playwright)", () => {
       await page.getByRole("status").getByText("Sent to the trip chat.").waitFor();
       expect(state.posted).toHaveLength(1);
       expect(state.posted[0]).toContain("Generate the packing list for this trip.");
-      expect(state.posted[0]).not.toContain("already");
+      expect(state.posted[0]).not.toContain("on it already");
       // What was asked shows in the trip's chat.
       await page.locator(".trip-chat .bubble.me").getByText("Generate the packing list for this trip.").waitFor();
 
       // The agent adds to the list: it shows here as it happens.
-      state.packing = [["Swimwear", "Clothes"], ["Passport", "Documents"]].map(([text, section]) => ({ id: text, tripId: TRIP, text, section, traveller: null, qty: null, packed: false, templateId: null, templateItemId: null, position: 0 }));
+      state.packing = [["Swimwear", "Clothes"], ["Passport", "Documents"]].map(([text, section]) => ({ id: text, tripId: TRIP, text, section, traveller: null, qty: null, note: text === "Swimwear" ? "Lisbon 2026: never used\nDublin 2026: didn't pack enough for the week, and ran out on the Thursday" : "", packed: false, templateId: null, templateItemId: null, position: 0 }));
       state.answered = true;
       await page.evaluate(() => (window as unknown as { __push: (m: unknown) => void }).__push({ type: "travel.updated" }));
       await page.locator(".packing").getByText("Swimwear").waitFor({ timeout: 5000 });
       expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(viewport.width);
       if (SHOTS) await page.screenshot({ path: `${SHOTS}/packing-list-${name}.png`, fullPage: true });
+
+      // What past trips taught about an item is behind its history mark: pointed at, or tapped on a phone.
+      expect(await page.locator(".packing .item-note").count()).toBe(1);
+      const mark = page.getByRole("button", { name: "Swimwear: from past trips" });
+      const note = page.getByRole("tooltip");
+      expect(await note.isVisible()).toBe(false);
+      if (name === "desktop") await mark.hover();
+      else await mark.tap();
+      await note.getByText("Lisbon 2026: never used").waitFor();
+      const box = (await note.boundingBox())!;
+      expect(box.x).toBeGreaterThanOrEqual(0);
+      expect(box.x + box.width).toBeLessThanOrEqual(viewport.width);
+      if (SHOTS) await page.screenshot({ path: `${SHOTS}/packing-note-${name}.png` });
+      if (name === "desktop") await page.mouse.move(5, 5);
+      else await page.getByText("Packed 0 of 2").tap();
+      await expect.poll(() => note.isVisible()).toBe(false);
 
       // On a list already begun, what's there is to be left alone; while the agent is answering, it says so.
       state.busy = true;
@@ -380,7 +396,7 @@ describe.skipIf(!existsSync(CHROMIUM))("Trip chat (Playwright)", () => {
       state.busy = false;
       await generate.click();
       await expect.poll(() => state.posted.length).toBe(2);
-      expect(state.posted[1]).toContain("leave them there, add only what's missing");
+      expect(state.posted[1]).toContain("leave them there, put right any numbers and comments in them, add only what's missing");
       await page.close();
     }, 60_000);
   }

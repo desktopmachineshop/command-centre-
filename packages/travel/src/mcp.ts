@@ -37,16 +37,19 @@ export interface TravelMcpDeps {
 const text = (t: string) => ({ content: [{ type: "text" as const, text: t }] });
 const fail = (t: string) => ({ content: [{ type: "text" as const, text: t }], isError: true });
 
+/** An item's note, on the end of its line. */
+const noteText = (note: string) => (note ? ` note: ${note.split("\n").join("; ")}` : "");
+
 /** The packing list as text, grouped by section, with each line's id. */
 export function packingText(items: PackingItem[], opts: { unpackedOnly?: boolean } = {}): string {
   const shown = opts.unpackedOnly ? items.filter((i) => !i.packed) : items;
-  if (!shown.length) return items.length ? "Everything is packed." : "The packing list is empty. Apply a template (list_templates, apply_templates) or add items.";
+  if (!shown.length) return items.length ? "Everything is packed." : "The packing list is empty. Apply the templates that fit (list_templates, apply_templates), then add items.";
   const sections = [...new Set(shown.map((i) => i.section))];
   const out: string[] = [];
   for (const s of sections) {
     out.push(`${s || "General"}:`);
     for (const i of shown.filter((x) => x.section === s)) {
-      out.push(`- ${i.packed ? "[x]" : "[ ]"} ${packingName(i)} (id ${i.id})`);
+      out.push(`- ${i.packed ? "[x]" : "[ ]"} ${packingName(i)} (id ${i.id})${noteText(i.note)}`);
     }
   }
   const packed = items.filter((i) => i.packed).length;
@@ -162,7 +165,7 @@ export function createTravelMcpServer(deps: TravelMcpDeps): McpServer {
 
   server.registerTool(
     "packing_list",
-    { description: "A trip's packing list by section, each line with its id (for tick_packing and remove_packing_items).", inputSchema: { tripId: z.string(), unpackedOnly: z.boolean().default(false) } },
+    { description: "A trip's packing list by section, each line with its id (for tick_packing, update_packing_items and remove_packing_items) and its note.", inputSchema: { tripId: z.string(), unpackedOnly: z.boolean().default(false) } },
     async ({ tripId, unpackedOnly }) => {
       if (!(await store.getTrip(tripId))) return fail("No trip with that id (list_trips).");
       return text(packingText(await store.listPacking(tripId), { unpackedOnly }));
@@ -186,7 +189,7 @@ export function createTravelMcpServer(deps: TravelMcpDeps): McpServer {
             i.tags.length ? `only ${i.tags.join("/")}` : null,
             i.daysBefore != null ? `${i.daysBefore} days before` : null,
           ].filter(Boolean);
-          out.push(`  - ${i.text}${rules.length ? ` (${rules.join("; ")})` : ""}`);
+          out.push(`  - ${i.text}${rules.length ? ` (${rules.join("; ")})` : ""}${noteText(i.note)}`);
         }
       }
       return text(out.join("\n"));
@@ -408,7 +411,7 @@ export function createTravelMcpServer(deps: TravelMcpDeps): McpServer {
     "save_template",
     {
       description:
-        "Create a re-usable list (packing or tasks), or add items to an existing one by name. Packing items can be per person, per night (with a cap) and only for some trip tags; tasks items have daysBefore.",
+        "Create a re-usable list (packing or tasks), or add items to an existing one by name. Packing items can be per person, per night (with a cap) and only for some trip tags; tasks items have daysBefore. An item already on it (same text, and same section if you give one) is changed: only the rules and note given.",
       inputSchema: TRAVEL_ACTIONS["travel.template.save"].schema.shape,
     },
     async (p) => write("travel.template.save", p, `Template ${p.name}: add ${p.items?.length ?? 0} item(s)`),
@@ -416,20 +419,37 @@ export function createTravelMcpServer(deps: TravelMcpDeps): McpServer {
   server.registerTool(
     "apply_templates",
     {
-      description: "Put templates onto a trip: packing templates onto its packing list (sized for its nights, travellers and tags), tasks templates onto its jobs with due dates. Safe to repeat.",
+      description: "Put templates onto a trip: packing templates onto its packing list (sized for its nights, travellers and tags, but with no spares: check the numbers after), tasks templates onto its jobs with due dates. Safe to repeat.",
       inputSchema: TRAVEL_ACTIONS["travel.templates.apply"].schema.shape,
     },
     async (p) => write("travel.templates.apply", p, `Apply ${p.templates.join(", ")} to a trip`),
   );
   server.registerTool(
     "add_packing_items",
-    { description: "Add one-off items to a trip's packing list (not to a template).", inputSchema: TRAVEL_ACTIONS["travel.packing.add"].schema.shape },
+    {
+      description:
+        "Add items to a trip's packing list (not to a template). Each line is one actual thing with the number to take: do the sums for the trip's nights and days first and put the total in qty, for each person who needs it. Never a rate (\"1 per day\") or a comment in the text: past trips' lessons go in note, things to do are add_trip_jobs.",
+      inputSchema: TRAVEL_ACTIONS["travel.packing.add"].schema.shape,
+    },
     async (p) => write("travel.packing.add", p, `Pack: ${p.items.map((i) => i.text).join(", ").slice(0, 200)}`),
   );
   server.registerTool(
     "tick_packing",
     { description: "Mark packing items packed (or not, with packed: false).", inputSchema: TRAVEL_ACTIONS["travel.packing.tick"].schema.shape },
     async (p) => write("travel.packing.tick", p, `Tick ${p.ids.length} packing item(s)`),
+  );
+  server.registerTool(
+    "update_packing_items",
+    {
+      description:
+        "Change items already on a trip's packing list, by id: the number to take, the wording, whose it is, its section or its note. Ticks stay as they are. Use it to put right a number, or a line that isn't just the thing itself.",
+      inputSchema: TRAVEL_ACTIONS["travel.packing.update"].schema.shape,
+    },
+    async (p) => {
+      const list = await store.listPacking(p.tripId);
+      const names = p.items.flatMap(({ id, ...patch }) => list.filter((i) => i.id === id).map((i) => packingName({ ...i, ...patch })));
+      return write("travel.packing.update", p, `Change on the packing list: ${names.join(", ").slice(0, 200) || `${p.items.length} item(s)`}`);
+    },
   );
   server.registerTool(
     "remove_packing_items",
