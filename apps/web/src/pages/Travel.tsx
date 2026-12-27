@@ -939,6 +939,7 @@ function Packing({ api, view, templates, run }: { api: Api; view: TripView; temp
   const packingTemplates = templates.filter((t) => t.kind === "packing");
   return (
     <div className="packing" data-help-pane="travel.packing">
+      <GeneratePacking api={api} tripId={view.trip.id} started={items.length > 0} run={run} />
       <TemplatePicker
         folded={items.length > 0}
         templates={packingTemplates}
@@ -1023,6 +1024,41 @@ function Packing({ api, view, templates, run }: { api: Api; view: TripView; temp
           </ul>
         </Dialog>
       )}
+    </div>
+  );
+}
+
+const PACKING_ASK =
+  "Generate the packing list for this trip. Work it out from where we're going, the dates and the usual weather then, who's going, what's on the itinerary, my packing templates and what past trips taught you, and put it on the trip's list in sections.";
+/** What Dave sees he has asked for, in the trip's chat: a list already begun is added to, never swept away. */
+const packingAsk = (started: boolean) =>
+  `${PACKING_ASK} ${started ? "It has things on it already: leave them there, add only what's missing, and tell me about anything that looks doubled up or doesn't suit the trip so I can say whether to take it off." : "Tell me in a line or two what you based it on."}`;
+
+/** Asks the travel agent, in the trip's own chat, to write the packing list; it fills in here as the agent works. */
+function GeneratePacking({ api, tripId, started, run }: { api: Api; tripId: string; started: boolean; run: Run }) {
+  const [busy, setBusy] = useState(false);
+  const [sent, setSent] = useState(false);
+  const generate = async () => {
+    setBusy(true);
+    setSent(false);
+    await run(async () => {
+      await api.tripChat(tripId, packingAsk(started));
+      setSent(true);
+    });
+    setBusy(false);
+  };
+  return (
+    <div className="card row between wrap packing-generate">
+      <span className="muted small grow" role="status">
+        {sent
+          ? "Sent to the trip chat. The list fills in here as the assistant works."
+          : started
+            ? "The travel assistant adds what's missing for this trip. What's on the list stays."
+            : "The travel assistant writes the list from the trip: where, when, who's going, your plans and your templates."}
+      </span>
+      <button type="button" className={started ? "" : "primary"} disabled={busy} onClick={() => void generate()}>
+        <Icon name="spark" /> Generate packing list
+      </button>
     </div>
   );
 }

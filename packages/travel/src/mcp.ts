@@ -5,7 +5,7 @@ import { runTravelAction, TRAVEL_ACTIONS, type TravelActionType } from "./action
 import { DOCUMENT_LABELS, documentChecks, type TravelDocuments } from "./documents";
 import type { TripFolders } from "./folders";
 import type { Geocoder } from "./geo";
-import { itineraryText, type PackingItem, tripLine, tripNights } from "./model";
+import { itineraryText, type PackingItem, packingName, tripLine, tripNights } from "./model";
 import type { TravelOps } from "./ops";
 import { lessonsText, reviewText } from "./review";
 import { distanceKm, tripPoints, tripStops } from "./stops";
@@ -46,7 +46,7 @@ export function packingText(items: PackingItem[], opts: { unpackedOnly?: boolean
   for (const s of sections) {
     out.push(`${s || "General"}:`);
     for (const i of shown.filter((x) => x.section === s)) {
-      out.push(`- ${i.packed ? "[x]" : "[ ]"} ${i.text}${i.qty ? ` ×${i.qty}` : ""}${i.traveller ? ` (${i.traveller})` : ""} (id ${i.id})`);
+      out.push(`- ${i.packed ? "[x]" : "[ ]"} ${packingName(i)} (id ${i.id})`);
     }
   }
   const packed = items.filter((i) => i.packed).length;
@@ -162,7 +162,7 @@ export function createTravelMcpServer(deps: TravelMcpDeps): McpServer {
 
   server.registerTool(
     "packing_list",
-    { description: "A trip's packing list by section, each line with its id (for tick_packing).", inputSchema: { tripId: z.string(), unpackedOnly: z.boolean().default(false) } },
+    { description: "A trip's packing list by section, each line with its id (for tick_packing and remove_packing_items).", inputSchema: { tripId: z.string(), unpackedOnly: z.boolean().default(false) } },
     async ({ tripId, unpackedOnly }) => {
       if (!(await store.getTrip(tripId))) return fail("No trip with that id (list_trips).");
       return text(packingText(await store.listPacking(tripId), { unpackedOnly }));
@@ -430,6 +430,19 @@ export function createTravelMcpServer(deps: TravelMcpDeps): McpServer {
     "tick_packing",
     { description: "Mark packing items packed (or not, with packed: false).", inputSchema: TRAVEL_ACTIONS["travel.packing.tick"].schema.shape },
     async (p) => write("travel.packing.tick", p, `Tick ${p.ids.length} packing item(s)`),
+  );
+  server.registerTool(
+    "remove_packing_items",
+    {
+      description:
+        "Take items off a trip's packing list for good, by id (packing_list has them): duplicates, things that don't suit the trip, or whatever Dave asks to remove. To say something is in the bag, use tick_packing instead. Only this trip's list changes: the templates stay as they are, and an item that came from a template comes back if that template is applied to the trip again.",
+      inputSchema: TRAVEL_ACTIONS["travel.packing.remove"].schema.shape,
+    },
+    async (p) => {
+      // By name, so Dave can see what he is approving when it waits for him.
+      const names = (await store.listPacking(p.tripId)).filter((i) => p.ids.includes(i.id)).map(packingName);
+      return write("travel.packing.remove", p, `Take off the packing list: ${names.join(", ").slice(0, 200) || `${p.ids.length} item(s)`}`);
+    },
   );
   server.registerTool(
     "add_trip_jobs",

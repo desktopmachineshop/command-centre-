@@ -749,6 +749,14 @@ export class PgTravelStore {
     return ((await this.db.query(`delete from trip_list_items where id = $1`, [id])).rowCount ?? 0) > 0;
   }
 
+  /** Takes items off a trip's packing list, only this trip's. Returns the ones that were removed. */
+  async removePacking(tripId: string, ids: string[]): Promise<PackingItem[]> {
+    const valid = ids.filter(isUuid);
+    if (!valid.length || !isUuid(tripId)) return [];
+    const { rows } = await this.db.query(`delete from trip_list_items where trip_id = $1 and id = any($2::uuid[]) returning *`, [tripId, valid]);
+    return rows.map(packingOf).sort((a, b) => a.position - b.position);
+  }
+
   private async patchRow<T>(table: string, id: string, cols: Record<string, unknown>, map: (r: any) => T, touch = true): Promise<T | null> {
     if (!isUuid(id)) return null;
     const keys = Object.keys(cols);
