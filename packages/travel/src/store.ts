@@ -21,6 +21,10 @@ import {
   type TripItem,
   type TripStatus,
   type TripSummary,
+  keptOff,
+  type RemovedItem,
+  type RemoveReason,
+  sameThing,
   tagOwner,
 } from "./model";
 import { NO_ANSWERS, type ReviewAnswers, type ReviewedTrip, type TripReview } from "./review";
@@ -94,6 +98,9 @@ const date = (v: unknown) => (v == null ? null : v instanceof Date ? v.toISOStri
 const num = (v: unknown) => (v == null ? null : Number(v));
 const clean = (s: string | null | undefined) => (s == null ? null : s.trim() || null);
 const cleanList = (xs: string[] | undefined) => [...new Set((xs ?? []).map((x) => x.trim()).filter(Boolean))];
+
+/** On one line; only "other" has words. */
+const wordsOf = (why: { reason?: RemoveReason | null; words?: string }) => (why.reason === "other" ? (why.words ?? "").replace(/\s+/g, " ").trim() : "");
 
 function tripOf(r: any): Trip {
   return {
@@ -184,6 +191,8 @@ function packingOf(r: any): PackingItem {
   };
 }
 
+const removedOf = (r: any): RemovedItem => ({ ...packingOf(r), removedAt: iso(r.removed_at)!, removedBy: r.removed_by, reason: r.removed_reason, words: r.removed_words });
+
 function reviewOf(r: any): TripReview {
   return { ...NO_ANSWERS, ...r.answers, tripId: r.trip_id, createdBy: r.created_by, createdAt: iso(r.created_at)!, updatedAt: iso(r.updated_at)! };
 }
@@ -259,8 +268,8 @@ export class PgTravelStore {
     const { rows } = await this.db.query(
       `select t.*,
         (select count(*) from trip_items i where i.trip_id = t.id)::int as item_count,
-        (select count(*) from trip_list_items p where p.trip_id = t.id and p.packed)::int as packed,
-        (select count(*) from trip_list_items p where p.trip_id = t.id and not p.packed)::int as to_pack
+        (select count(*) from trip_list_items p where p.trip_id = t.id and p.removed_at is null and p.packed)::int as packed,
+        (select count(*) from trip_list_items p where p.trip_id = t.id and p.removed_at is null and not p.packed)::int as to_pack
        from trips t ${where.length ? `where ${where.join(" and ")}` : ""}
        order by t.start_date asc nulls last, t.created_at desc`,
       params,
@@ -693,13 +702,13 @@ export class PgTravelStore {
 
   async listPacking(tripId: string): Promise<PackingItem[]> {
     if (!isUuid(tripId)) return [];
-    const { rows } = await this.db.query(`select * from trip_list_items where trip_id = $1 order by position, created_at`, [tripId]);
+    const { rows } = await this.db.query(`select * from trip_list_items where trip_id = $1 and removed_at is null order by position, created_at`, [tripId]);
     return rows.map(packingOf);
   }
 
   async getPacking(id: string): Promise<PackingItem | null> {
     if (!isUuid(id)) return null;
-    const { rows } = await this.db.query(`select * from trip_list_items where id = $1`, [id]);
+    const { rows } = await this.db.query(`select * from trip_list_items where id = $1 and removed_at is null`, [id]);
     return rows[0] ? packingOf(rows[0]) : null;
   }
 
@@ -711,7 +720,11 @@ export class PgTravelStore {
       if (i.qty != null && (!Number.isInteger(i.qty) || i.qty < 1)) throw new TravelInputError("qty must be a whole number from 1");
     }
     const out: PackingItem[] = [];
+    // Taken off before and wanted after all: it's on the list, so no longer among what was taken off.
+    const removed = await this.listRemovedPacking(tripId);
     for (const i of items.map((x) => tagOwner(x, trip.travellers))) {
+      const back = removed.filter((x) => sameThing(x, i)).map((x) => x.id);
+      if (back.length) await this.db.query(`delete from trip_list_items where id = any($1::uuid[]) and removed_at is not null`, [back]);
       const { rows } = await this.db.query(
         `insert into trip_list_items (id, trip_id, text, section, traveller, qty, template_id, template_item_id, note, position)
          values ($1, $2, $3, $4, $5, $6, $7, $8, $9, (select coalesce(max(position), -1) + 1 from trip_list_items where trip_id = $2)) returning *`,
@@ -725,7 +738,8 @@ export class PgTravelStore {
   /**
    * A packing template onto a trip, sized for its dates, travellers and tags. Lines the trip
    * already has from the same template item (and traveller) are skipped, so it can be applied
-   * again after adding a traveller or changing the dates.
+   * again after adding a traveller or changing the dates. So is
+   * what was taken off the trip's list, whichever template it's on.
    */
   async applyPackingTemplate(tripId: string, templateId: string): Promise<PackingItem[]> {
     const trip = await this.getTrip(tripId);
@@ -733,11 +747,13 @@ export class PgTravelStore {
     const template = await this.getTemplate(templateId);
     if (!template) throw new TravelInputError("no such template");
     if (template.kind !== "packing") throw new TravelInputError(`${template.name} is a tasks template: its items go on the to-do list`);
-    const existing = (await this.listPacking(tripId)).filter((p) => p.templateItemId);
+    const removed = await this.listRemovedPacking(tripId);
+    const off = keptOff(removed);
+    const existing = [...(await this.listPacking(tripId)), ...removed].filter((p) => p.templateItemId);
     // A line that isn't one each is there already whoever it has since been given to.
     const each = new Set(template.items.filter((i) => i.perPerson).map((i) => i.id));
     const has = (l: PackingLine) => existing.some((p) => p.templateItemId === l.templateItemId && (l.traveller == null || !each.has(l.templateItemId) || p.traveller === l.traveller));
-    const lines = expandPackingTemplate(template.items, trip).filter((l) => !has(l));
+    const lines = expandPackingTemplate(template.items, trip).filter((l) => !has(l) && !off.some((x) => sameThing(x, l)));
     return this.addPacking(tripId, lines.map((l) => ({ ...l, templateId: template.id })));
   }
 
@@ -746,9 +762,9 @@ export class PgTravelStore {
     if (patch.text !== undefined && !patch.text.trim()) throw new TravelInputError("a packing item needs some text");
     if (patch.qty != null && (!Number.isInteger(patch.qty) || patch.qty < 1)) throw new TravelInputError("qty must be a whole number from 1");
     const cols: Record<string, unknown> = {};
+    const now = await this.getPacking(id);
+    if (!now) return null;
     if (patch.text !== undefined || patch.section !== undefined || patch.traveller !== undefined) {
-      const now = await this.getPacking(id);
-      if (!now) return null;
       const next = tagOwner(
         { text: patch.text ?? now.text, section: patch.section ?? now.section, traveller: patch.traveller === undefined ? now.traveller : patch.traveller },
         (await this.getTrip(now.tripId))?.travellers ?? [],
@@ -765,28 +781,57 @@ export class PgTravelStore {
   async setPacked(tripId: string, ids: string[], packed: boolean): Promise<number> {
     const valid = ids.filter(isUuid);
     if (!valid.length || !isUuid(tripId)) return 0;
-    const { rowCount } = await this.db.query(`update trip_list_items set packed = $3, updated_at = now() where trip_id = $1 and id = any($2::uuid[]) and packed <> $3`, [tripId, valid, packed]);
+    const { rowCount } = await this.db.query(`update trip_list_items set packed = $3, updated_at = now() where trip_id = $1 and id = any($2::uuid[]) and removed_at is null and packed <> $3`, [tripId, valid, packed]);
     return rowCount ?? 0;
   }
 
   /** Unticks everything on a trip's list (for the journey home). */
   async resetPacking(tripId: string): Promise<number> {
     if (!isUuid(tripId)) return 0;
-    const { rowCount } = await this.db.query(`update trip_list_items set packed = false, updated_at = now() where trip_id = $1 and packed`, [tripId]);
+    const { rowCount } = await this.db.query(`update trip_list_items set packed = false, updated_at = now() where trip_id = $1 and removed_at is null and packed`, [tripId]);
     return rowCount ?? 0;
   }
 
-  async deletePacking(id: string): Promise<boolean> {
-    if (!isUuid(id)) return false;
-    return ((await this.db.query(`delete from trip_list_items where id = $1`, [id])).rowCount ?? 0) > 0;
-  }
-
-  /** Takes items off a trip's packing list, only this trip's. Returns the ones that were removed. */
-  async removePacking(tripId: string, ids: string[]): Promise<PackingItem[]> {
+  /** Takes items off a trip's packing list, only this trip's. Returns the ones that were taken off. */
+  async removePacking(tripId: string, ids: string[], by: CreatedBy, why: { reason?: RemoveReason | null; words?: string } = {}): Promise<RemovedItem[]> {
     const valid = ids.filter(isUuid);
     if (!valid.length || !isUuid(tripId)) return [];
-    const { rows } = await this.db.query(`delete from trip_list_items where trip_id = $1 and id = any($2::uuid[]) returning *`, [tripId, valid]);
-    return rows.map(packingOf).sort((a, b) => a.position - b.position);
+    const { rows } = await this.db.query(
+      `update trip_list_items set removed_at = now(), removed_by = $3, removed_reason = $4, removed_words = $5, updated_at = now()
+       where trip_id = $1 and id = any($2::uuid[]) and removed_at is null returning *`,
+      [tripId, valid, by, why.reason ?? null, wordsOf(why)],
+    );
+    return rows.map(removedOf).sort((x, y) => x.position - y.position);
+  }
+
+  /** What was taken off a trip's packing list, latest first. */
+  async listRemovedPacking(tripId: string): Promise<RemovedItem[]> {
+    if (!isUuid(tripId)) return [];
+    const { rows } = await this.db.query(`select * from trip_list_items where trip_id = $1 and removed_at is not null order by removed_at desc, position`, [tripId]);
+    return rows.map(removedOf);
+  }
+
+  async getRemovedPacking(id: string): Promise<RemovedItem | null> {
+    if (!isUuid(id)) return null;
+    const { rows } = await this.db.query(`select * from trip_list_items where id = $1 and removed_at is not null`, [id]);
+    return rows[0] ? removedOf(rows[0]) : null;
+  }
+
+  /** Why something was taken off, said afterwards. */
+  async setRemoveReason(id: string, why: { reason: RemoveReason; words?: string }): Promise<RemovedItem | null> {
+    if (!isUuid(id)) return null;
+    const { rows } = await this.db.query(`update trip_list_items set removed_reason = $2, removed_words = $3 where id = $1 and removed_at is not null returning *`, [id, why.reason, wordsOf(why)]);
+    return rows[0] ? removedOf(rows[0]) : null;
+  }
+
+  /** Puts something taken off back where it was, tick and all. */
+  async restorePacking(id: string): Promise<PackingItem | null> {
+    if (!isUuid(id)) return null;
+    const { rows } = await this.db.query(
+      `update trip_list_items set removed_at = null, removed_by = null, removed_reason = null, removed_words = '', updated_at = now() where id = $1 and removed_at is not null returning *`,
+      [id],
+    );
+    return rows[0] ? packingOf(rows[0]) : null;
   }
 
   private async patchRow<T>(table: string, id: string, cols: Record<string, unknown>, map: (r: any) => T, touch = true): Promise<T | null> {

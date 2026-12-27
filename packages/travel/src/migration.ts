@@ -337,3 +337,15 @@ export const TRAVEL_PACKING_PEOPLE_MIGRATION_SQL = `
 
   drop function pg_temp.without_name(text, text);
 `;
+
+export const TRAVEL_PACKING_REMOVED_MIGRATION_ID = "0041_travel_packing_removed";
+
+/** What was taken off a packing list stays, out of sight, with why: so it can go back on, and nothing puts it back unasked. */
+export const TRAVEL_PACKING_REMOVED_MIGRATION_SQL = `
+  alter table trip_list_items
+    add column removed_at timestamptz,
+    add column removed_by text,
+    add column removed_reason text check (removed_reason in ('this_trip', 'never', 'other')),
+    -- What Dave typed, for "other".
+    add column removed_words text not null default '';
+`;

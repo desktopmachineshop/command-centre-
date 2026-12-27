@@ -128,6 +128,36 @@ export interface PackingItem {
   position: number;
 }
 
+/** Why something was taken off a packing list. All but this_trip are lessons for the next one. */
+export const REMOVE_REASONS = ["this_trip", "never", "other"] as const;
+export type RemoveReason = (typeof REMOVE_REASONS)[number];
+
+/** Something taken off a trip's packing list. */
+export interface RemovedItem extends PackingItem {
+  removedAt: string;
+  removedBy: CreatedBy;
+  /** Null: nobody said why. */
+  reason: RemoveReason | null;
+  /** What was said, for "other". */
+  words: string;
+}
+
+/** What was said with an item's cross: why it went, or that there were too many (qty) and how many to take instead. */
+export type PackingLesson = Pick<RemovedItem, "text" | "traveller" | "qty" | "words" | "removedBy"> & { reason: RemoveReason | "too_many" | null; instead?: number };
+
+/** Why it went, in words: "never pack it". */
+export function reasonText(i: Pick<RemovedItem, "reason" | "words">): string {
+  if (i.reason === "this_trip") return "not this trip";
+  if (i.reason === "never") return "never pack it";
+  return i.words ? `"${i.words}"` : "";
+}
+
+/** What must stay off a trip's list: Dave took it off, or said why it should go. The rest is an agent's own tidying. */
+export const keptOff = (removed: RemovedItem[]) => removed.filter((i) => i.removedBy === "dave" || i.reason);
+
+/** The same thing for the same person, however it's written. */
+export const sameThing = (a: { text: string; traveller?: string | null }, b: { text: string; traveller?: string | null }) => sameName(a.text, b.text) && sameName(a.traveller, b.traveller);
+
 const sameName = (a: string | null | undefined, b: string | null | undefined) => (a ?? "").trim().toLowerCase() === (b ?? "").trim().toLowerCase();
 
 /**

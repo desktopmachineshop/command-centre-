@@ -13,6 +13,7 @@ import {
   tripKml,
   itineraryDays,
   PackingFields,
+  RemoveWhy,
   ReviewFields,
   TemplateItemFields,
   TEMPLATE_KINDS,
@@ -109,7 +110,7 @@ export function travelApiRoutes({ ops, mapsOn = false, documents, folders, drive
   app.get("/travel/trips/:id", async (c) => {
     const trip = await store.getTrip(c.req.param("id"));
     if (!trip) return c.json(notFound, 404);
-    const [items, packing, jobs, home] = await Promise.all([store.listItems(trip.id), store.listPacking(trip.id), ops.jobs(trip), store.home()]);
+    const [items, packing, packingRemoved, jobs, home] = await Promise.all([store.listItems(trip.id), store.listPacking(trip.id), store.listRemovedPacking(trip.id), ops.jobs(trip), store.home()]);
     // Places not looked up yet (null) are on their way: the page checks back while there are some.
     const routes = ops.locator?.routes;
     const locating = items.filter((i) => (mapsOn && ((i.place && !i.placeGeo) || (i.toPlace && !i.toGeo))) || needsRoute(i, routes)).length;
@@ -121,6 +122,7 @@ export function travelApiRoutes({ ops, mapsOn = false, documents, folders, drive
       items,
       itinerary: itineraryDays(trip, items),
       packing,
+      packingRemoved,
       jobs,
       maps: { on: mapsOn, locating },
       home,
@@ -288,7 +290,27 @@ export function travelApiRoutes({ ops, mapsOn = false, documents, folders, drive
     const item = await store.updatePacking(c.req.param("id"), PackingFields.partial().extend({ packed: z.boolean().optional() }).parse(await c.req.json()));
     return item ? c.json(item) : c.json(notFound, 404);
   });
-  app.delete("/travel/packing/:id", async (c) => ((await store.deletePacking(c.req.param("id"))) ? c.json({ ok: true }) : c.json(notFound, 404)));
+  /** Off the list, but kept with the trip: it can be put back, and nothing else puts it back. */
+  app.delete("/travel/packing/:id", async (c) => {
+    const item = await store.getPacking(c.req.param("id"));
+    const [removed] = item ? await ops.removePacking(item.tripId, [item.id], "dave") : [];
+    return removed ? c.json(removed) : c.json(notFound, 404);
+  });
+  /** Why it was taken off. What isn't only for this trip goes in that person's packing rules (rules: the brain note). */
+  app.post("/travel/packing/:id/removed", async (c) => {
+    const done = await ops.explainRemoval(c.req.param("id"), RemoveWhy.parse(await c.req.json()));
+    return done ? c.json(done) : c.json(notFound, 404);
+  });
+  /** There were too many of it: back on the list with a lower number, which goes in the packing rules too. */
+  app.post("/travel/packing/:id/fewer", async (c) => {
+    const { qty } = z.object({ qty: z.number().int().min(1) }).parse(await c.req.json());
+    const done = await ops.lowerPacking(c.req.param("id"), qty);
+    return done ? c.json(done) : c.json(notFound, 404);
+  });
+  app.post("/travel/packing/:id/restore", async (c) => {
+    const item = await ops.restorePacking(c.req.param("id"));
+    return item ? c.json(item) : c.json(notFound, 404);
+  });
   app.post("/travel/trips/:id/apply", async (c) => {
     const { templates } = z.object({ templates: z.array(z.string()).min(1).max(10) }).parse(await c.req.json());
     return c.json(await ops.applyTemplates(c.req.param("id"), templates, "dave"));

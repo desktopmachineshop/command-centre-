@@ -1,11 +1,11 @@
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { formatUkDate } from "@cc/pa";
 import { z } from "zod";
-import { runTravelAction, TRAVEL_ACTIONS, type TravelActionType } from "./actions";
+import { runTravelAction, TRAVEL_ACTIONS, type TravelActionType, removedText } from "./actions";
 import { DOCUMENT_LABELS, documentChecks, type TravelDocuments } from "./documents";
 import type { TripFolders } from "./folders";
 import type { Geocoder } from "./geo";
-import { itineraryText, type PackingItem, packingName, tripLine, tripNights } from "./model";
+import { itineraryText, type PackingItem, keptOff, packingName, tripLine, tripNights } from "./model";
 import type { TravelOps } from "./ops";
 import { lessonsText, reviewText } from "./review";
 import { distanceKm, tripPoints, tripStops } from "./stops";
@@ -168,10 +168,12 @@ export function createTravelMcpServer(deps: TravelMcpDeps): McpServer {
 
   server.registerTool(
     "packing_list",
-    { description: "A trip's packing list: each person's own by section, then what's shared, each line with its id (for tick_packing, update_packing_items and remove_packing_items) and its note.", inputSchema: { tripId: z.string(), unpackedOnly: z.boolean().default(false) } },
+    { description: "A trip's packing list: each person's own by section, then what's shared, each line with its id (for tick_packing, update_packing_items and remove_packing_items) and its note, and what was taken off it and why.", inputSchema: { tripId: z.string(), unpackedOnly: z.boolean().default(false) } },
     async ({ tripId, unpackedOnly }) => {
       if (!(await store.getTrip(tripId))) return fail("No trip with that id (list_trips).");
-      return text(packingText(await store.listPacking(tripId), { unpackedOnly }));
+      const off = keptOff(await store.listRemovedPacking(tripId));
+      const gone = off.length ? `\n\nTaken off this list; leave them off unless Dave asks for them back:\n${off.map((i) => `- ${removedText(i)}`).join("\n")}` : "";
+      return text(packingText(await store.listPacking(tripId), { unpackedOnly }) + gone);
     },
   );
 
@@ -431,7 +433,7 @@ export function createTravelMcpServer(deps: TravelMcpDeps): McpServer {
     "add_packing_items",
     {
       description:
-        "Add items to a trip's packing list (not to a template). Each line is one actual thing with the number to take: do the sums for the trip's nights and days first and put the total in qty, for each person who needs it. Never a rate (\"1 per day\") or a comment in the text: past trips' lessons go in note, things to do are add_trip_jobs.",
+        "Add items to a trip's packing list (not to a template). Each line is one actual thing with the number to take: do the sums for the trip's nights and days first and put the total in qty, for each person who needs it. Never a rate (\"1 per day\") or a comment in the text: past trips' lessons go in note, things to do are add_trip_jobs. Something Dave took off this list is left off, unless he asks for it back (putBack).",
       inputSchema: TRAVEL_ACTIONS["travel.packing.add"].schema.shape,
     },
     async (p) => write("travel.packing.add", p, `Pack: ${p.items.map((i) => i.text).join(", ").slice(0, 200)}`),
@@ -458,7 +460,7 @@ export function createTravelMcpServer(deps: TravelMcpDeps): McpServer {
     "remove_packing_items",
     {
       description:
-        "Take items off a trip's packing list for good, by id (packing_list has them): duplicates, things that don't suit the trip, or whatever Dave asks to remove. To say something is in the bag, use tick_packing instead. Only this trip's list changes: the templates stay as they are, and an item that came from a template comes back if that template is applied to the trip again.",
+        "Take items off a trip's packing list, by id (packing_list has them): duplicates, things that don't suit the trip, or whatever Dave asks to remove. When Dave asks, always give the reason (this_trip if he didn't say): it stays off this list, and any reason but this_trip is added to that person's packing rules in the brain for you. Your own tidying needs none. Too many of a thing: lower its number with update_packing_items. To say something is in the bag, use tick_packing. The templates stay as they are.",
       inputSchema: TRAVEL_ACTIONS["travel.packing.remove"].schema.shape,
     },
     async (p) => {

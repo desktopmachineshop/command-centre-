@@ -4203,6 +4203,32 @@ a.card.trip-card:hover {
   font-size: var(--fs-sm);
   color: var(--text-2);
 }
+/* Where an item was, just after its cross. */
+.travel-page .todo-list li.packing-removed {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-2);
+  padding: var(--sp-3) 0;
+}
+.packing-removed:focus {
+  outline: none;
+}
+.packing-removed p {
+  margin: 0;
+}
+.packing-removed .chip {
+  padding-left: 14px;
+}
+.packing-why {
+  display: block;
+}
+.packing-count {
+  width: 5em;
+}
+/* Under the name, past its tick box. */
+.packing-lowered {
+  margin: 0 0 var(--sp-2) calc(22px + var(--sp-3));
+}
 .packing-people .chip {
   padding-left: 14px;
   font-variant-numeric: tabular-nums;

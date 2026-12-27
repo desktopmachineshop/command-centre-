@@ -160,6 +160,80 @@ describe.skipIf(!DB_URL)("travel store", () => {
     expect(await store.listPacking(t.id)).toHaveLength(0);
   });
 
+  it("keeps what's taken off a list, with why, and puts it back only when asked", async () => {
+    const t = await lisbon();
+    const tpl = await store.createTemplate("City break", "packing");
+    await store.addTemplateItems(tpl.id, [{ text: "Socks", perPerson: true, perNight: 1 }, { text: "Umbrella" }]);
+    const other = await store.createTemplate("Rain", "packing");
+    await store.addTemplateItems(other.id, [{ text: "umbrella" }, { text: "Wellies" }]);
+    const said: string[] = [];
+    ops.onPackingLesson = async (trip, now, before) => {
+      said.push(`${trip.title}: ${now?.reason ?? "-"} (was ${before?.reason ?? "-"})`);
+      return now?.reason === "never" ? "personal/packing/noah.md" : null;
+    };
+    const list = await store.applyPackingTemplate(t.id, tpl.id);
+    const id = (text: string, who: string | null = null) => list.find((p) => p.text === text && p.traveller === who)!.id;
+    await store.setPacked(t.id, [id("Socks", "Noah")], true);
+
+    await ops.removePacking(t.id, [id("Socks", "Noah"), id("Umbrella")], "dave");
+    expect((await store.listPacking(t.id)).map((p) => `${p.text} ${p.traveller}`)).toEqual(["Socks Dave"]);
+    expect((await store.listTrips())[0]).toMatchObject({ packed: 0, toPack: 1 });
+    expect(said).toEqual([]);
+    // It's off: not ticked, changed or taken off again.
+    expect(await store.setPacked(t.id, [id("Umbrella")], true)).toBe(0);
+    expect(await store.updatePacking(id("Umbrella"), { text: "Parasol" })).toBeNull();
+    expect(await ops.removePacking(t.id, [id("Umbrella")], "dave")).toEqual([]);
+    // Neither its own template nor another with the same thing brings it back.
+    expect(await store.applyPackingTemplate(t.id, tpl.id)).toHaveLength(0);
+    expect((await store.applyPackingTemplate(t.id, other.id)).map((p) => p.text)).toEqual(["Wellies"]);
+
+    // Why, said afterwards, then changed.
+    expect(await ops.explainRemoval(id("Umbrella"), { reason: "this_trip" })).toMatchObject({ item: { reason: "this_trip", removedBy: "dave" }, rules: null });
+    expect(await ops.explainRemoval(id("Socks", "Noah"), { reason: "other", words: "Too  itchy" })).toMatchObject({ item: { reason: "other", words: "Too itchy", qty: 5 } });
+    expect(await ops.explainRemoval(id("Socks", "Noah"), { reason: "never" })).toMatchObject({ rules: "personal/packing/noah.md" });
+    await expect(ops.explainRemoval(id("Umbrella"), { reason: "other", words: " " })).rejects.toThrow(/say why/);
+    expect(await ops.explainRemoval(id("Socks", "Dave"), { reason: "never" })).toBeNull();
+    expect(said).toEqual(["Lisbon: this_trip (was -)", "Lisbon: other (was -)", "Lisbon: never (was other)"]);
+
+    // The agent sees what's off and why, and can't put it back by mistake.
+    const { call } = await mcp(null);
+    const seen = (await call("packing_list", { tripId: t.id })).text;
+    expect(seen).toMatch(/Taken off this list[^]*- Socks ×5 \(Noah\): never pack it/);
+    expect(seen).toContain("- Umbrella: not this trip");
+    const tried = await call("add_packing_items", { tripId: t.id, items: [{ text: "umbrella" }, { text: "socks", traveller: "Noah" }, { text: "Hat" }] });
+    expect(tried.text).toContain("Added 1 item to the packing list. Left off, because they were taken off this list");
+    expect((await store.listPacking(t.id)).map((p) => p.text)).toEqual(["Socks", "Wellies", "Hat"]);
+    expect((await call("add_packing_items", { tripId: t.id, items: [{ text: "Umbrella" }], putBack: true })).text).toBe("Added 1 item to the packing list.");
+    expect((await store.listRemovedPacking(t.id)).map((p) => p.text)).toEqual(["Socks"]);
+
+    // Undone: back where it was, still ticked, and what was said is taken back.
+    expect(await ops.restorePacking(id("Socks", "Noah"))).toMatchObject({ packed: true, qty: 5 });
+    expect(said.at(-1)).toBe("Lisbon: - (was never)");
+    expect((await store.listPacking(t.id)).map((p) => `${p.text} ${p.traveller ?? ""}`.trim())).toEqual(["Socks Dave", "Socks Noah", "Wellies", "Hat", "Umbrella"]);
+    expect(await ops.restorePacking(id("Socks", "Noah"))).toBeNull();
+    expect(await store.listRemovedPacking(t.id)).toEqual([]);
+
+    // Too many isn't unwanted: it goes back with fewer.
+    await ops.removePacking(t.id, [id("Socks", "Noah")], "dave");
+    for (const qty of [5, 6]) await expect(ops.lowerPacking(id("Socks", "Noah"), qty)).rejects.toThrow(/fewer than 5/);
+    expect(await ops.lowerPacking(id("Socks", "Noah"), 3)).toMatchObject({ item: { text: "Socks", qty: 3, packed: true } });
+    expect(said.at(-1)).toBe("Lisbon: too_many (was -)");
+    expect(await ops.lowerPacking(id("Socks", "Noah"), 2)).toBeNull();
+    expect(await store.listRemovedPacking(t.id)).toEqual([]);
+
+    // The agent, told by Dave, says why too; its own tidying doesn't keep a thing off.
+    const now = await store.listPacking(t.id);
+    const at = (text: string) => now.find((p) => p.text === text)!.id;
+    await call("remove_packing_items", { tripId: t.id, ids: [at("Hat")], words: "It lives in the car" });
+    await call("remove_packing_items", { tripId: t.id, ids: [at("Wellies")] });
+    expect(said.at(-1)).toBe("Lisbon: other (was -)");
+    const after = (await call("packing_list", { tripId: t.id })).text;
+    expect(after).toContain('- Hat: "It lives in the car"');
+    expect(after.split("Taken off this list")[1]).not.toContain("Wellies");
+    expect((await call("remove_packing_items", { tripId: t.id, ids: [at("Umbrella")], reason: "other" })).isError).toBe(true);
+    expect((await store.listPacking(t.id)).map((p) => p.text)).toContain("Umbrella");
+  });
+
   it("lets a trusted run put numbers, names and notes right on a packing list, and on a template", async () => {
     const t = await lisbon();
     const other = await store.createTrip({ title: "Porto" }, "dave");
