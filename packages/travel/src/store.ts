@@ -737,9 +737,9 @@ export class PgTravelStore {
 
   /**
    * A packing template onto a trip, sized for its dates, travellers and tags. Lines the trip
-   * already has from the same template item (and traveller) are skipped, so it can be applied
-   * again after adding a traveller or changing the dates. So is
-   * what was taken off the trip's list, whichever template it's on.
+   * already has (from the same template item, or the same thing for that person) are skipped, so it
+   * can be applied again after adding a traveller or changing the dates. So is what was taken off
+   * the trip's list, whichever template it's on.
    */
   async applyPackingTemplate(tripId: string, templateId: string): Promise<PackingItem[]> {
     const trip = await this.getTrip(tripId);
@@ -749,11 +749,12 @@ export class PgTravelStore {
     if (template.kind !== "packing") throw new TravelInputError(`${template.name} is a tasks template: its items go on the to-do list`);
     const removed = await this.listRemovedPacking(tripId);
     const off = keptOff(removed);
-    const existing = [...(await this.listPacking(tripId)), ...removed].filter((p) => p.templateItemId);
+    const list = await this.listPacking(tripId);
+    const existing = [...list, ...removed].filter((p) => p.templateItemId);
     // A line that isn't one each is there already whoever it has since been given to.
     const each = new Set(template.items.filter((i) => i.perPerson).map((i) => i.id));
     const has = (l: PackingLine) => existing.some((p) => p.templateItemId === l.templateItemId && (l.traveller == null || !each.has(l.templateItemId) || p.traveller === l.traveller));
-    const lines = expandPackingTemplate(template.items, trip).filter((l) => !has(l) && !off.some((x) => sameThing(x, l)));
+    const lines = expandPackingTemplate(template.items, trip).filter((l) => !has(l) && ![...list, ...off].some((x) => sameThing(x, l)));
     return this.addPacking(tripId, lines.map((l) => ({ ...l, templateId: template.id })));
   }
 

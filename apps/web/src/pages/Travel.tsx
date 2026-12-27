@@ -1306,7 +1306,7 @@ const PACKING_ASK =
   "Generate the packing list for this trip. Base it on where we're going, the usual weather then, who's going and their packing rules, the itinerary, my templates and past trips. One actual thing to a line, with how many to take worked out, and what past trips taught us in the notes.";
 /** What Dave sees he has asked for, in the trip's chat: a list already begun is added to, never swept away. */
 const packingAsk = (started: boolean) =>
-  `${PACKING_ASK} ${started ? "There are things on it already: leave them there, put right any numbers and comments in them, add only what's missing and not what I took off, and tell me about anything that looks doubled up or doesn't suit the trip." : "Tell me in a line or two what you based it on."}`;
+  `${PACKING_ASK} ${started ? "There are things on it already: leave them there, give anything grouped on one line a line each, put right any numbers, comments and whose things are, add only what's missing and not what I took off, and tell me about anything that looks doubled up or doesn't suit the trip." : "Tell me in a line or two what you based it on."}`;
 
 /** Asks the travel agent, in the trip's own chat, to write the packing list; it fills in here as the agent works. */
 function GeneratePacking({ api, tripId, started, run }: { api: Api; tripId: string; started: boolean; run: Run }) {

@@ -193,7 +193,9 @@ Each step is useful on its own and ships as its own PR:
    which the agent starts, follows and keeps up to date (the `trip-planning` skill has the layout).
    Each traveller has a list of their own, by the item's `traveller`, which a template's item can
    have too (migration `0040_travel_packing_people`); a name written into the text or the section is
-   moved to it on saving (`tagOwner`). What's taken off a list is kept with why (migration
+   moved to it on saving (`tagOwner`). The agent's lines are checked (`lineProblem`): more than one
+   thing, a personal thing with nobody on it, or a job is refused, saying what to do instead; what
+   Dave types himself never is. What's taken off a list is kept with why (migration
    `0041_travel_packing_removed`): the cross offers Undo and a few reasons, nothing puts it back
    unasked ("Too many" does, with a lower number), and a reason that outlasts the trip is written straight into that person's packing rules
    (`apps/server/src/packing-rules-note.ts`), with what's shared in `personal/packing/shared.md`.

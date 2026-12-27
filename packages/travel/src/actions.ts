@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { type CreatedBy, type RemovedItem, ITEM_KINDS, ITEM_STATUSES, itemLine, keptOff, packingName, reasonText, REMOVE_REASONS, sameThing, tagOwner, TEMPLATE_KINDS, TRIP_STATUSES, tripLine } from "./model";
+import { type CreatedBy, type RemovedItem, ITEM_KINDS, ITEM_STATUSES, itemLine, keptOff, lineProblem, packingName, reasonText, REMOVE_REASONS, sameThing, tagOwner, TEMPLATE_KINDS, TRIP_STATUSES, tripLine } from "./model";
 import type { TravelOps } from "./ops";
 import { ReviewFields, reviewText } from "./review";
 import { TravelInputError } from "./store";
@@ -44,7 +44,8 @@ export const ItemUpdate = ItemFields.partial().extend({ id: z.string() });
 export const ById = z.object({ id: z.string() });
 
 /** What a line on a list may be: the thing itself. Everything else about it has a field of its own. */
-const THING = "The thing itself and nothing else, a few words: Socks, Muslins, Phone charger. One thing a line. No brackets, reasons, rates, names of people, 'or', '/' or 'if needed'";
+const THING = "The thing itself and nothing else, a few words: Socks, Muslins, Phone charger. One thing a line: Toothbrush and Toothpaste are two. No brackets, reasons, rates, names of people, 'and', 'or', '/' or 'if needed'";
+const AS_IS = "Only for a line that was refused and is right as it is, such as one thing with 'and' in its name";
 const NOTE = "What past trips taught about it, shown when Dave points at the item: one a line, starting with the trip (\"Dublin 2026: didn't pack enough\"). Replaces the note there. Only what a review or Dave said; empty for most things";
 const SECTION = "The kind of thing: Clothes, Toiletries, Tech, Documents… Never a person's name, which goes in traveller";
 
@@ -59,28 +60,30 @@ export const TemplateItemFields = z.object({
   daysBefore: opt(z.number().int().min(0).max(365)).describe("tasks templates: due this many days before leaving"),
   note: z.string().max(1000).optional().describe(NOTE),
 });
+/** As an agent writes them: checked to be one thing each (lineProblem) unless it says that one is. */
+const asIs = { asIs: z.boolean().optional().describe(AS_IS) };
 export const TemplateSave = z.object({
   name: z.string().trim().min(1).max(60),
   kind: z.enum(TEMPLATE_KINDS).optional().describe("packing (default for a new template) | tasks"),
-  items: z.array(TemplateItemFields).max(200).default([]),
+  items: z.array(TemplateItemFields.extend(asIs)).max(200).default([]),
 });
 export const TemplatesApply = z.object({ tripId: z.string(), templates: z.array(z.string()).min(1).max(10).describe("Template names or ids") });
 export const PackingFields = z.object({
   text: z.string().trim().min(1).max(200).describe(THING),
   section: z.string().max(60).optional().describe(SECTION),
-  traveller: opt(z.string().max(60)).describe("Whose it is, by first name (the dog too): it goes on their own list. None only for something shared"),
+  traveller: opt(z.string().max(60)).describe("Whose it is, by first name (the dog too): it goes on their own list. Clothes, coats, hats, gloves, toothbrushes, deodorant: always somebody's, a line each. None only for something really shared, like toothpaste"),
   qty: opt(z.number().int().min(1).max(999)).describe("How many to take for the whole trip, worked out from its nights and days, spares included; none for just one"),
   note: z.string().max(1000).optional().describe(NOTE),
 });
 export const PackingAdd = z.object({
   tripId: z.string(),
-  items: z.array(PackingFields).min(1).max(100),
+  items: z.array(PackingFields.extend(asIs)).min(1).max(100),
   putBack: z.boolean().optional().describe("Only when Dave asks for something back that was taken off this trip's list; without it, those are left off"),
 });
 export const PackingTick = z.object({ tripId: z.string(), ids: z.array(z.string()).min(1).max(200), packed: z.boolean().default(true) });
 export const PackingUpdate = z.object({
   tripId: z.string(),
-  items: z.array(PackingFields.partial().extend({ id: z.string() })).min(1).max(200).describe("Each item's id (packing_list has them) with only the fields to change"),
+  items: z.array(PackingFields.partial().extend({ id: z.string(), ...asIs })).min(1).max(200).describe("Each item's id (packing_list has them) with only the fields to change"),
 });
 /** Why something is taken off, by Dave with its cross or by an agent he told. */
 export const RemoveWhy = z.object({
@@ -98,12 +101,23 @@ export const ReviewSave = ReviewFields.extend({ tripId: z.string() });
 interface TravelAction<S extends z.ZodTypeAny> {
   description: string;
   schema: S;
+  /** What to put right first, when it's refused: also before it waits for Dave as a proposal. */
+  check?(ops: TravelOps, p: z.infer<S>): Promise<string | null>;
   run(ops: TravelOps, p: z.infer<S>, createdBy: CreatedBy): Promise<string>;
 }
 const action = <S extends z.ZodTypeAny>(a: TravelAction<S>) => a;
 
 /** "Wool hat (Dave): never pack it". */
 export const removedText = (i: RemovedItem) => `${packingName(i)}${reasonText(i) ? `: ${reasonText(i)}` : ""}`;
+
+/** Refuses packing lines that aren't one actual thing on the right person's list, saying what to do with each. */
+function refuse(lines: { text: string; owned: boolean; asIs?: boolean }[]): string | null {
+  const wrong = lines.flatMap(({ text, owned, asIs }) => {
+    const problem = asIs ? null : lineProblem(text, owned);
+    return problem ? [`- "${text}": ${problem}`] : [];
+  });
+  return wrong.length ? `Nothing was saved. Put these right and send them all again:\n${wrong.join("\n")}` : null;
+}
 
 const must = <T>(v: T | null, what: string): T => {
   if (v == null) throw new TravelInputError(`no ${what} with that id`);
@@ -154,6 +168,19 @@ export const TRAVEL_ACTIONS = {
     description:
       "Create a re-usable list template, or add and change items on one. payload: { name, kind? (packing | tasks), items: [{ text, section?, perPerson?, traveller?, perNight?, maxQty?, tags?, daysBefore?, note? }] }",
     schema: TemplateSave,
+    check: async (ops, p) => {
+      const t = await ops.store.findTemplate(p.name);
+      if ((t?.kind ?? p.kind ?? "packing") !== "packing") return null;
+      const names = await ops.store.travellerNames();
+      // A line it already has can still be given a rule or a note.
+      const known = new Set(t?.items.map((i) => i.text.trim().toLowerCase()));
+      return refuse(
+        p.items
+          .filter((i) => !known.has(i.text.toLowerCase()))
+          .map((i) => ({ ...(i.perPerson ? i : tagOwner(i, names)), asIs: i.asIs }))
+          .map((i) => ({ text: i.text, owned: !!(i.perPerson || i.traveller), asIs: i.asIs })),
+      );
+    },
     run: async (ops, p) => {
       let t = await ops.store.findTemplate(p.name);
       const made = !t;
@@ -175,7 +202,7 @@ export const TRAVEL_ACTIONS = {
       const fresh: typeof p.items = [];
       let changed = 0;
       let same = 0;
-      for (const given of p.items) {
+      for (const { asIs: _asIs, ...given } of p.items) {
         const item = given.perPerson ? given : tagOwner(given, names);
         const old = existing(item);
         const { text: _text, section: _section, ...rules } = item;
@@ -200,6 +227,10 @@ export const TRAVEL_ACTIONS = {
   "travel.packing.add": action({
     description: "Add items to a trip's packing list. payload: { tripId, items: [{ text, section?, traveller?, qty?, note? }], putBack? }",
     schema: PackingAdd,
+    check: async (ops, p) => {
+      const names = (await ops.store.getTrip(p.tripId))?.travellers ?? [];
+      return refuse(p.items.map((i) => tagOwner(i, names)).map((i) => ({ text: i.text, owned: !!i.traveller, asIs: i.asIs })));
+    },
     run: async (ops, p) => {
       const trip = must(await ops.store.getTrip(p.tripId), "trip");
       const off = p.putBack ? [] : keptOff(await ops.store.listRemovedPacking(p.tripId));
@@ -222,12 +253,26 @@ export const TRAVEL_ACTIONS = {
   "travel.packing.update": action({
     description: "Change items on a trip's packing list. payload: { tripId, items: [{ id, text?, section?, traveller?, qty?, note? }] }",
     schema: PackingUpdate,
+    check: async (ops, p) => {
+      const trip = await ops.store.getTrip(p.tripId);
+      const list = new Map((await ops.store.listPacking(p.tripId)).map((i) => [i.id, i]));
+      // Only what it's called and whose it is: a number or a note can be put right on any line.
+      const named = p.items.filter((i) => i.text !== undefined || i.traveller !== undefined);
+      return refuse(
+        named.flatMap(({ id, asIs, text, section, traveller }) => {
+          const now = list.get(id);
+          if (!now) return [];
+          const next = tagOwner({ text: text ?? now.text, section: section ?? now.section, traveller: traveller === undefined ? now.traveller : traveller }, trip?.travellers ?? []);
+          return [{ text: next.text, owned: !!next.traveller, asIs }];
+        }),
+      );
+    },
     run: async (ops, p) => {
       const list = new Set((await ops.store.listPacking(p.tripId)).map((i) => i.id));
       const missing = p.items.filter((i) => !list.has(i.id));
       if (missing.length) throw new TravelInputError(`nothing changed: not on this trip's packing list (packing_list has the ids): ${missing.map((i) => i.id).join(", ")}`);
       const changed = [];
-      for (const { id, ...patch } of p.items) changed.push(must(await ops.store.updatePacking(id, patch), "packing item"));
+      for (const { id, asIs: _asIs, ...patch } of p.items) changed.push(must(await ops.store.updatePacking(id, patch), "packing item"));
       return `Changed ${changed.length} item${changed.length === 1 ? "" : "s"} on the packing list: ${changed.map(packingName).join(", ")}.`;
     },
   }),
@@ -268,6 +313,18 @@ function parse<T>(schema: z.ZodType<T>, payload: unknown): T {
 
 /** Runs a travel action now and describes what it did. */
 export async function runTravelAction(ops: TravelOps, type: TravelActionType, payload: unknown, createdBy: CreatedBy): Promise<string> {
+  const wrong = await checkTravelAction(ops, type, payload);
+  if (wrong) throw new TravelInputError(wrong);
+  return executeTravelAction(ops, type, payload, createdBy);
+}
+
+/** What an agent has to put right before this is done, or waits for Dave; null when it's fine. */
+export async function checkTravelAction(ops: TravelOps, type: TravelActionType, payload: unknown): Promise<string | null> {
+  const a = TRAVEL_ACTIONS[type] as TravelAction<z.ZodTypeAny>;
+  return (await a.check?.(ops, parse(a.schema, payload))) ?? null;
+}
+
+async function executeTravelAction(ops: TravelOps, type: TravelActionType, payload: unknown, createdBy: CreatedBy): Promise<string> {
   const a = TRAVEL_ACTIONS[type] as TravelAction<z.ZodTypeAny>;
   const done = await a.run(ops, parse(a.schema, payload), createdBy);
   ops.changed();
@@ -284,7 +341,8 @@ export function createTravelExecutors(ops: TravelOps) {
         validate(payload: Record<string, unknown>) {
           parse(TRAVEL_ACTIONS[type].schema as z.ZodTypeAny, payload);
         },
-        execute: (payload: Record<string, unknown>) => runTravelAction(ops, type, payload, "agent"),
+        // Checked when it was proposed: what Dave has approved is done as it stands.
+        execute: (payload: Record<string, unknown>) => executeTravelAction(ops, type, payload, "agent"),
       },
     ]),
   );

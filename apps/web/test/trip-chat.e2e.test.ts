@@ -454,7 +454,7 @@ describe.skipIf(!existsSync(CHROMIUM))("Trip chat (Playwright)", () => {
       state.busy = false;
       await generate.click();
       await expect.poll(() => state.posted.length).toBe(2);
-      expect(state.posted[1]).toContain("leave them there, put right any numbers and comments in them, add only what's missing");
+      expect(state.posted[1]).toContain("leave them there, give anything grouped on one line a line each");
 
       // Each person has their own list, the dog too, with what's shared after them in its own categories.
       state.packing = [
