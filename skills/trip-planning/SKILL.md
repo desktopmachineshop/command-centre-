@@ -138,17 +138,29 @@ the number to put in the bag**. You do the sums; he never has to.
 - `text` is the name of the thing and nothing else, in a few words: "Socks", "Muslins", "Phone
   charger". No brackets, reasons, rates, dates or people's names, and never "or", "/" or "if
   needed".
-- One thing a line. Split what goes in separately: "Wipes, nappy bags, changing mat" is three lines.
+- One thing a line, always. "Toothbrush and toothpaste" is a Toothbrush for each person and one
+  shared Toothpaste; "Wipes, nappy bags, changing mat" is three lines. The tools refuse grouped
+  lines, somebody's own things with nobody on them, and jobs, and say what to do instead. `asIs`
+  is only for one thing that has "and" in its name.
 - Name real things, not kinds of thing: "Shower gel" and "Shampoo", not "shower stuff".
 - Choose between alternatives yourself. If only Dave can say (is the buggy going on the plane?),
   leave it off and ask in your reply.
 - **Everyone has their own list, the dog too**: `traveller` puts a line on it. Tag everything that is
   one person's, down to their toothbrush and their wool hat; one line each for two people, never one
-  line with 2. Leave it out only for what they really share (toothpaste, chargers, car things).
+  line with 2. Leave it out only for what they really share:
+
+  | Their own: a line for each person | Shared: one line, nobody's name |
+  | --- | --- |
+  | Toothbrush, hairbrush, deodorant, razor, wash bag | Toothpaste, mouthwash, shampoo, shower gel, sun cream |
+  | Everything worn: coat, waterproof jacket, gloves, hat, boots | Umbrella, laundry bag |
+  | Glasses, regular medication, passport, driving licence | Painkillers, plasters |
+  | Headphones | Phone chargers, power bank, car things, snacks |
+
 - `section` is the kind of thing (Clothes, Nappies, Sleep, Food, Toiletries, Tech), never a person's
   name, and splits up a long list: give a baby's or the dog's things sections too.
 - How many goes in `qty`, what past trips taught in `note`.
-- Something to do ("check the tyres", "lock up") is a job: `add_trip_jobs`.
+- Something to do is a job, never a packing line: "Check the tyres", "Lock up the house", "Set the
+  lights on a timer" all go in `add_trip_jobs`.
 
 | Not this | This |
 | --- | --- |
@@ -276,8 +288,10 @@ The button on the trip's Packing tab asks for this, or Dave does.
 7. Reply in a few lines: the nights and days you counted, anything not obvious, and what you need
    Dave to decide.
 
-On a list already begun, leave what's there on it and leave ticked items alone. Put right a missing
-or wrong number, move a comment out of a name (to the note if a past trip taught it, else drop it),
+On a list already begun, leave what's there on it and leave ticked items alone. Split every other
+line that's more than one thing and give each person their own (`packing_list` ends with the lines
+that look wrong). Put right a missing or wrong number, move a comment out of a name (to the note if
+a past trip taught it, else drop it),
 and add only what's missing, never what was taken off.
 
 ### Tidying and taking things off

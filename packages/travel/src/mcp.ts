@@ -1,11 +1,11 @@
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { formatUkDate } from "@cc/pa";
 import { z } from "zod";
-import { runTravelAction, TRAVEL_ACTIONS, type TravelActionType, removedText } from "./actions";
+import { checkTravelAction, runTravelAction, TRAVEL_ACTIONS, type TravelActionType, removedText } from "./actions";
 import { DOCUMENT_LABELS, documentChecks, type TravelDocuments } from "./documents";
 import type { TripFolders } from "./folders";
 import type { Geocoder } from "./geo";
-import { itineraryText, type PackingItem, keptOff, packingName, tripLine, tripNights } from "./model";
+import { itineraryText, type PackingItem, keptOff, lineProblem, packingName, tripLine, tripNights } from "./model";
 import type { TravelOps } from "./ops";
 import { lessonsText, reviewText } from "./review";
 import { distanceKm, tripPoints, tripStops } from "./stops";
@@ -77,6 +77,8 @@ export function createTravelMcpServer(deps: TravelMcpDeps): McpServer {
       // Check it now, so a bad proposal fails here rather than when Dave approves it.
       const parsed = (TRAVEL_ACTIONS[type].schema as z.ZodTypeAny).safeParse(payload);
       if (!parsed.success) return fail(`Invalid: ${parsed.error.issues.map((i) => `${i.path.join(".")} ${i.message}`).join("; ")}`);
+      const wrong = await checkTravelAction(ops, type, payload);
+      if (wrong) return fail(wrong);
       const p = await deps.propose({ vertical: "personal", taskId: caller.taskId ?? null, actionType: type, summary, payload });
       return text(
         `This task was triggered by outside (${source}) input, so the change was not made: it is proposal ${p.id} (${p.status === "pending" ? "waiting for Dave's approval" : p.status}).`,
@@ -173,7 +175,13 @@ export function createTravelMcpServer(deps: TravelMcpDeps): McpServer {
       if (!(await store.getTrip(tripId))) return fail("No trip with that id (list_trips).");
       const off = keptOff(await store.listRemovedPacking(tripId));
       const gone = off.length ? `\n\nTaken off this list; leave them off unless Dave asks for them back:\n${off.map((i) => `- ${removedText(i)}`).join("\n")}` : "";
-      return text(packingText(await store.listPacking(tripId), { unpackedOnly }) + gone);
+      const list = await store.listPacking(tripId);
+      const odd = list.flatMap((i) => {
+        const problem = i.packed ? null : lineProblem(i.text, !!i.traveller);
+        return problem ? [`- ${packingName(i)} (id ${i.id}): ${problem}`] : [];
+      });
+      const fix = odd.length ? `\n\nThese don't look right. When you're working on this list, fix the ones that are wrong (rename the line to its first thing, then add the others):\n${odd.join("\n")}` : "";
+      return text(packingText(list, { unpackedOnly }) + gone + fix);
     },
   );
 
@@ -433,7 +441,7 @@ export function createTravelMcpServer(deps: TravelMcpDeps): McpServer {
     "add_packing_items",
     {
       description:
-        "Add items to a trip's packing list (not to a template). Each line is one actual thing with the number to take: do the sums for the trip's nights and days first and put the total in qty, for each person who needs it. Never a rate (\"1 per day\") or a comment in the text: past trips' lessons go in note, things to do are add_trip_jobs. Something Dave took off this list is left off, unless he asks for it back (putBack).",
+        "Add items to a trip's packing list (not to a template). Each line is one actual thing with the number to take (Toothbrush and Toothpaste are two lines), on the list of whoever it belongs to: clothes, coats, gloves, hats and toothbrushes are never shared. Do the sums for the trip's nights and days first and put the total in qty, for each person who needs it. Never a rate (\"1 per day\") or a comment in the text: past trips' lessons go in note, things to do (lock up the house) are add_trip_jobs. Lines that break this are refused. Something Dave took off this list is left off, unless he asks for it back (putBack).",
       inputSchema: TRAVEL_ACTIONS["travel.packing.add"].schema.shape,
     },
     async (p) => write("travel.packing.add", p, `Pack: ${p.items.map((i) => i.text).join(", ").slice(0, 200)}`),

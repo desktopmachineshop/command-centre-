@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { expandPackingTemplate, expandTasksTemplate, itineraryDays, itineraryText, packQuantity, tagOwner, type TemplateItem, type Trip, type TripItem, tripNights } from "../src";
+import { lineProblem, expandPackingTemplate, expandTasksTemplate, itineraryDays, itineraryText, packQuantity, tagOwner, type TemplateItem, type Trip, type TripItem, tripNights } from "../src";
 
 const tItem = (over: Partial<TemplateItem>): TemplateItem => ({
   id: over.text ?? "x",
@@ -171,5 +171,21 @@ describe("itinerary", () => {
     expect(t).toContain("- 07:10–10:40 [flight] Flight out BRS → LIS (Europe/London → Europe/Lisbon)");
     expect(t).toContain("- staying at Hotel Avenida, Av. da Liberdade");
     expect(t).toContain("No date yet:");
+  });
+
+  it("tells one actual thing on the right list from groups, kinds of thing, personal things and jobs", () => {
+    const kind = (text: string, owned = false) => {
+      const p = lineProblem(text, owned);
+      return p === null ? "ok" : p.startsWith("more than") ? "group" : p.startsWith("something to do") ? "job" : p.startsWith("each person") ? "own" : p.startsWith("a kind") ? "kind" : "brackets";
+    };
+    const all = (texts: string[], owned = false) => [...new Set(texts.map((t) => kind(t, owned)))];
+    expect(all(["Toothbrush and toothpaste", "Umbrella / waterproofs", "Wipes, nappy bags, changing mat", "Sleeping bag or pyjamas", "Rug & throw", "Trousers/jeans"], true)).toEqual(["group"]);
+    expect(all(["Shower stuff", "Baby toiletries", "Swimming things"], true)).toEqual(["kind"]);
+    expect(all(["Lock up the house", "Lock up", "Check the tyres", "Set the lights on a timer", "Turn off the heating", "Charge the car", "Charge car", "Top up screenwash", "Tyre pressures checked", "Buy snacks"])).toEqual(["job"]);
+    expect(all(["Underwear (4 days)", "Hat (if cold)"], true)).toEqual(["brackets"]);
+    const own = ["Toothbrush", "Tooth brush", "Hairbrush", "Deodorant", "Warm coat", "Waterproofs", "Waterproof jacket", "Gloves", "Hat", "Wool hat", "Walking boots", "Wash bag", "Passport"];
+    expect(all(own)).toEqual(["own"]);
+    expect(all(own, true)).toEqual(["ok"]);
+    expect(all(["Toothpaste", "Mouthwash", "Shampoo", "Umbrella", "Phone chargers", "Coat hangers", "Water bottle", "Charging cable", "Toiletries bag", "Pack of cards", "Lock", "Set of cutlery", "Topper", "Laundry bag", "Packs of wipes", "Handbag", "Brandy", "Corkscrew"])).toEqual(["ok"]);
   });
 });

@@ -120,7 +120,7 @@ describe.skipIf(!DB_URL)("travel store", () => {
     const { call } = await mcp(null);
     const made = await call("create_trip", { title: "Lisbon", startDate: "2027-04-10", endDate: "2027-04-15", travellers: ["Dave"], tags: ["city"] });
     const id = /id ([0-9a-f-]{36})/.exec(made.text)![1]!;
-    await call("save_template", { name: "Weekend", items: [{ text: "Charger", section: "Tech" }, { text: "Socks", perNight: 1 }] });
+    await call("save_template", { name: "Weekend", items: [{ text: "Charger", section: "Tech" }, { text: "Socks", traveller: "Dave", perNight: 1 }] });
     expect((await call("save_template", { name: "weekend", items: [{ text: "charger", section: "tech" }] })).text).toContain("1 already on it");
     expect((await call("apply_templates", { tripId: id, templates: ["Weekend"] })).text).toContain("2 packing items");
     await call("add_trip_items", { tripId: id, items: [{ kind: "stay", title: "Hotel Avenida", start: "2027-04-10T15:00", end: "2027-04-15T11:00", startTz: "Europe/Lisbon" }] });
@@ -200,16 +200,16 @@ describe.skipIf(!DB_URL)("travel store", () => {
     const seen = (await call("packing_list", { tripId: t.id })).text;
     expect(seen).toMatch(/Taken off this list[^]*- Socks ×5 \(Noah\): never pack it/);
     expect(seen).toContain("- Umbrella: not this trip");
-    const tried = await call("add_packing_items", { tripId: t.id, items: [{ text: "umbrella" }, { text: "socks", traveller: "Noah" }, { text: "Hat" }] });
+    const tried = await call("add_packing_items", { tripId: t.id, items: [{ text: "umbrella" }, { text: "socks", traveller: "Noah" }, { text: "Blanket" }] });
     expect(tried.text).toContain("Added 1 item to the packing list. Left off, because they were taken off this list");
-    expect((await store.listPacking(t.id)).map((p) => p.text)).toEqual(["Socks", "Wellies", "Hat"]);
+    expect((await store.listPacking(t.id)).map((p) => p.text)).toEqual(["Socks", "Wellies", "Blanket"]);
     expect((await call("add_packing_items", { tripId: t.id, items: [{ text: "Umbrella" }], putBack: true })).text).toBe("Added 1 item to the packing list.");
     expect((await store.listRemovedPacking(t.id)).map((p) => p.text)).toEqual(["Socks"]);
 
     // Undone: back where it was, still ticked, and what was said is taken back.
     expect(await ops.restorePacking(id("Socks", "Noah"))).toMatchObject({ packed: true, qty: 5 });
     expect(said.at(-1)).toBe("Lisbon: - (was never)");
-    expect((await store.listPacking(t.id)).map((p) => `${p.text} ${p.traveller ?? ""}`.trim())).toEqual(["Socks Dave", "Socks Noah", "Wellies", "Hat", "Umbrella"]);
+    expect((await store.listPacking(t.id)).map((p) => `${p.text} ${p.traveller ?? ""}`.trim())).toEqual(["Socks Dave", "Socks Noah", "Wellies", "Blanket", "Umbrella"]);
     expect(await ops.restorePacking(id("Socks", "Noah"))).toBeNull();
     expect(await store.listRemovedPacking(t.id)).toEqual([]);
 
@@ -224,14 +224,53 @@ describe.skipIf(!DB_URL)("travel store", () => {
     // The agent, told by Dave, says why too; its own tidying doesn't keep a thing off.
     const now = await store.listPacking(t.id);
     const at = (text: string) => now.find((p) => p.text === text)!.id;
-    await call("remove_packing_items", { tripId: t.id, ids: [at("Hat")], words: "It lives in the car" });
+    await call("remove_packing_items", { tripId: t.id, ids: [at("Blanket")], words: "It lives in the car" });
     await call("remove_packing_items", { tripId: t.id, ids: [at("Wellies")] });
     expect(said.at(-1)).toBe("Lisbon: other (was -)");
     const after = (await call("packing_list", { tripId: t.id })).text;
-    expect(after).toContain('- Hat: "It lives in the car"');
+    expect(after).toContain('- Blanket: "It lives in the car"');
     expect(after.split("Taken off this list")[1]).not.toContain("Wellies");
     expect((await call("remove_packing_items", { tripId: t.id, ids: [at("Umbrella")], reason: "other" })).isError).toBe(true);
     expect((await store.listPacking(t.id)).map((p) => p.text)).toContain("Umbrella");
+  });
+
+  it("refuses an agent's lines that aren't one thing on the right person's list, and points out the ones there", async () => {
+    const t = await lisbon();
+    const { call } = await mcp(null);
+    const add = (items: unknown[]) => call("add_packing_items", { tripId: t.id, items });
+    const bad = await add([{ text: "Toothbrush and toothpaste", qty: 3 }, { text: "Gloves" }, { text: "Lock up the house" }, { text: "Toothpaste" }]);
+    expect(bad.isError).toBe(true);
+    expect(bad.text).toMatch(/Nothing was saved[^]*"Toothbrush and toothpaste": more than one thing[^]*"Gloves": each person has their own[^]*"Lock up the house": something to do[^]*add_trip_jobs/);
+    expect(bad.text).not.toContain('"Toothpaste"');
+    expect(await store.listPacking(t.id)).toEqual([]);
+    // Whose it is can come any way it's understood; a thing with "and" in its name is let through when it says so.
+    expect((await add([{ text: "Toothbrush", traveller: "Dave" }, { text: "Toothbrush", section: "Noah" }, { text: "Noah: gloves" }, { text: "Toothpaste" }, { text: "Hide and seek game", asIs: true }])).text).toBe("Added 5 items to the packing list.");
+
+    // What's there from before, or that Dave typed himself, is pointed out unless it's in the bag.
+    const [both, wet] = await store.addPacking(t.id, [{ text: "Umbrella / waterproofs", section: "Other" }, { text: "Wallet, cards and cash" }]);
+    await store.setPacked(t.id, [wet!.id], true);
+    const odd = (await call("packing_list", { tripId: t.id })).text.split("These don't look right")[1]!;
+    expect(odd).toContain(`- Umbrella / waterproofs (id ${both!.id}): more than one thing`);
+    expect(odd).not.toContain("Wallet");
+    // Its number or note can be changed as it is, but not to another grouped name.
+    expect((await call("update_packing_items", { tripId: t.id, items: [{ id: both!.id, note: "Dublin 2026: used daily" }] })).isError).toBeFalsy();
+    expect(await call("update_packing_items", { tripId: t.id, items: [{ id: both!.id, text: "Umbrella or poncho" }] })).toMatchObject({ isError: true });
+    expect((await call("update_packing_items", { tripId: t.id, items: [{ id: both!.id, text: "Umbrella" }] })).text).toContain("Changed 1 item");
+
+    // Templates too, but what's on one already can still have its rules changed; tasks templates are for jobs.
+    const tpl = await store.createTemplate("Car", "packing");
+    await store.addTemplateItems(tpl.id, [{ text: "Rug or blanket" }, { text: "toothpaste" }]);
+    expect((await call("save_template", { name: "Car", items: [{ text: "Rug or blanket", note: "Dublin 2026: warm" }, { text: "Warm coat", perPerson: true }] })).text).toContain("1 item added, 1 changed");
+    expect(await call("save_template", { name: "Car", items: [{ text: "Warm hat" }] })).toMatchObject({ isError: true });
+    expect((await call("save_template", { name: "Leaving", kind: "tasks", items: [{ text: "Lock up and turn off the lights" }] })).isError).toBeFalsy();
+    // Applied: the toothpaste is on the list already, so it isn't doubled up.
+    await call("apply_templates", { tripId: t.id, templates: ["Car"] });
+    expect((await store.listPacking(t.id)).filter((p) => p.text.toLowerCase() === "toothpaste")).toHaveLength(1);
+
+    // From outside input it's refused before it waits for Dave.
+    const outside = await mcp("email");
+    expect(await outside.call("add_packing_items", { tripId: t.id, items: [{ text: "Hat and scarf" }] })).toMatchObject({ isError: true });
+    expect(outside.proposals).toEqual([]);
   });
 
   it("lets a trusted run put numbers, names and notes right on a packing list, and on a template", async () => {

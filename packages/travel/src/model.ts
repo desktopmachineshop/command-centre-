@@ -174,6 +174,31 @@ export function tagOwner<T extends { text: string; section?: string; traveller?:
   return { ...item, traveller: owner, text: rest ? rest[0]!.toUpperCase() + rest.slice(1) : text, ...(sameName(item.section, owner) ? { section: "" } : {}) };
 }
 
+/** More than one thing on a line: "Toothbrush and toothpaste", "Umbrella / waterproofs", "Wipes, nappy bags". */
+const GROUPED = /[,;/]|\s[&+]\s|\b(and|or|plus)\b/i;
+/** A kind of thing, not a thing: "Shower stuff", "Baby toiletries" (but a "Toiletries bag" is one). */
+const VAGUE = /\b(stuff|things|essentials|etc)\b|\btoiletries$/i;
+/** Something to do before leaving: "Lock up the house", "Check tyre pressures", "Tyre pressures checked". */
+const JOB =
+  /^(check|confirm|buy|order|remember|arrange|cancel|ask|tell|unplug|defrost|make sure)\s|^(lock|turn|switch|top|charge|fill|put|set|take|close|shut|clean|wash|water|pack|get|book|print|empty|feed)\s+(up|off|on|out|down|in|the|a|an|my|our)\b|^(lock|charge)\s+(house|car|doors?|windows?|phones?)$|\b(checked|topped up|turned off|locked|booked)$/i;
+/** What each person has their own of, by the last word: "Warm coat", "Toothbrush". */
+const OWN =
+  /\b(tooth\s?brush(es)?|hair\s?brush(es)?|deodorant|razors?|make-?up|wash bags?|underwear|pants|knickers|boxers|bras?|socks|tights|tops|t-?shirts?|shirts?|jumpers?|hoodies?|trousers|jeans|shorts|skirts?|dress(es)?|outfits?|vests?|bodysuits?|sleepsuits?|pyjamas|nightwear|coats?|jackets?|waterproofs|thermals|thermal layers?|snowsuits?|gloves|mittens|hats?|scarf|scarves|shoes|boots|trainers|wellies|sandals|slippers|swimwear|swimsuits?|sunglasses|contact lenses|passports?|driving licences?)$/i;
+
+/**
+ * What's wrong with a packing line, in words for the agent that wrote it; null when it's one actual
+ * thing, on somebody's list if it's theirs. `owned`: it has a person, or is one for each of them.
+ */
+export function lineProblem(text: string, owned: boolean): string | null {
+  const t = text.trim();
+  if (JOB.test(t)) return "something to do, not to pack: put it on the trip's jobs with add_trip_jobs";
+  if (/[()]/.test(t)) return "just the thing itself, without the brackets: how many goes in qty, a past trip's lesson in note";
+  if (GROUPED.test(t)) return "more than one thing: give each its own line (choose, if they're alternatives)";
+  if (VAGUE.test(t)) return "a kind of thing: name each actual thing, on a line of its own";
+  if (!owned && OWN.test(t)) return "each person has their own: one line for each person who needs it, with traveller";
+  return null;
+}
+
 /** A packing item in a few words: "Socks ×5 (Noah)". */
 export const packingName = (i: Pick<PackingItem, "text" | "qty" | "traveller">) => `${i.text}${i.qty ? ` ×${i.qty}` : ""}${i.traveller ? ` (${i.traveller})` : ""}`;
 
