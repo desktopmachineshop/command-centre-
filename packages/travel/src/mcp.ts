@@ -40,16 +40,19 @@ const fail = (t: string) => ({ content: [{ type: "text" as const, text: t }], is
 /** An item's note, on the end of its line. */
 const noteText = (note: string) => (note ? ` note: ${note.split("\n").join("; ")}` : "");
 
-/** The packing list as text, grouped by section, with each line's id. */
+/** The packing list as text: each person's own, then what's shared, by section, with each line's id. */
 export function packingText(items: PackingItem[], opts: { unpackedOnly?: boolean } = {}): string {
   const shown = opts.unpackedOnly ? items.filter((i) => !i.packed) : items;
   if (!shown.length) return items.length ? "Everything is packed." : "The packing list is empty. Apply the templates that fit (list_templates, apply_templates), then add items.";
-  const sections = [...new Set(shown.map((i) => i.section))];
+  const people = [...new Set(shown.map((i) => i.traveller))].sort((a, b) => Number(!a) - Number(!b));
   const out: string[] = [];
-  for (const s of sections) {
-    out.push(`${s || "General"}:`);
-    for (const i of shown.filter((x) => x.section === s)) {
-      out.push(`- ${i.packed ? "[x]" : "[ ]"} ${packingName(i)} (id ${i.id})${noteText(i.note)}`);
+  for (const who of people) {
+    const theirs = shown.filter((i) => i.traveller === who);
+    for (const s of new Set(theirs.map((i) => i.section))) {
+      out.push(`${who ?? "Shared"}${s ? `, ${s}` : ""}:`);
+      for (const i of theirs.filter((x) => x.section === s)) {
+        out.push(`- ${i.packed ? "[x]" : "[ ]"} ${packingName({ ...i, traveller: null })} (id ${i.id})${noteText(i.note)}`);
+      }
     }
   }
   const packed = items.filter((i) => i.packed).length;
@@ -165,7 +168,7 @@ export function createTravelMcpServer(deps: TravelMcpDeps): McpServer {
 
   server.registerTool(
     "packing_list",
-    { description: "A trip's packing list by section, each line with its id (for tick_packing, update_packing_items and remove_packing_items) and its note.", inputSchema: { tripId: z.string(), unpackedOnly: z.boolean().default(false) } },
+    { description: "A trip's packing list: each person's own by section, then what's shared, each line with its id (for tick_packing, update_packing_items and remove_packing_items) and its note.", inputSchema: { tripId: z.string(), unpackedOnly: z.boolean().default(false) } },
     async ({ tripId, unpackedOnly }) => {
       if (!(await store.getTrip(tripId))) return fail("No trip with that id (list_trips).");
       return text(packingText(await store.listPacking(tripId), { unpackedOnly }));
@@ -184,7 +187,7 @@ export function createTravelMcpServer(deps: TravelMcpDeps): McpServer {
         for (const i of t.items) {
           const rules = [
             i.section || null,
-            i.perPerson ? "each person" : null,
+            i.perPerson ? "each person" : i.traveller ? `for ${i.traveller}` : null,
             i.perNight != null ? `${i.perNight} a night${i.maxQty ? `, max ${i.maxQty}` : ""}` : null,
             i.tags.length ? `only ${i.tags.join("/")}` : null,
             i.daysBefore != null ? `${i.daysBefore} days before` : null,
@@ -411,7 +414,7 @@ export function createTravelMcpServer(deps: TravelMcpDeps): McpServer {
     "save_template",
     {
       description:
-        "Create a re-usable list (packing or tasks), or add items to an existing one by name. Packing items can be per person, per night (with a cap) and only for some trip tags; tasks items have daysBefore. An item already on it (same text, and same section if you give one) is changed: only the rules and note given.",
+        "Create a re-usable list (packing or tasks), or add items to an existing one by name. Packing items can be per person or for one person (traveller, the dog too), per night (with a cap) and only for some trip tags; tasks items have daysBefore. An item already on it (same text, and same section if you give one) is changed: only the rules and note given.",
       inputSchema: TRAVEL_ACTIONS["travel.template.save"].schema.shape,
     },
     async (p) => write("travel.template.save", p, `Template ${p.name}: add ${p.items?.length ?? 0} item(s)`),

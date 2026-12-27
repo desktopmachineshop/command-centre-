@@ -94,6 +94,8 @@ export interface TemplateItem {
   text: string;
   section: string;
   perPerson: boolean;
+  /** One person's (or the dog's): goes on a trip's list only when they're going. */
+  traveller: string | null;
   perNight: number | null;
   maxQty: number | null;
   tags: string[];
@@ -124,6 +126,22 @@ export interface PackingItem {
   templateId: string | null;
   templateItemId: string | null;
   position: number;
+}
+
+const sameName = (a: string | null | undefined, b: string | null | undefined) => (a ?? "").trim().toLowerCase() === (b ?? "").trim().toLowerCase();
+
+/**
+ * Whose a packing item is belongs in its tag. A person's name used as the section, or typed in front
+ * of the thing ("Bourbon: lead", "Noah outfits" for Noah), comes out of there and into `traveller`.
+ */
+export function tagOwner<T extends { text: string; section?: string; traveller?: string | null }>(item: T, names: string[]): T {
+  const named = (s: string | null | undefined) => (s?.trim() ? names.find((n) => sameName(n, s)) : undefined);
+  const colon = item.text.indexOf(":");
+  const owner = item.traveller?.trim() ? (named(item.traveller) ?? item.traveller.trim()) : (named(item.section) ?? (colon > 0 ? named(item.text.slice(0, colon)) : undefined));
+  if (!owner) return item;
+  const text = item.text.trim();
+  const rest = sameName(text.slice(0, owner.length), owner) && /^[:\s]/.test(text.slice(owner.length)) ? text.slice(owner.length + 1).trim() : "";
+  return { ...item, traveller: owner, text: rest ? rest[0]!.toUpperCase() + rest.slice(1) : text, ...(sameName(item.section, owner) ? { section: "" } : {}) };
 }
 
 /** A packing item in a few words: "Socks ×5 (Noah)". */
@@ -176,7 +194,8 @@ export interface PackingLine {
 
 /**
  * A packing template as lines for one trip: items that don't fit the trip's tags left out,
- * per-person items once for each traveller, per-night quantities sized from the dates.
+ * per-person items once for each traveller, one person's only if they're going, per-night
+ * quantities sized from the dates.
  */
 export function expandPackingTemplate(items: TemplateItem[], trip: Pick<Trip, "startDate" | "endDate" | "travellers" | "tags">): PackingLine[] {
   const nights = tripNights(trip);
@@ -184,7 +203,10 @@ export function expandPackingTemplate(items: TemplateItem[], trip: Pick<Trip, "s
   for (const item of [...items].sort((a, b) => a.position - b.position)) {
     if (!templateItemApplies(item, trip.tags)) continue;
     const qty = packQuantity(item, nights);
-    const who = item.perPerson && trip.travellers.length ? trip.travellers : [null];
+    const theirs = item.traveller;
+    // Someone's own: under the name the trip has for them, and not at all if they're staying at home.
+    const one = theirs ? (trip.travellers.length ? trip.travellers.filter((t) => sameName(t, theirs)) : [theirs]) : [null];
+    const who = !theirs && item.perPerson && trip.travellers.length ? trip.travellers : one;
     for (const traveller of who) out.push({ text: item.text, section: item.section, traveller, qty, note: item.note, templateItemId: item.id });
   }
   return out;

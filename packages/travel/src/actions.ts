@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { type CreatedBy, ITEM_KINDS, ITEM_STATUSES, itemLine, packingName, TEMPLATE_KINDS, TRIP_STATUSES, tripLine } from "./model";
+import { type CreatedBy, ITEM_KINDS, ITEM_STATUSES, itemLine, packingName, tagOwner, TEMPLATE_KINDS, TRIP_STATUSES, tripLine } from "./model";
 import type { TravelOps } from "./ops";
 import { ReviewFields, reviewText } from "./review";
 import { TravelInputError } from "./store";
@@ -46,11 +46,13 @@ export const ById = z.object({ id: z.string() });
 /** What a line on a list may be: the thing itself. Everything else about it has a field of its own. */
 const THING = "The thing itself and nothing else, a few words: Socks, Muslins, Phone charger. One thing a line. No brackets, reasons, rates, names of people, 'or', '/' or 'if needed'";
 const NOTE = "What past trips taught about it, shown when Dave points at the item: one a line, starting with the trip (\"Dublin 2026: didn't pack enough\"). Replaces the note there. Only what a review or Dave said; empty for most things";
+const SECTION = "The kind of thing: Clothes, Toiletries, Tech, Documents… Never a person's name, which goes in traveller";
 
 export const TemplateItemFields = z.object({
   text: z.string().trim().min(1).max(200).describe(`packing templates: ${THING}. tasks templates: the job`),
-  section: z.string().max(60).optional().describe("Clothes, Toiletries, Tech, Documents…"),
+  section: z.string().max(60).optional().describe(SECTION),
   perPerson: z.boolean().optional().describe("One for each traveller"),
+  traveller: opt(z.string().max(60)).describe("One person's (or the dog's), by first name: goes on a trip's list only when they're going. Not with perPerson"),
   perNight: opt(z.number().positive().max(20)).describe("Quantity per night away, e.g. 1 for socks"),
   maxQty: opt(z.number().int().min(1).max(99)).describe("Cap for perNight"),
   tags: z.array(z.string().max(30)).max(10).optional().describe("Only for trips with one of these tags; none: every trip"),
@@ -65,8 +67,8 @@ export const TemplateSave = z.object({
 export const TemplatesApply = z.object({ tripId: z.string(), templates: z.array(z.string()).min(1).max(10).describe("Template names or ids") });
 export const PackingFields = z.object({
   text: z.string().trim().min(1).max(200).describe(THING),
-  section: z.string().max(60).optional().describe("Clothes, Toiletries, Tech, Documents…"),
-  traveller: opt(z.string().max(60)).describe("Whose it is, by first name (the dog too); none for something shared"),
+  section: z.string().max(60).optional().describe(SECTION),
+  traveller: opt(z.string().max(60)).describe("Whose it is, by first name (the dog too): it goes on their own list. None only for something shared"),
   qty: opt(z.number().int().min(1).max(999)).describe("How many to take for the whole trip, worked out from its nights and days, spares included; none for just one"),
   note: z.string().max(1000).optional().describe(NOTE),
 });
@@ -135,7 +137,7 @@ export const TRAVEL_ACTIONS = {
   }),
   "travel.template.save": action({
     description:
-      "Create a re-usable list template, or add and change items on one. payload: { name, kind? (packing | tasks), items: [{ text, section?, perPerson?, perNight?, maxQty?, tags?, daysBefore?, note? }] }",
+      "Create a re-usable list template, or add and change items on one. payload: { name, kind? (packing | tasks), items: [{ text, section?, perPerson?, traveller?, perNight?, maxQty?, tags?, daysBefore?, note? }] }",
     schema: TemplateSave,
     run: async (ops, p) => {
       let t = await ops.store.findTemplate(p.name);
@@ -144,21 +146,27 @@ export const TRAVEL_ACTIONS = {
       else if (p.kind && p.kind !== t.kind) throw new TravelInputError(`${t.name} is a ${t.kind} template`);
       // An item already on it gets the rules and note given; the rest of it stays. It's the same one if its
       // text and section match, or its text alone when no section was given and only one item has that text.
+      // Two people's are different things; one that was nobody's becomes theirs.
       const { items } = t;
-      const existing = (item: { text: string; section?: string }) => {
-        const named = items.filter((i) => i.text.toLowerCase() === item.text.trim().toLowerCase());
-        if (item.section === undefined && named.length === 1) return named[0]!.id;
-        return named.find((i) => i.section.toLowerCase() === (item.section ?? "").trim().toLowerCase())?.id;
+      const names = t.kind === "packing" ? await ops.store.travellerNames() : [];
+      const lower = (s: string | null | undefined) => (s ?? "").trim().toLowerCase();
+      const existing = (item: { text: string; section?: string; traveller?: string | null }) => {
+        const named = items.filter((i) => lower(i.text) === lower(item.text));
+        const theirs = item.traveller === undefined ? named : named.filter((i) => lower(i.traveller) === lower(item.traveller));
+        const from = theirs.length ? theirs : named.filter((i) => !i.traveller && !i.perPerson);
+        if (!item.section && from.length === 1) return from[0];
+        return from.find((i) => lower(i.section) === lower(item.section));
       };
       const fresh: typeof p.items = [];
       let changed = 0;
       let same = 0;
-      for (const item of p.items) {
-        const id = existing(item);
+      for (const given of p.items) {
+        const item = given.perPerson ? given : tagOwner(given, names);
+        const old = existing(item);
         const { text: _text, section: _section, ...rules } = item;
-        if (!id) fresh.push(item);
-        else if (Object.values(rules).some((v) => v !== undefined)) {
-          await ops.store.updateTemplateItem(id, rules);
+        if (!old) fresh.push(item);
+        else if (Object.entries(rules).some(([k, v]) => v !== undefined && JSON.stringify(v) !== JSON.stringify(old[k as keyof typeof rules]))) {
+          await ops.store.updateTemplateItem(old.id, rules);
           changed++;
         } else same++;
       }

@@ -21,6 +21,7 @@ import {
   type TripItem,
   type TripStatus,
   type TripSummary,
+  tagOwner,
 } from "./model";
 import { NO_ANSWERS, type ReviewAnswers, type ReviewedTrip, type TripReview } from "./review";
 import type { TravelHome } from "./stops";
@@ -72,6 +73,7 @@ export interface TemplateItemInput {
   text: string;
   section?: string;
   perPerson?: boolean;
+  traveller?: string | null;
   perNight?: number | null;
   maxQty?: number | null;
   tags?: string[];
@@ -156,6 +158,7 @@ function templateItemOf(r: any): TemplateItem {
     text: r.text,
     section: r.section,
     perPerson: r.per_person,
+    traveller: r.traveller,
     perNight: num(r.per_night),
     maxQty: r.max_qty,
     tags: r.tags ?? [],
@@ -639,14 +642,17 @@ export class PgTravelStore {
   }
 
   async addTemplateItems(templateId: string, items: TemplateItemInput[]): Promise<TemplateItem[]> {
-    if (!(await this.getTemplate(templateId))) throw new TravelInputError("no such template");
+    const template = await this.getTemplate(templateId);
+    if (!template) throw new TravelInputError("no such template");
     for (const i of items) checkTemplateItem(i);
+    const names = template.kind === "packing" ? await this.travellerNames() : [];
     const out: TemplateItem[] = [];
-    for (const i of items) {
+    for (const given of items) {
+      const i = given.perPerson ? given : tagOwner(given, names);
       const { rows } = await this.db.query(
-        `insert into template_items (id, template_id, text, section, per_person, per_night, max_qty, tags, days_before, note, position)
-         values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, (select coalesce(max(position), -1) + 1 from template_items where template_id = $2)) returning *`,
-        [randomUUID(), templateId, i.text.trim(), i.section?.trim() ?? "", i.perPerson ?? false, i.perNight ?? null, i.maxQty ?? null, cleanList(i.tags).map((t) => t.toLowerCase()), i.daysBefore ?? null, i.note?.trim() ?? ""],
+        `insert into template_items (id, template_id, text, section, per_person, per_night, max_qty, tags, days_before, note, traveller, position)
+         values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, (select coalesce(max(position), -1) + 1 from template_items where template_id = $2)) returning *`,
+        [randomUUID(), templateId, i.text.trim(), i.section?.trim() ?? "", i.perPerson ?? false, i.perNight ?? null, i.maxQty ?? null, cleanList(i.tags).map((t) => t.toLowerCase()), i.daysBefore ?? null, i.note?.trim() ?? "", i.perPerson ? null : clean(i.traveller)],
       );
       out.push(templateItemOf(rows[0]));
     }
@@ -659,13 +665,23 @@ export class PgTravelStore {
     const cols: Record<string, unknown> = {};
     if (patch.text !== undefined) cols.text = patch.text.trim();
     if (patch.section !== undefined) cols.section = patch.section.trim();
+    // One person's or one each, never both.
     if (patch.perPerson !== undefined) cols.per_person = patch.perPerson;
+    if (patch.traveller !== undefined) cols.traveller = clean(patch.traveller);
+    if (cols.traveller) cols.per_person = false;
+    else if (cols.per_person) cols.traveller = null;
     if (patch.perNight !== undefined) cols.per_night = patch.perNight;
     if (patch.maxQty !== undefined) cols.max_qty = patch.maxQty;
     if (patch.tags !== undefined) cols.tags = cleanList(patch.tags).map((t) => t.toLowerCase());
     if (patch.daysBefore !== undefined) cols.days_before = patch.daysBefore;
     if (patch.note !== undefined) cols.note = patch.note.trim();
     return this.patchRow("template_items", id, cols, templateItemOf, false);
+  }
+
+  /** Everyone who has been, or is going, on a trip. */
+  async travellerNames(): Promise<string[]> {
+    const { rows } = await this.db.query(`select distinct unnest(travellers) as name from trips order by name`);
+    return rows.map((r: { name: string }) => r.name);
   }
 
   async deleteTemplateItem(id: string): Promise<boolean> {
@@ -688,13 +704,14 @@ export class PgTravelStore {
   }
 
   async addPacking(tripId: string, items: (PackingInput & { templateId?: string | null; templateItemId?: string | null })[]): Promise<PackingItem[]> {
-    if (!(await this.getTrip(tripId))) throw new TravelInputError("no such trip");
+    const trip = await this.getTrip(tripId);
+    if (!trip) throw new TravelInputError("no such trip");
     for (const i of items) {
       if (!i.text.trim()) throw new TravelInputError("a packing item needs some text");
       if (i.qty != null && (!Number.isInteger(i.qty) || i.qty < 1)) throw new TravelInputError("qty must be a whole number from 1");
     }
     const out: PackingItem[] = [];
-    for (const i of items) {
+    for (const i of items.map((x) => tagOwner(x, trip.travellers))) {
       const { rows } = await this.db.query(
         `insert into trip_list_items (id, trip_id, text, section, traveller, qty, template_id, template_item_id, note, position)
          values ($1, $2, $3, $4, $5, $6, $7, $8, $9, (select coalesce(max(position), -1) + 1 from trip_list_items where trip_id = $2)) returning *`,
@@ -717,8 +734,9 @@ export class PgTravelStore {
     if (!template) throw new TravelInputError("no such template");
     if (template.kind !== "packing") throw new TravelInputError(`${template.name} is a tasks template: its items go on the to-do list`);
     const existing = (await this.listPacking(tripId)).filter((p) => p.templateItemId);
-    // A line for nobody in particular is there already even if it has since been given to someone.
-    const has = (l: PackingLine) => existing.some((p) => p.templateItemId === l.templateItemId && (l.traveller == null || p.traveller === l.traveller));
+    // A line that isn't one each is there already whoever it has since been given to.
+    const each = new Set(template.items.filter((i) => i.perPerson).map((i) => i.id));
+    const has = (l: PackingLine) => existing.some((p) => p.templateItemId === l.templateItemId && (l.traveller == null || !each.has(l.templateItemId) || p.traveller === l.traveller));
     const lines = expandPackingTemplate(template.items, trip).filter((l) => !has(l));
     return this.addPacking(tripId, lines.map((l) => ({ ...l, templateId: template.id })));
   }
@@ -728,9 +746,15 @@ export class PgTravelStore {
     if (patch.text !== undefined && !patch.text.trim()) throw new TravelInputError("a packing item needs some text");
     if (patch.qty != null && (!Number.isInteger(patch.qty) || patch.qty < 1)) throw new TravelInputError("qty must be a whole number from 1");
     const cols: Record<string, unknown> = {};
-    if (patch.text !== undefined) cols.text = patch.text.trim();
-    if (patch.section !== undefined) cols.section = patch.section.trim();
-    if (patch.traveller !== undefined) cols.traveller = clean(patch.traveller);
+    if (patch.text !== undefined || patch.section !== undefined || patch.traveller !== undefined) {
+      const now = await this.getPacking(id);
+      if (!now) return null;
+      const next = tagOwner(
+        { text: patch.text ?? now.text, section: patch.section ?? now.section, traveller: patch.traveller === undefined ? now.traveller : patch.traveller },
+        (await this.getTrip(now.tripId))?.travellers ?? [],
+      );
+      Object.assign(cols, { text: next.text.trim(), section: next.section.trim(), traveller: clean(next.traveller) });
+    }
     if (patch.qty !== undefined) cols.qty = patch.qty;
     if (patch.note !== undefined) cols.note = patch.note.trim();
     if (patch.packed !== undefined) cols.packed = patch.packed;

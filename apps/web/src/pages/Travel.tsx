@@ -930,13 +930,55 @@ function ItemDialog({
 
 // --- Packing ---
 
+/** What the Packing tab shows: everything, one person's list, or what's shared. */
+type PackingFor = { all: true } | { who: string | null };
+
+/** The sections of some packing items: what has none first, then by name. */
+const sectionsOf = (items: PackingItem[]) => [...new Set(items.map((i) => i.section))].sort((a, b) => a.localeCompare(b));
+
 function Packing({ api, view, templates, run }: { api: Api; view: TripView; templates: ListTemplate[]; run: Run }) {
   const [hidePacked, setHidePacked] = useState(false);
   const [saving, setSaving] = useState<PackingItem | null>(null);
+  const [show, setShow] = useState<PackingFor>({ all: true });
   const items = view.packing;
   const packed = items.filter((i) => i.packed).length;
-  const sections = [...new Set(items.map((i) => i.section))].sort((a, b) => (a ? (b ? a.localeCompare(b) : -1) : 1));
+  // Everyone with something to pack has their own list, in the trip's order; what's shared goes by section after them.
+  const owners = new Set(items.map((i) => i.traveller).filter((t): t is string => !!t));
+  const people = [...view.trip.travellers.filter((t) => owners.has(t)), ...[...owners].filter((t) => !view.trip.travellers.includes(t))];
+  const shared = items.filter((i) => !i.traveller);
+  const lists: { who: string | null; name: string; items: PackingItem[] }[] = [
+    ...people.map((who) => ({ who, name: who, items: items.filter((i) => i.traveller === who) })),
+    ...(shared.length ? [{ who: null, name: "Shared", items: shared }] : []),
+  ];
+  // Whoever was picked may have nothing left on the list.
+  const picked = "all" in show ? undefined : lists.find((l) => l.who === show.who);
+  const shown = picked ? [picked] : lists;
+  const visible = (list: PackingItem[]) => (hidePacked ? list.filter((i) => !i.packed) : list);
   const packingTemplates = templates.filter((t) => t.kind === "packing");
+  const rows = (list: PackingItem[]) => (
+    <ul className="list">
+      {list.map((i) => (
+        <li key={i.id} className="row">
+          <label className="row grow">
+            <input type="checkbox" checked={i.packed} onChange={() => void run(() => api.updatePacking(i.id, { packed: !i.packed }))} />
+            <span className={i.packed ? "muted packed" : ""}>
+              {i.text}
+              {i.qty ? <span className="muted"> ×{i.qty}</span> : null}
+            </span>
+          </label>
+          <ItemNote of={i.text} note={i.note} />
+          {!i.templateId && packingTemplates.length > 0 && (
+            <a className="small" title="Add to a template for next time" onClick={() => setSaving(i)}>
+              Keep
+            </a>
+          )}
+          <button className="ghost icon-btn" aria-label={`Remove ${i.text}${i.traveller ? ` (${i.traveller})` : ""}`} onClick={() => void run(() => api.deletePacking(i.id))}>
+            <Icon name="x" />
+          </button>
+        </li>
+      ))}
+    </ul>
+  );
   return (
     <div className="packing" data-help-pane="travel.packing">
       <GeneratePacking api={api} tripId={view.trip.id} started={items.length > 0} run={run} />
@@ -969,39 +1011,52 @@ function Packing({ api, view, templates, run }: { api: Api; view: TripView; temp
           </div>
         </div>
       )}
-      {sections.map((s) => {
-        const shown = items.filter((i) => i.section === s && (!hidePacked || !i.packed));
-        if (!shown.length) return null;
+      {people.length > 0 && lists.length > 1 && (
+        <div className="chips packing-people" role="group" aria-label="Whose list">
+          <button type="button" className={picked ? "chip" : "chip on"} aria-pressed={!picked} onClick={() => setShow({ all: true })}>
+            Everyone
+          </button>
+          {lists.map((l) => (
+            <button key={l.name} type="button" className={picked === l ? "chip on" : "chip"} aria-pressed={picked === l} onClick={() => setShow({ who: l.who })}>
+              {l.name}
+              <span className="muted">
+                {l.items.filter((i) => i.packed).length}/{l.items.length}
+              </span>
+            </button>
+          ))}
+        </div>
+      )}
+      {shown.map((l) => {
+        const theirs = visible(l.items);
+        if (!theirs.length) return null;
+        if (l.who === null)
+          return [...sectionsOf(theirs)]
+            .sort((a, b) => Number(!a) - Number(!b))
+            .map((s) => (
+              <section key={`shared|${s}`} className="card todo-list packing-section">
+                <PackingHead name={s || "Other"} items={l.items.filter((i) => i.section === s)} />
+                {rows(theirs.filter((i) => i.section === s))}
+              </section>
+            ));
         return (
-          <section key={s} className="card todo-list packing-section">
-            <h3>{s || "Other"}</h3>
-            <ul className="list">
-              {shown.map((i) => (
-                <li key={i.id} className="row">
-                  <label className="row grow">
-                    <input type="checkbox" checked={i.packed} onChange={() => void run(() => api.updatePacking(i.id, { packed: !i.packed }))} />
-                    <span className={i.packed ? "muted packed" : ""}>
-                      {i.text}
-                      {i.qty ? <span className="muted"> ×{i.qty}</span> : null}
-                      {i.traveller && <span className="tag">{i.traveller}</span>}
-                    </span>
-                  </label>
-                  <ItemNote of={i.text} note={i.note} />
-                  {!i.templateId && packingTemplates.length > 0 && (
-                    <a className="small" title="Add to a template for next time" onClick={() => setSaving(i)}>
-                      Keep
-                    </a>
-                  )}
-                  <button className="ghost icon-btn" aria-label={`Remove ${i.text}`} onClick={() => void run(() => api.deletePacking(i.id))}>
-                    <Icon name="x" />
-                  </button>
-                </li>
-              ))}
-            </ul>
+          <section key={l.who} className="card todo-list packing-section" aria-label={`${l.who}'s packing list`}>
+            <PackingHead name={l.who} items={l.items} />
+            {sectionsOf(theirs).map((s) => (
+              <div key={s}>
+                {s && <h4>{s}</h4>}
+                {rows(theirs.filter((i) => i.section === s))}
+              </div>
+            ))}
           </section>
         );
       })}
-      <AddPacking add={(text, section) => run(() => api.addPacking(view.trip.id, { text, section }))} sections={sections.filter(Boolean)} />
+      <AddPacking
+        key={picked?.name ?? ""}
+        add={(text, section, traveller) => run(() => api.addPacking(view.trip.id, { text, section, traveller }))}
+        sections={sectionsOf(items).filter(Boolean)}
+        people={[...new Set([...view.trip.travellers, ...people])]}
+        who={picked?.who ?? null}
+      />
       {saving && (
         <Dialog title={`Keep “${saving.text}” for next time`} onClose={() => setSaving(null)}>
           <p className="muted small">Add it to a packing template, so future trips get it too.</p>
@@ -1025,6 +1080,18 @@ function Packing({ api, view, templates, run }: { api: Api; view: TripView; temp
           </ul>
         </Dialog>
       )}
+    </div>
+  );
+}
+
+/** Whose list, or which shared section, and how far through it they are. */
+function PackingHead({ name, items }: { name: string; items: PackingItem[] }) {
+  return (
+    <div className="row between">
+      <h3>{name}</h3>
+      <span className="muted small">
+        {items.filter((i) => i.packed).length} of {items.length}
+      </span>
     </div>
   );
 }
@@ -1098,8 +1165,9 @@ function GeneratePacking({ api, tripId, started, run }: { api: Api; tripId: stri
   );
 }
 
-function AddPacking({ add, sections }: { add: (text: string, section: string) => Promise<void>; sections: string[] }) {
+function AddPacking({ add, sections, people, who }: { add: (text: string, section: string, traveller: string | null) => Promise<void>; sections: string[]; people: string[]; who: string | null }) {
   const [text, setText] = useState("");
+  const [traveller, setTraveller] = useState(who ?? "");
   const [section, setSection] = useState("");
   return (
     <form
@@ -1107,7 +1175,7 @@ function AddPacking({ add, sections }: { add: (text: string, section: string) =>
       onSubmit={(e) => {
         e.preventDefault();
         if (!text.trim()) return;
-        void add(text.trim(), section.trim()).then(() => setText(""));
+        void add(text.trim(), section.trim(), traveller || null).then(() => setText(""));
       }}
     >
       <input className="grow" value={text} onChange={(e) => setText(e.target.value)} placeholder="Add something to pack" aria-label="Add something to pack" maxLength={200} />
@@ -1117,6 +1185,16 @@ function AddPacking({ add, sections }: { add: (text: string, section: string) =>
           <option key={s} value={s} />
         ))}
       </datalist>
+      {people.length > 0 && (
+        <select value={traveller} onChange={(e) => setTraveller(e.target.value)} aria-label="Whose it is">
+          <option value="">Shared</option>
+          {people.map((p) => (
+            <option key={p} value={p}>
+              {p}
+            </option>
+          ))}
+        </select>
+      )}
       <button type="submit" disabled={!text.trim()}>
         Add
       </button>
@@ -1245,6 +1323,9 @@ function Jobs({ api, view, templates, run }: { api: Api; view: TripView; templat
 function Templates({ api, feed }: { api: Api; feed: LiveFeed }) {
   const { data, error, reload } = useLoad(() => api.templates(), feed, (m) => m.type === "task.updated" && m.task.status !== "running", []);
   const [run, err] = useRun(reload);
+  // Who an item can be for: everyone who has been, or is going, on a trip.
+  const { data: trips } = useLoad(() => api.trips(true), feed, () => false, []);
+  const people = [...new Set([...(trips ?? []).flatMap((t) => t.travellers), ...(data ?? []).flatMap((t) => t.items.flatMap((i) => i.traveller ?? []))])].sort((a, b) => a.localeCompare(b));
   const [name, setName] = useState("");
   const [kind, setKind] = useState<"packing" | "tasks">("packing");
   return (
@@ -1272,7 +1353,7 @@ function Templates({ api, feed }: { api: Api; feed: LiveFeed }) {
       </form>
       {!data && !error && <Skeleton />}
       {data && !data.length && <Empty icon="plane">No templates yet. Start with the things you always pack, then one per kind of trip.</Empty>}
-      {data?.map((t) => <TemplateCard key={t.id} api={api} template={t} run={run} />)}
+      {data?.map((t) => <TemplateCard key={t.id} api={api} template={t} people={people} run={run} />)}
     </section>
   );
 }
@@ -1286,7 +1367,7 @@ function rulesOf(i: TemplateItem): string[] {
   ].filter((x): x is string => !!x);
 }
 
-function TemplateCard({ api, template: t, run }: { api: Api; template: ListTemplate; run: Run }) {
+function TemplateCard({ api, template: t, people, run }: { api: Api; template: ListTemplate; people: string[]; run: Run }) {
   const [editing, setEditing] = useState<TemplateItem | "new" | null>(null);
   const sections = [...new Set(t.items.map((i) => i.section))];
   const rename = () => {
@@ -1313,7 +1394,10 @@ function TemplateCard({ api, template: t, run }: { api: Api; template: ListTempl
               .map((i) => (
                 <li key={i.id} className="row">
                   <button type="button" className="ghost grow template-item" onClick={() => setEditing(i)}>
-                    <span>{i.text}</span>
+                    <span>
+                      {i.text}
+                      {i.traveller && <span className="tag">{i.traveller}</span>}
+                    </span>
                     {rulesOf(i).length > 0 && <span className="muted small"> · {rulesOf(i).join(" · ")}</span>}
                   </button>
                   <ItemNote of={i.text} note={i.note} />
@@ -1339,6 +1423,7 @@ function TemplateCard({ api, template: t, run }: { api: Api; template: ListTempl
           kind={t.kind}
           item={editing === "new" ? null : editing}
           sections={sections.filter(Boolean)}
+          people={people}
           close={() => setEditing(null)}
           save={(input) => run(() => (editing === "new" ? api.addTemplateItem(t.id, { ...input, text: input.text! }) : api.updateTemplateItem(editing.id, input)))}
         />
@@ -1351,19 +1436,22 @@ function TemplateItemDialog({
   kind,
   item,
   sections,
+  people,
   close,
   save,
 }: {
   kind: "packing" | "tasks";
   item: TemplateItem | null;
   sections: string[];
+  people: string[];
   close: () => void;
   save: (i: Partial<TemplateItem>) => Promise<void>;
 }) {
   const [f, setF] = useState({
     text: item?.text ?? "",
     section: item?.section ?? "",
-    perPerson: item?.perPerson ?? false,
+    // Shared, one each, or one person's ("for:Noah").
+    whose: item?.perPerson ? "each" : item?.traveller ? `for:${item.traveller}` : "",
     perNight: item?.perNight != null ? String(item.perNight) : "",
     maxQty: item?.maxQty != null ? String(item.maxQty) : "",
     tags: item?.tags.join(", ") ?? "",
@@ -1384,7 +1472,7 @@ function TemplateItemDialog({
         tags: splitList(f.tags),
         note: f.note.trim(),
         ...(kind === "packing"
-          ? { perPerson: f.perPerson, perNight: f.perNight ? Number(f.perNight) : null, maxQty: f.perNight && f.maxQty ? Number(f.maxQty) : null }
+          ? { perPerson: f.whose === "each", traveller: f.whose.startsWith("for:") ? f.whose.slice(4) : null, perNight: f.perNight ? Number(f.perNight) : null, maxQty: f.perNight && f.maxQty ? Number(f.maxQty) : null }
           : { daysBefore: f.daysBefore ? Number(f.daysBefore) : null }),
       });
       close();
@@ -1425,8 +1513,18 @@ function TemplateItemDialog({
         </label>
         {kind === "packing" ? (
           <>
-            <label className="row">
-              <input type="checkbox" checked={f.perPerson} onChange={(e) => setF({ ...f, perPerson: e.target.checked })} /> One for each person
+            <label className="field">
+              <span>Whose</span>
+              <select value={f.whose} onChange={set("whose")}>
+                <option value="">Shared by everyone</option>
+                <option value="each">One for each person</option>
+                {people.map((p) => (
+                  <option key={p} value={`for:${p}`}>
+                    {p}
+                  </option>
+                ))}
+              </select>
+              <span className="muted small">One person's goes on their own list, and only when they're going.</span>
             </label>
             <div className="row wrap">
               <label className="field grow">

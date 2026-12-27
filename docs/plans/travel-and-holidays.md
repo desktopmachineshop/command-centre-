@@ -191,6 +191,9 @@ Each step is useful on its own and ships as its own PR:
    template items carry theirs onto each trip. How much each traveller needs (2 outfits a day, 2
    warm layers when it's cold, never formula) is a brain note each, `personal/packing/<name>.md`,
    which the agent starts, follows and keeps up to date (the `trip-planning` skill has the layout).
+   Each traveller has a list of their own, by the item's `traveller`, which a template's item can
+   have too (migration `0040_travel_packing_people`); a name written into the text or the section is
+   moved to it on saving (`tagOwner`).
 2. **Maps** (done): coordinates on itinerary items and a `places` cache (migration
    `0032_travel_places`), Nominatim lookups in the background (paced, cached, destination first:
    "Rossio station, Lisbon"), a Map tab (MapLibre, OpenFreeMap tiles; pins by day, routes, flights

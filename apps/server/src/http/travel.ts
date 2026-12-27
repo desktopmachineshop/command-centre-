@@ -329,9 +329,10 @@ export function travelApiRoutes({ ops, mapsOn = false, documents, folders, drive
     if (!template || template.kind !== "packing") return c.json({ error: "no such packing template" }, 404);
     const item = await store.getPacking(c.req.param("id"));
     if (!item) return c.json(notFound, 404);
-    const dup = template.items.some((i) => i.text.toLowerCase() === item.text.toLowerCase() && i.section.toLowerCase() === item.section.toLowerCase());
+    const same = (a: string | null, b: string | null) => (a ?? "").toLowerCase() === (b ?? "").toLowerCase();
+    const dup = template.items.some((i) => same(i.text, item.text) && same(i.section, item.section) && (i.perPerson || same(i.traveller, item.traveller)));
     if (dup) return c.json({ added: [] });
-    return c.json({ added: await store.addTemplateItems(template.id, [{ text: item.text, section: item.section, perPerson: !!item.traveller, note: item.note }]) }, 201);
+    return c.json({ added: await store.addTemplateItems(template.id, [{ text: item.text, section: item.section, traveller: item.traveller, note: item.note }]) }, 201);
   });
 
   return app;

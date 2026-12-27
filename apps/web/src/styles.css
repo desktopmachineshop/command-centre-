@@ -4198,6 +4198,15 @@ a.card.trip-card:hover {
   margin: 0;
   font-size: var(--fs-md);
 }
+.packing-section h4 {
+  margin: var(--sp-3) 0 0;
+  font-size: var(--fs-sm);
+  color: var(--text-2);
+}
+.packing-people .chip {
+  padding-left: 14px;
+  font-variant-numeric: tabular-nums;
+}
 /* What past trips taught about an item: opens under its row, never wider than it, so it fits a phone. */
 .travel-page .todo-list li:has(.item-note) {
   position: relative;

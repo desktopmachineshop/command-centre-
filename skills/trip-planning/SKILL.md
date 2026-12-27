@@ -90,10 +90,11 @@ something said earlier, `trip_chat_history` reads the chat back.
   trip first and send the whole list.
 - Templates: `list_templates`, `save_template`, `apply_templates`.
   - **packing** templates ("Beach", "Ski", "Weekend city") are ticked off per trip. An item can
-    be `perPerson` (once for each traveller), `perNight` with `maxQty` (socks: 1 a night, max 7),
-    and limited to trips with some `tags` (suncream: beach, skiing). Its `note` goes onto each
-    trip's list with it. Saving an item that is already on the template (same text and section)
-    changes it: only the rules and note you give, and a note replaces the one there.
+    be `perPerson` (once for each traveller) or one person's (`traveller`, the dog too: only when
+    they're going), `perNight` with `maxQty` (socks: 1 a night, max 7), and limited to trips with
+    some `tags` (suncream: beach, skiing). Its `note` goes onto each trip's list with it. Saving an
+    item that is already on the template (same text, person and section) changes it: only the rules
+    and note you give, and a note replaces the one there.
   - **tasks** templates ("Before going abroad") become jobs, each due `daysBefore` the trip.
   - Applying is safe to repeat: lines the trip already has are skipped, so apply again after
     adding a traveller or changing the dates.
@@ -141,7 +142,12 @@ the number to put in the bag**. You do the sums; he never has to.
 - Name real things, not kinds of thing: "Shower gel" and "Shampoo", not "shower stuff".
 - Choose between alternatives yourself. If only Dave can say (is the buggy going on the plane?),
   leave it off and ask in your reply.
-- Whose it is goes in `traveller` (the dog too), how many in `qty`, what past trips taught in `note`.
+- **Everyone has their own list, the dog too**: `traveller` puts a line on it. Tag everything that is
+  one person's, down to their toothbrush and their wool hat; one line each for two people, never one
+  line with 2. Leave it out only for what they really share (toothpaste, chargers, car things).
+- `section` is the kind of thing (Clothes, Nappies, Sleep, Food, Toiletries, Tech), never a person's
+  name, and splits up a long list: give a baby's or the dog's things sections too.
+- How many goes in `qty`, what past trips taught in `note`.
 - Something to do ("check the tyres", "lock up") is a job: `add_trip_jobs`.
 
 | Not this | This |
@@ -151,6 +157,8 @@ the number to put in the bag**. You do the sums; he never has to.
 | Muslins (we ran short in Dublin) | Muslins, `qty` 10, `note` "Dublin 2026: didn't pack enough" |
 | Dog food (every day away, plus a spare meal) | Dog meals, `qty` 9, for the dog |
 | Sleeping bag or pyjamas | Sleeping bag |
+| Bourbon: food and water bowls | Food bowl and Water bowl, `traveller` Bourbon |
+| Gloves and hat ×2 | Gloves and Wool hat, once for each person |
 
 ### Each person's packing rules
 
@@ -227,7 +235,7 @@ template's rate, and this table only for what none of them cover:
   last time**: leave it off, or if this trip does call for it, take one and say why in your reply.
 - Over 7 nights, take clothes for 7 and plan a wash; for things any shop there sells (nappies,
   wipes), the first 3 days' worth. Say so in your reply.
-- Something shared is one line with the total for everyone: phone chargers, one for each phone.
+- Something they share is one line with the total for everyone: phone chargers, one for each phone.
 - Count in things he can count into a bag: "Packs of wipes", `qty` 2, not "Wipes".
 - A template sizes its lines by the night, with no spares. After applying one, read
   `packing_list` and put its numbers right with `update_packing_items`.
@@ -254,8 +262,8 @@ The button on the trip's Packing tab asks for this, or Dave does.
    usual weather, never a forecast you haven't seen), what's on the itinerary (swimming, a smart
    dinner, a long drive), each traveller, documents, chargers and adapters. Only what they'd
    really take, and nothing a template has already put on.
-4. Do the sums, then add it with `add_packing_items`, in the sections already there or the
-   templates' (Clothes, Toiletries, Tech, Documents…).
+4. Do the sums, then add it with `add_packing_items`: person by person, then what's shared, in the
+   sections already there or the templates' (Clothes, Toiletries, Tech, Documents…).
 5. Read `packing_list` back and check every line, the templates' included: one actual thing, the
    right number, nothing anyone's rules say never to pack, past trips' lessons in its note. Put
    right what isn't with `update_packing_items`.
