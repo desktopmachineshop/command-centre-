@@ -293,3 +293,47 @@ export const TRAVEL_PACKING_NOTES_MIGRATION_SQL = `
   from (select id, regexp_match(text, '^(.*[^[:space:]])[[:space:]]*[(]([^()]*[^()[:space:]])[[:space:]]*[)]$') as part from trip_list_items) m, trips t
   where m.id = i.id and m.part is not null and t.id = i.trip_id and t.status <> 'done';
 `;
+
+export const TRAVEL_PACKING_PEOPLE_MIGRATION_ID = "0040_travel_packing_people";
+
+/**
+ * Whose a template's item is, as a trip's items already had. Without it a dog's template could only
+ * say so in the text, so who a thing is for moves out of the text and the section into the tag:
+ * "Bourbon: food" under Bourbon becomes Food for Bourbon, "Noah outfits" under Noah Outfits for
+ * Noah. On packing templates and trips not over yet; the same as `tagOwner` does from now on.
+ */
+export const TRAVEL_PACKING_PEOPLE_MIGRATION_SQL = `
+  alter table template_items add column traveller text;
+
+  create function pg_temp.without_name(item text, who text) returns text language sql immutable as $$
+    select case when rest = '' then item else upper(left(rest, 1)) || substr(rest, 2) end
+    from (select case when lower(left(item, length(who) + 1)) in (lower(who) || ':', lower(who) || ' ') then btrim(substr(item, length(who) + 2)) else '' end as rest) r
+  $$;
+
+  update template_items i
+  set traveller = o.name, text = pg_temp.without_name(i.text, o.name), section = case when lower(btrim(i.section)) = lower(o.name) then '' else i.section end
+  from (
+    select distinct on (x.id) x.id, n.name
+    from template_items x
+    join list_templates t on t.id = x.template_id and t.kind = 'packing'
+    cross join (select distinct unnest(travellers) as name from trips) n
+    where not x.per_person and (lower(btrim(x.section)) = lower(n.name) or lower(left(x.text, length(n.name) + 1)) = lower(n.name) || ':')
+    order by x.id, lower(btrim(x.section)) = lower(n.name) desc, n.name
+  ) o
+  where o.id = i.id;
+
+  update trip_list_items i
+  set traveller = o.name, text = pg_temp.without_name(i.text, o.name), section = case when lower(btrim(i.section)) = lower(o.name) then '' else i.section end
+  from (
+    select distinct on (x.id) x.id, n.name
+    from trip_list_items x
+    join trips t on t.id = x.trip_id and t.status <> 'done'
+    cross join lateral unnest(t.travellers) n (name)
+    where case when x.traveller is not null then lower(x.traveller) = lower(n.name)
+      else lower(btrim(x.section)) = lower(n.name) or lower(left(x.text, length(n.name) + 1)) = lower(n.name) || ':' end
+    order by x.id, lower(btrim(x.section)) = lower(n.name) desc, n.name
+  ) o
+  where o.id = i.id;
+
+  drop function pg_temp.without_name(text, text);
+`;

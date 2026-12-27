@@ -279,6 +279,39 @@ describe.skipIf(!existsSync(CHROMIUM))("Trip chat (Playwright)", () => {
     await page.close();
   }, 60_000);
 
+  it("makes a template's item one person's, the dog's too", async () => {
+    const page = await browser.newPage({ viewport: { width: 390, height: 844 }, colorScheme: "dark" });
+    await page.addInitScript(() => localStorage.setItem("cc.connection", JSON.stringify({ baseUrl: "", token: "test-token" })));
+    const lead = { id: "l1", templateId: "t1", text: "Lead", section: "", perPerson: true, traveller: null as string | null, perNight: null, maxQty: null, tags: [], daysBefore: null, note: "" };
+    const saved: Record<string, unknown>[] = [];
+    await page.route("**/api/**", async (route) => {
+      const path = new URL(route.request().url()).pathname.replace(/^\/api/, "");
+      const json = (data: unknown) => route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify(data) });
+      if (path === "/travel/templates") return json([{ id: "t1", name: "Dog", kind: "packing", items: [lead] }]);
+      if (path === "/travel/trips") return json([{ id: TRIP, title: "Dublin", travellers: ["Dave", "Bourbon"] }]);
+      if (path === "/travel/template-items/l1") {
+        saved.push(route.request().postDataJSON());
+        Object.assign(lead, saved[0]);
+        return json(lead);
+      }
+      if (path === "/stats") return json({ pendingApprovals: 0, costTodayUsd: 0 });
+      return route.fulfill({ status: 404, contentType: "application/json", body: JSON.stringify({ error: `unmocked ${path}` }) });
+    });
+    await page.goto(`${base}/#/travel/templates`);
+    await page.locator(".template-card summary").click();
+    await page.getByRole("button", { name: "Lead · each person" }).click();
+    const whose = page.getByRole("dialog").getByLabel("Whose");
+    expect(await whose.inputValue()).toBe("each");
+    expect(await whose.locator("option").allInnerTexts()).toEqual(["Shared by everyone", "One for each person", "Bourbon", "Dave"]);
+    await whose.selectOption({ label: "Bourbon" });
+    if (SHOTS) await page.screenshot({ path: `${SHOTS}/template-whose-phone.png` });
+    await page.getByRole("dialog").getByRole("button", { name: "Save" }).click();
+    await page.locator(".template-card .tag").getByText("Bourbon").waitFor();
+    expect(saved).toMatchObject([{ text: "Lead", perPerson: false, traveller: "Bourbon" }]);
+    if (SHOTS) await page.screenshot({ path: `${SHOTS}/template-tag-phone.png` });
+    await page.close();
+  }, 60_000);
+
   it("says plainly that a pasted trips folder was saved (Settings, Travel)", async () => {
     const page = await browser.newPage({ viewport: { width: 1000, height: 800 } });
     await page.addInitScript(() => localStorage.setItem("cc.connection", JSON.stringify({ baseUrl: "", token: "test-token" })));
@@ -397,6 +430,27 @@ describe.skipIf(!existsSync(CHROMIUM))("Trip chat (Playwright)", () => {
       await generate.click();
       await expect.poll(() => state.posted.length).toBe(2);
       expect(state.posted[1]).toContain("leave them there, put right any numbers and comments in them, add only what's missing");
+
+      // Each person has their own list, the dog too, with what's shared after them in its own categories.
+      state.packing = [
+        ["Toothpaste", "Toiletries", null], ["Socks", "Clothes", "Noah"], ["Muslins", "", "Noah"], ["Socks", "Clothes", "Dave"], ["Lead", "", "Bourbon"], ["Power bank", "Tech", null],
+      ].map(([text, section, traveller], n) => ({ id: `p${n}`, tripId: TRIP, text, section, traveller, qty: text === "Socks" ? 4 : null, note: "", packed: text === "Lead", templateId: null, templateItemId: null, position: n }));
+      await page.evaluate(() => (window as unknown as { __push: (m: unknown) => void }).__push({ type: "travel.updated" }));
+      const heads = page.locator(".packing-section h3");
+      await expect.poll(() => heads.allInnerTexts()).toEqual(["Dave", "Noah", "Bourbon", "Tech", "Toiletries"]);
+      const noah = page.getByRole("region", { name: "Noah's packing list" });
+      expect((await noah.innerText()).replace(/\s+/g, " ")).toBe("Noah 0 of 2 Muslins Clothes Socks ×4");
+      expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(viewport.width);
+      if (SHOTS) await page.screenshot({ path: `${SHOTS}/packing-people-${name}.png`, fullPage: true });
+      // One list at a time, and what's added there is theirs.
+      const pick = page.getByRole("group", { name: "Whose list" });
+      expect((await pick.innerText()).replace(/\s+/g, " ")).toBe("Everyone Dave 0/1 Noah 0/2 Bourbon 1/1 Shared 0/2");
+      await pick.getByRole("button", { name: "Bourbon" }).click();
+      await expect.poll(() => heads.allInnerTexts()).toEqual(["Bourbon"]);
+      expect(await page.getByLabel("Whose it is").inputValue()).toBe("Bourbon");
+      if (SHOTS) await page.screenshot({ path: `${SHOTS}/packing-bourbon-${name}.png`, fullPage: true });
+      await pick.getByRole("button", { name: "Shared" }).click();
+      await expect.poll(() => heads.allInnerTexts()).toEqual(["Tech", "Toiletries"]);
       await page.close();
     }, 60_000);
   }

@@ -315,6 +315,8 @@ export type TemplateItem = {
   text: string;
   section: string;
   perPerson: boolean;
+  /** One person's (or the dog's), only packed when they're going. */
+  traveller?: string | null;
   perNight: number | null;
   maxQty: number | null;
   tags: string[];

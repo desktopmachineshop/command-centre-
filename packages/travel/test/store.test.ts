@@ -2,7 +2,7 @@ import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import type pg from "pg";
 import { afterAll, beforeEach, describe, expect, it } from "vitest";
-import { createTravelExecutors, createTravelMcpServer, type PgTravelStore, TRAVEL_PACKING_NOTES_MIGRATION_SQL, TravelInputError, type TravelOps } from "../src";
+import { createTravelExecutors, createTravelMcpServer, type PgTravelStore, TRAVEL_PACKING_NOTES_MIGRATION_SQL, TRAVEL_PACKING_PEOPLE_MIGRATION_SQL, TravelInputError, type TravelOps } from "../src";
 import { DB_URL, freshOps } from "./db";
 
 describe.skipIf(!DB_URL)("travel store", () => {
@@ -164,9 +164,9 @@ describe.skipIf(!DB_URL)("travel store", () => {
     const t = await lisbon();
     const other = await store.createTrip({ title: "Porto" }, "dave");
     const { call } = await mcp(null);
-    await call("save_template", { name: "Baby", items: [{ text: "Muslins", section: "Noah", perNight: 1 }, { text: "Bibs", section: "Noah" }] });
+    await call("save_template", { name: "Baby", items: [{ text: "Muslins", section: "Baby", perNight: 1 }, { text: "Bibs", section: "Baby" }] });
     // Saved again: only the rules given change, and the note goes onto a trip's list with the item.
-    const again = await call("save_template", { name: "Baby", items: [{ text: "muslins", section: "noah", perNight: 2, note: "Dublin 2026: didn't pack enough" }, { text: "Bibs", section: "Noah" }, { text: "Buggy", section: "Noah" }] });
+    const again = await call("save_template", { name: "Baby", items: [{ text: "muslins", section: "baby", perNight: 2, note: "Dublin 2026: didn't pack enough" }, { text: "Bibs", section: "Baby" }, { text: "Buggy", section: "Baby" }] });
     expect(again.text).toContain("1 item added, 1 changed, 1 already on it");
     // Without its section it's still the same item, unless two share the name.
     const [baby] = await store.listTemplates();
@@ -174,7 +174,7 @@ describe.skipIf(!DB_URL)("travel store", () => {
     await store.addTemplateItems(baby!.id, [{ text: "Towel", section: "Bath" }, { text: "Towel", section: "Beach" }]);
     expect((await call("save_template", { name: "Baby", items: [{ text: "Towel", maxQty: 2 }] })).text).toContain("1 item added");
     for (const i of (await store.getTemplate(baby!.id))!.items.filter((i) => i.text === "Towel")) await store.deleteTemplateItem(i.id);
-    expect((await call("list_templates")).text).toContain("Muslins (Noah; 2 a night) note: Dublin 2026: didn't pack enough");
+    expect((await call("list_templates")).text).toContain("Muslins (Baby; 2 a night) note: Dublin 2026: didn't pack enough");
     await call("apply_templates", { tripId: t.id, templates: ["Baby"] });
     const [muslins, bibs] = await store.listPacking(t.id);
     expect(muslins).toMatchObject({ text: "Muslins", qty: 10, note: "Dublin 2026: didn't pack enough" });
@@ -184,8 +184,8 @@ describe.skipIf(!DB_URL)("travel store", () => {
     expect(done.text).toBe("Changed 2 items on the packing list: Muslins ×11, Bibs ×12 (Noah).");
     // Only what was given changed: the tick, the note and the template it came from stay.
     expect(await store.getPacking(muslins!.id)).toMatchObject({ qty: 11, note: "Dublin 2026: didn't pack enough", templateItemId: muslins!.templateItemId });
-    expect(await store.getPacking(bibs!.id)).toMatchObject({ packed: true, section: "Noah" });
-    expect((await call("packing_list", { tripId: t.id })).text).toContain(`[x] Bibs ×12 (Noah) (id ${bibs!.id}) note: Porto 2025: never used; Bath 2025: never used`);
+    expect(await store.getPacking(bibs!.id)).toMatchObject({ packed: true, section: "Baby" });
+    expect((await call("packing_list", { tripId: t.id })).text).toContain(`[x] Bibs ×12 (id ${bibs!.id}) note: Porto 2025: never used; Bath 2025: never used`);
 
     // Given to Noah since, the bibs are still the template's: applying it again doesn't double them.
     expect((await call("apply_templates", { tripId: t.id, templates: ["Baby"] })).text).toContain("0 packing items");
@@ -217,6 +217,56 @@ describe.skipIf(!DB_URL)("travel store", () => {
     expect(await texts(soon.id)).toEqual(["(spare)|", "Bibs|", "Nappies|2 days plus spares", "Phone (Dave's) charger|", "Socks ()|"]);
     // A trip that's over stays as it was.
     expect(await texts(past.id)).toEqual(["Travel cot (one free)|"]);
+  });
+
+  it("moves names out of packing items into their tag, on templates and trips not over yet", async () => {
+    await pool.query("alter table template_items drop column traveller");
+    const who = ["Dave", "Noah", "Bourbon"];
+    const soon = await store.createTrip({ title: "Scotland", travellers: who }, "dave");
+    const past = await store.createTrip({ title: "Dublin", travellers: who, status: "done" }, "dave");
+    const [dog, tasks] = [await store.createTemplate("Dog", "packing"), await store.createTemplate("Before", "tasks")];
+    const line = (table: string, owner: string, id: string, section: string, text: string, extra = "null") =>
+      pool.query(`insert into ${table} (id, ${owner}, section, text, ${table === "template_items" ? "note" : "traveller"}, position) values (gen_random_uuid(), $1, $2, $3, ${extra}, 0)`, [id, section, text]);
+    await line("template_items", "template_id", dog.id, "Bourbon", "Bourbon: food", "''");
+    await line("template_items", "template_id", dog.id, "Noah", "Noah outfits", "''");
+    await line("template_items", "template_id", dog.id, "Car", "Boot liner", "''");
+    await line("template_items", "template_id", tasks.id, "", "Noah: book the nursery off", "''");
+    for (const [section, text, traveller] of [["Bourbon", "Bourbon: poo bags", "null"], ["Bourbon", "Bourbon: warm coat", "'Bourbon'"], ["Noah", "Muslins", "null"], ["Clothes", "Socks", "'Dave'"], ["Tech", "Tablet for Noah's films", "null"], ["Other", "Dave's hat", "null"]])
+      await line("trip_list_items", "trip_id", soon.id, section!, text!, traveller);
+    await line("trip_list_items", "trip_id", past.id, "Bourbon", "Bourbon: food");
+    await pool.query(TRAVEL_PACKING_PEOPLE_MIGRATION_SQL);
+    const texts = (items: { text: string; section: string; traveller: string | null }[]) => items.map((i) => `${i.text}|${i.section}|${i.traveller}`).sort();
+    expect(texts((await store.getTemplate(dog.id))!.items)).toEqual(["Boot liner|Car|null", "Food||Bourbon", "Outfits||Noah"]);
+    expect(texts((await store.getTemplate(tasks.id))!.items)).toEqual(["Noah: book the nursery off||null"]);
+    expect(texts(await store.listPacking(soon.id))).toEqual(["Dave's hat|Other|null", "Muslins||Noah", "Poo bags||Bourbon", "Socks|Clothes|Dave", "Tablet for Noah's films|Tech|null", "Warm coat||Bourbon"]);
+    expect(texts(await store.listPacking(past.id))).toEqual(["Bourbon: food|Bourbon|null"]);
+  });
+
+  it("keeps each person's things under their tag, however the agent writes them", async () => {
+    const t = await store.createTrip({ title: "Scotland", travellers: ["Dave", "Noah", "Bourbon"] }, "dave");
+    const { call } = await mcp(null);
+    await call("save_template", { name: "Dog", items: [{ text: "Bourbon: lead", section: "Bourbon" }, { text: "Food", traveller: "Bourbon", perNight: 2 }] });
+    expect((await call("list_templates")).text).toContain("Lead (for Bourbon)");
+    // The same item, said another way.
+    expect((await call("save_template", { name: "Dog", items: [{ text: "Lead", traveller: "bourbon", note: "Dublin 2026: forgotten" }] })).text).toContain("0 items added, 1 changed");
+    await call("apply_templates", { tripId: t.id, templates: ["Dog"] });
+    await call("add_packing_items", { tripId: t.id, items: [{ text: "Muslins", section: "Noah" }, { text: "Socks", section: "Clothes", traveller: "Dave" }, { text: "Toothpaste", section: "Toiletries" }] });
+    const lines = (await call("packing_list", { tripId: t.id })).text.replace(/ \(id [^)]*\)/g, "");
+    expect(lines).toContain("Bourbon:\n- [ ] Lead note: Dublin 2026: forgotten\n");
+    expect(lines).toContain("Noah:\n- [ ] Muslins\nDave, Clothes:\n- [ ] Socks\nShared, Toiletries:\n- [ ] Toothpaste");
+    // Renaming one keeps it theirs; given to someone else, it isn't put on again.
+    const lead = (await store.listPacking(t.id)).find((i) => i.text === "Lead")!;
+    await call("update_packing_items", { tripId: t.id, items: [{ id: lead.id, text: "Bourbon: long lead" }] });
+    expect(await store.getPacking(lead.id)).toMatchObject({ text: "Long lead", traveller: "Bourbon" });
+    await call("update_packing_items", { tripId: t.id, items: [{ id: lead.id, traveller: "Dave" }] });
+    expect((await call("apply_templates", { tripId: t.id, templates: ["Dog"] })).text).toContain("0 packing items");
+    // Bourbon stays at home: nothing of theirs goes on.
+    const without = await store.createTrip({ title: "Porto", travellers: ["Dave"] }, "dave");
+    expect((await call("apply_templates", { tripId: without.id, templates: ["Dog"] })).text).toContain("0 packing items");
+    // One person's or one each, never both.
+    const dog = (await store.listTemplates()).find((x) => x.name === "Dog")!;
+    expect(await store.updateTemplateItem(dog.items[0]!.id, { perPerson: true })).toMatchObject({ perPerson: true, traveller: null });
+    expect(await store.updateTemplateItem(dog.items[0]!.id, { traveller: "Noah" })).toMatchObject({ perPerson: false, traveller: "Noah" });
   });
 
   it("reviews a trip and brings its lessons to the next one, most alike first", async () => {

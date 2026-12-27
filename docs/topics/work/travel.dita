@@ -68,11 +68,12 @@
     <body>
       <p>Tick things off as they go in the bag. <uicontrol>Hide packed</uicontrol> shows only what's left, and <uicontrol>Untick all</uicontrol> starts again for the way home.</p>
       <ul>
+        <li>Everyone on the trip has their own list, the dog too, with how much of it is packed. What you share, such as toiletries, chargers and things for the car, comes after them in categories. Choose a name at the top to see only that list, or <uicontrol>Shared</uicontrol> for the rest.</li>
         <li><uicontrol>Generate packing list</uicontrol> asks the travel assistant to write the list from the trip: where and when, the usual weather then, who's going and their packing rules, the itinerary, your templates and what you forgot on past trips. It works in the trip's chat, and the list fills in as it goes. Each line is one thing, with how many to take worked out for each person from the nights and days away, spares included. On a list you've already begun, it adds what's missing, puts numbers right and leaves the rest.</li>
         <li>An item with a small history mark has a note from past trips, such as <q>Dublin 2026: didn't pack enough</q>. Point at the mark, or tap it on a phone, to read it. The assistant writes these from your trip reviews and what you tell it; ones kept on a template come with it onto each trip.</li>
         <li>Each person's packing rules, the dog's too, are a note in the <xref href="../knowledge/brain.dita">Brain</xref>, in <filepath>personal/packing</filepath>: how many of a thing they need a day or a night, what to add when it's cold or you're swimming, and what never to pack. The assistant starts the notes, uses them for every list, and keeps them up to date from your trip reviews and what you tell it in a trip's chat, for example <userinput>Noah gets through 2 outfits a day, and 2 warm layers when it's cold</userinput>. You can edit them yourself in the Brain.</li>
         <li>Choose packing templates and <uicontrol>Apply</uicontrol> to fill the list. Items are added for each person, sized for the number of nights, and left out when they don't fit the trip's tags. Applying again only adds what's missing, for example after adding a person.</li>
-        <li>Type in <uicontrol>Add something to pack</uicontrol> for a one-off. Choose <uicontrol>Keep</uicontrol> on it to add it to a template for next time.</li>
+        <li>Type in <uicontrol>Add something to pack</uicontrol> for a one-off, and say whose it is. Choose <uicontrol>Keep</uicontrol> on it to add it to a template for next time.</li>
         <li>Choose the cross on an item to remove it, or ask in the trip's chat, for example <userinput>Take the beach towels off the packing list</userinput>.</li>
       </ul>
     </body>
@@ -152,7 +153,7 @@
     <body>
       <p>Re-usable lists, under <uicontrol>Templates</uicontrol> on the Travel page. A <uicontrol>Packing</uicontrol> template fills a trip's packing list; a <uicontrol>Tasks</uicontrol> template adds its jobs.</p>
       <ul>
-        <li><uicontrol>One for each person</uicontrol>: a passport, a toothbrush.</li>
+        <li><uicontrol>Whose</uicontrol>: <uicontrol>Shared by everyone</uicontrol> (toothpaste), <uicontrol>One for each person</uicontrol> (a passport, a toothbrush), or one person or the dog. Theirs goes on their own list, and only on trips they're going on.</li>
         <li><uicontrol>Per night</uicontrol> and <uicontrol>At most</uicontrol>: socks at 1 a night, at most 7.</li>
         <li><uicontrol>Only for</uicontrol>: trip tags, so suncream only comes up for beach or skiing trips.</li>
         <li><uicontrol>From past trips</uicontrol>: a note on the item, shown on each trip's list.</li>

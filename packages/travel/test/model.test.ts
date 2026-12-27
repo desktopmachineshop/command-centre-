@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { expandPackingTemplate, expandTasksTemplate, itineraryDays, itineraryText, packQuantity, type TemplateItem, type Trip, type TripItem, tripNights } from "../src";
+import { expandPackingTemplate, expandTasksTemplate, itineraryDays, itineraryText, packQuantity, tagOwner, type TemplateItem, type Trip, type TripItem, tripNights } from "../src";
 
 const tItem = (over: Partial<TemplateItem>): TemplateItem => ({
   id: over.text ?? "x",
@@ -7,6 +7,7 @@ const tItem = (over: Partial<TemplateItem>): TemplateItem => ({
   text: "x",
   section: "",
   perPerson: false,
+  traveller: null,
   perNight: null,
   maxQty: null,
   tags: [],
@@ -105,6 +106,31 @@ describe("packing templates", () => {
 
   it("puts per-person items once when nobody is named", () => {
     expect(expandPackingTemplate([tItem({ text: "Toothbrush", perPerson: true })], trip({ travellers: [] }))).toHaveLength(1);
+  });
+
+  it("puts one person's things on their list, only when they're going", () => {
+    const dog = [tItem({ text: "Lead", traveller: "Bourbon" }), tItem({ text: "Towel" })];
+    const lines = (travellers: string[]) => expandPackingTemplate(dog, trip({ travellers })).map((l) => `${l.text}|${l.traveller}`);
+    expect(lines(["Dave", "bourbon"])).toEqual(["Lead|bourbon", "Towel|null"]);
+    expect(lines(["Dave"])).toEqual(["Towel|null"]);
+    expect(lines([])).toEqual(["Lead|Bourbon", "Towel|null"]);
+  });
+
+  it("takes a person's name out of the text and the section, into the tag", () => {
+    const names = ["Dave", "Noah", "Bourbon"];
+    const tag = (text: string, section = "", traveller?: string | null) => {
+      const t = tagOwner({ text, section, traveller }, names);
+      return `${t.text}|${t.section}|${t.traveller ?? null}`;
+    };
+    expect(tag("Bourbon: food", "Bourbon")).toBe("Food||Bourbon");
+    expect(tag("bourbon: lead", "Dog")).toBe("Lead|Dog|Bourbon");
+    expect(tag("Noah outfits", "Clothes", "noah")).toBe("Outfits|Clothes|Noah");
+    expect(tag("Muslins", "Noah")).toBe("Muslins||Noah");
+    // Nobody's, or not a name in front: left as they are.
+    expect(tag("Noah outfits", "Clothes")).toBe("Noah outfits|Clothes|null");
+    expect(tag("Noah's ark book", "Toys", "Noah")).toBe("Noah's ark book|Toys|Noah");
+    expect(tag("Tech: chargers", "Tech")).toBe("Tech: chargers|Tech|null");
+    expect(tag("Noah", "Noah")).toBe("Noah||Noah");
   });
 
   it("dates jobs back from the start, never before today", () => {
