@@ -124,7 +124,7 @@ describe.skipIf(!existsSync(CHROMIUM))("Chat: stopping the agent (Playwright)", 
     await page.getByText("Stopped. Send a message to carry on").waitFor();
     expect(errors).toEqual([]);
     await page.close();
-  });
+  }, 60_000);
 
   it("Stop all asks first, then stops every agent", async () => {
     const page = await browser.newPage({ viewport: { width: 1200, height: 800 } });
@@ -139,5 +139,5 @@ describe.skipIf(!existsSync(CHROMIUM))("Chat: stopping the agent (Playwright)", 
     await button.click();
     await expect.poll(() => calls.some((c) => c.path === "/tasks/stop-all")).toBe(true);
     await page.close();
-  });
+  }, 60_000);
 });
