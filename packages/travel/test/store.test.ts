@@ -100,7 +100,7 @@ describe.skipIf(!DB_URL)("travel store", () => {
   });
 
   async function mcp(untrusted: string | null) {
-    const proposals: { actionType: string; payload: Record<string, unknown> }[] = [];
+    const proposals: { actionType: string; summary: string; payload: Record<string, unknown> }[] = [];
     const server = createTravelMcpServer({
       ops,
       caller: { createdBy: "agent", taskId: null, untrustedSource: async () => untrusted },
@@ -135,6 +135,29 @@ describe.skipIf(!DB_URL)("travel store", () => {
     await call("tick_packing", { tripId: id, ids: [socks] });
     expect((await call("packing_list", { tripId: id, unpackedOnly: true })).text).not.toContain("Socks");
     expect((await call("add_trip_items", { tripId: id, items: [{ kind: "flight", title: "x", start: "tomorrow" }] })).isError).toBe(true);
+  });
+
+  it("lets a trusted run take items off a trip's packing list, and only that trip's", async () => {
+    const t = await lisbon();
+    const other = await store.createTrip({ title: "Porto" }, "dave");
+    const [towel, socks, hat] = await store.addPacking(t.id, [{ text: "Beach towel" }, { text: "Socks", qty: 5, traveller: "Noah" }, { text: "Hat" }]);
+    const [theirs] = await store.addPacking(other.id, [{ text: "Umbrella" }]);
+    const { call } = await mcp(null);
+    const gone = await call("remove_packing_items", { tripId: t.id, ids: [socks!.id, towel!.id, theirs!.id] });
+    expect(gone.text).toBe("Removed 2 items from the packing list: Beach towel, Socks ×5 (Noah). 1 of the ids weren't on it.");
+    expect((await store.listPacking(t.id)).map((p) => p.id)).toEqual([hat!.id]);
+    expect(await store.listPacking(other.id)).toHaveLength(1);
+    // Already gone, or not an id at all: said so, nothing removed.
+    for (const ids of [[towel!.id], ["Hat"]]) expect(await call("remove_packing_items", { tripId: t.id, ids })).toMatchObject({ isError: true, text: expect.stringContaining("packing_list") });
+    expect(await store.listPacking(t.id)).toHaveLength(1);
+
+    // From outside input it waits for approval, naming what would go.
+    const outside = await mcp("email");
+    expect((await outside.call("remove_packing_items", { tripId: t.id, ids: [hat!.id] })).text).toContain("proposal p1");
+    expect(outside.proposals).toMatchObject([{ actionType: "travel.packing.remove", summary: "Take off the packing list: Hat" }]);
+    expect(await store.listPacking(t.id)).toHaveLength(1);
+    expect(await createTravelExecutors(ops)["travel.packing.remove"]!.execute(outside.proposals[0]!.payload)).toContain("Removed 1 item from the packing list: Hat");
+    expect(await store.listPacking(t.id)).toHaveLength(0);
   });
 
   it("reviews a trip and brings its lessons to the next one, most alike first", async () => {

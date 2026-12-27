@@ -42,7 +42,7 @@ describe.skipIf(!existsSync(CHROMIUM))("Trip chat (Playwright)", () => {
   });
 
   /** The trip page with the server mocked; `state` is changed by the test as the "server" moves on. */
-  async function open(page: Page, state: { chatTaskId: string | null; items: ReturnType<typeof item>[]; posted: string[]; answered: boolean; list?: boolean; maps?: boolean; home?: { place: string; lat: number; lng: number } }) {
+  async function open(page: Page, state: { chatTaskId: string | null; items: ReturnType<typeof item>[]; posted: string[]; answered: boolean; busy?: boolean; packing?: unknown[]; list?: boolean; maps?: boolean; home?: { place: string; lat: number; lng: number } }) {
     await page.addInitScript(() => {
       // A live feed the test can push messages into (window.__push).
       (window as unknown as { WebSocket: unknown }).WebSocket = class {
@@ -83,9 +83,10 @@ describe.skipIf(!existsSync(CHROMIUM))("Trip chat (Playwright)", () => {
       }
       if (path === `/travel/trips/${TRIP}`) {
         const days = ["2027-12-03", "2027-12-04", "2027-12-05"].map((day) => ({ day, items: state.items.filter((i) => i.day === day), staying: null }));
-        return json({ trip, nights: 2, items: state.items, itinerary: { days, undated: [] }, packing: [], jobs: [], maps: { on: !!state.maps, locating: 0 }, home: state.home ?? null, chatTaskId: state.chatTaskId });
+        return json({ trip, nights: 2, items: state.items, itinerary: { days, undated: [] }, packing: state.packing ?? [], jobs: [], maps: { on: !!state.maps, locating: 0 }, home: state.home ?? null, chatTaskId: state.chatTaskId });
       }
       if (path === `/travel/trips/${TRIP}/chat` && route.request().method() === "POST") {
+        if (state.busy) return json({ error: "The agent is still answering: send this once it has." }, 409);
         state.posted.push((route.request().postDataJSON() as { text: string }).text);
         state.chatTaskId = TASK;
         return json({ task: task() }, 201);
@@ -345,6 +346,44 @@ describe.skipIf(!existsSync(CHROMIUM))("Trip chat (Playwright)", () => {
     if (SHOTS) await page.screenshot({ path: `${SHOTS}/trip-chat-wide.png` });
     await page.close();
   }, 60_000);
+
+  for (const [name, viewport] of [["desktop", { width: 1400, height: 900 }], ["phone", { width: 390, height: 844 }]] as const) {
+    it(`asks the agent for the packing list from the Packing tab (${name})`, async () => {
+      const page = await browser.newPage({ viewport });
+      const state = { chatTaskId: null as string | null, items: [] as ReturnType<typeof item>[], posted: [] as string[], answered: false, busy: false, packing: [] as unknown[] };
+      await open(page, state);
+      await page.getByRole("tab", { name: "Packing" }).click();
+      const generate = page.getByRole("button", { name: "Generate packing list" });
+      await generate.waitFor();
+      if (SHOTS) await page.screenshot({ path: `${SHOTS}/packing-empty-${name}.png` });
+      await generate.click();
+      await page.getByRole("status").getByText("Sent to the trip chat.").waitFor();
+      expect(state.posted).toHaveLength(1);
+      expect(state.posted[0]).toContain("Generate the packing list for this trip.");
+      expect(state.posted[0]).not.toContain("already");
+      // What was asked shows in the trip's chat.
+      await page.locator(".trip-chat .bubble.me").getByText("Generate the packing list for this trip.").waitFor();
+
+      // The agent adds to the list: it shows here as it happens.
+      state.packing = [["Swimwear", "Clothes"], ["Passport", "Documents"]].map(([text, section]) => ({ id: text, tripId: TRIP, text, section, traveller: null, qty: null, packed: false, templateId: null, templateItemId: null, position: 0 }));
+      state.answered = true;
+      await page.evaluate(() => (window as unknown as { __push: (m: unknown) => void }).__push({ type: "travel.updated" }));
+      await page.locator(".packing").getByText("Swimwear").waitFor({ timeout: 5000 });
+      expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(viewport.width);
+      if (SHOTS) await page.screenshot({ path: `${SHOTS}/packing-list-${name}.png`, fullPage: true });
+
+      // On a list already begun, what's there is to be left alone; while the agent is answering, it says so.
+      state.busy = true;
+      await generate.click();
+      await page.getByText("The agent is still answering: send this once it has.").waitFor();
+      expect(await page.getByText("Sent to the trip chat.").count()).toBe(0);
+      state.busy = false;
+      await generate.click();
+      await expect.poll(() => state.posted.length).toBe(2);
+      expect(state.posted[1]).toContain("leave them there, add only what's missing");
+      await page.close();
+    }, 60_000);
+  }
 
   it("goes under the trip on a phone, carrying on the chat it already has", async () => {
     const page = await browser.newPage({ viewport: { width: 390, height: 844 }, deviceScaleFactor: 1 });

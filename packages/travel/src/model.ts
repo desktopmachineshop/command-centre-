@@ -122,6 +122,9 @@ export interface PackingItem {
   position: number;
 }
 
+/** A packing item in a few words: "Socks ×5 (Noah)". */
+export const packingName = (i: Pick<PackingItem, "text" | "qty" | "traveller">) => `${i.text}${i.qty ? ` ×${i.qty}` : ""}${i.traveller ? ` (${i.traveller})` : ""}`;
+
 /** "YYYY-MM-DDTHH:MM". */
 export const isLocalDateTime = (s: string) => /^\d{4}-\d{2}-\d{2}T([01]\d|2[0-3]):[0-5]\d$/.test(s) && isDate(s.slice(0, 10));
 

@@ -184,7 +184,9 @@ Each step is useful on its own and ships as its own PR:
    Travel page (`#/travel`: Itinerary, Packing and Jobs tabs, and Templates), a Travel role in the
    Personal org chart with the `trip-planning` skill. Travellers are first names for now, not
    contacts; cards and the post-trip "add to the template?" prompt are still to do (a packing item's
-   **Keep** button covers the second by hand).
+   **Keep** button covers the second by hand). **Generate packing list** on the Packing tab asks the
+   agent for the whole list in the trip's chat, and the agent can take items off
+   (`remove_packing_items`).
 2. **Maps** (done): coordinates on itinerary items and a `places` cache (migration
    `0032_travel_places`), Nominatim lookups in the background (paced, cached, destination first:
    "Rossio station, Lisbon"), a Map tab (MapLibre, OpenFreeMap tiles; pins by day, routes, flights

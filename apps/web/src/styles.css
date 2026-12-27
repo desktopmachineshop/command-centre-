@@ -4198,6 +4198,12 @@ a.card.trip-card:hover {
   margin: 0;
   font-size: var(--fs-md);
 }
+.packing-generate.row {
+  gap: var(--sp-3);
+}
+.packing-generate .grow {
+  flex: 1 1 14rem;
+}
 .travel-add {
   gap: var(--sp-2);
   align-items: center;

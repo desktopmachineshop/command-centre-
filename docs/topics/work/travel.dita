@@ -68,8 +68,10 @@
     <body>
       <p>Tick things off as they go in the bag. <uicontrol>Hide packed</uicontrol> shows only what's left, and <uicontrol>Untick all</uicontrol> starts again for the way home.</p>
       <ul>
+        <li><uicontrol>Generate packing list</uicontrol> asks the travel assistant to write the list from the trip: where and when, the usual weather then, who's going, the itinerary, your templates and what you forgot on past trips. It works in the trip's chat, and the list fills in as it goes. On a list you've already begun, it adds what's missing and leaves the rest.</li>
         <li>Choose packing templates and <uicontrol>Apply</uicontrol> to fill the list. Items are added for each person, sized for the number of nights, and left out when they don't fit the trip's tags. Applying again only adds what's missing, for example after adding a person.</li>
         <li>Type in <uicontrol>Add something to pack</uicontrol> for a one-off. Choose <uicontrol>Keep</uicontrol> on it to add it to a template for next time.</li>
+        <li>Choose the cross on an item to remove it, or ask in the trip's chat, for example <userinput>Take the beach towels off the packing list</userinput>.</li>
       </ul>
     </body>
   </topic>

@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { type CreatedBy, ITEM_KINDS, ITEM_STATUSES, itemLine, TEMPLATE_KINDS, TRIP_STATUSES, tripLine } from "./model";
+import { type CreatedBy, ITEM_KINDS, ITEM_STATUSES, itemLine, packingName, TEMPLATE_KINDS, TRIP_STATUSES, tripLine } from "./model";
 import type { TravelOps } from "./ops";
 import { ReviewFields, reviewText } from "./review";
 import { TravelInputError } from "./store";
@@ -66,6 +66,7 @@ export const PackingFields = z.object({
 });
 export const PackingAdd = z.object({ tripId: z.string(), items: z.array(PackingFields).min(1).max(100) });
 export const PackingTick = z.object({ tripId: z.string(), ids: z.array(z.string()).min(1).max(200), packed: z.boolean().default(true) });
+export const PackingRemove = z.object({ tripId: z.string(), ids: z.array(z.string()).min(1).max(200) });
 export const JobsAdd = z.object({ tripId: z.string(), items: z.array(z.object({ text: z.string().trim().min(1).max(500), due: opt(date) })).min(1).max(50) });
 
 export const ReviewSave = ReviewFields.extend({ tripId: z.string() });
@@ -158,6 +159,16 @@ export const TRAVEL_ACTIONS = {
     description: "Tick (or untick, packed: false) packing items. payload: { tripId, ids, packed? }",
     schema: PackingTick,
     run: async (ops, p) => `${await ops.store.setPacked(p.tripId, p.ids, p.packed)} item(s) marked ${p.packed ? "packed" : "not packed"}.`,
+  }),
+  "travel.packing.remove": action({
+    description: "Take items off a trip's packing list. payload: { tripId, ids }",
+    schema: PackingRemove,
+    run: async (ops, p) => {
+      const removed = await ops.store.removePacking(p.tripId, p.ids);
+      if (!removed.length) throw new TravelInputError("none of those ids are on this trip's packing list (packing_list has them)");
+      const missing = new Set(p.ids).size - removed.length;
+      return `Removed ${removed.length} item${removed.length === 1 ? "" : "s"} from the packing list: ${removed.map(packingName).join(", ")}.${missing ? ` ${missing} of the ids weren't on it.` : ""}`;
+    },
   }),
   "travel.jobs.add": action({
     description: "Add jobs to do before a trip (onto its section of the personal to-do list). payload: { tripId, items: [{ text, due? (YYYY-MM-DD) }] }",
