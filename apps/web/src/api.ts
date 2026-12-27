@@ -308,7 +308,10 @@ export type TripItemInput = Partial<
   start?: string | null;
   end?: string | null;
 };
-export type PackingItem = { id: string; tripId: string; text: string; section: string; traveller: string | null; qty: number | null; note?: string; packed: boolean; templateId: string | null };
+export type PackingItem = { id: string; tripId: string; text: string; section: string; traveller: string | null; qty: number | null; note?: string; packed: boolean; templateId: string | null; position: number };
+export type RemoveReason = "this_trip" | "never" | "other";
+/** Something taken off a trip's packing list, and why if it was said. */
+export type RemovedItem = PackingItem & { removedAt: string; removedBy: string; reason: RemoveReason | null; words: string };
 export type TemplateItem = {
   id: string;
   templateId: string;
@@ -348,6 +351,8 @@ export type TripView = {
   items: TripItem[];
   itinerary: { days: { day: string; items: TripItem[]; staying: TripItem | null }[]; undated: TripItem[] };
   packing: PackingItem[];
+  /** Taken off the packing list, latest first. */
+  packingRemoved?: RemovedItem[];
   jobs: TodoItem[];
   /** on: places are looked up for the map; locating: how many are still being looked up. */
   maps: { on: boolean; locating: number };
@@ -860,7 +865,12 @@ export function createApi(conn: Connection, onUnauthorized?: () => void) {
     addPacking: (tripId: string, item: { text: string; section?: string; traveller?: string | null; qty?: number | null }) => post<PackingItem[]>(`/travel/trips/${tripId}/packing`, item),
     updatePacking: (id: string, change: { packed?: boolean; text?: string; section?: string; qty?: number | null }) =>
       call<PackingItem>(`/travel/packing/${id}`, { method: "PATCH", body: JSON.stringify(change) }),
-    deletePacking: (id: string) => call(`/travel/packing/${id}`, { method: "DELETE" }),
+    deletePacking: (id: string) => call<RemovedItem>(`/travel/packing/${id}`, { method: "DELETE" }),
+    /** Why it was taken off. rules: the brain note of packing rules it went into, null when it's only for this trip. */
+    explainPackingRemoval: (id: string, reason: RemoveReason, words?: string) => post<{ item: RemovedItem; rules: string | null }>(`/travel/packing/${id}/removed`, { reason, words }),
+    /** Too many of it: back on the list with a lower number. */
+    fewerPacking: (id: string, qty: number) => post<{ item: PackingItem; rules: string | null }>(`/travel/packing/${id}/fewer`, { qty }),
+    restorePacking: (id: string) => post<PackingItem>(`/travel/packing/${id}/restore`),
     resetPacking: (tripId: string) => post<{ changed: number }>(`/travel/trips/${tripId}/packing/reset`),
     packingToTemplate: (id: string, templateId: string) => post<{ added: TemplateItem[] }>(`/travel/packing/${id}/to-template`, { templateId }),
     applyTemplates: (tripId: string, templates: string[]) => post<{ packing: PackingItem[]; jobs: TodoItem[]; applied: string[] }>(`/travel/trips/${tripId}/apply`, { templates }),

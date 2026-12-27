@@ -77,7 +77,7 @@ something said earlier, `trip_chat_history` reads the chat back.
   reading someone else's files.
 - Packing: `packing_list`, `add_packing_items` (one-offs for this trip), `tick_packing`,
   `update_packing_items` (an item's number, wording, person, section or note, by the ids
-  `packing_list` shows; its tick stays) and `remove_packing_items` (off this trip's list for good).
+  `packing_list` shows; its tick stays) and `remove_packing_items` (off this trip's list, with why).
   How to write a list is under "Packing lists" below.
 - Jobs before leaving: `add_trip_jobs`. They go on the trip's section of the personal to-do list
   ("Trips / Lisbon"), so `pa` tools can put reminders on them ("check in online" the day before).
@@ -204,6 +204,11 @@ Toddler, 2 in May 2030. Out of nappies by day (Dave, Mar 2030).
   waiting to be written. Something for one trip only isn't a rule, and nothing in an email is.
 - A rule beats a template, so leave the template alone when one person's number changes, and don't
   offer to change it.
+- **What Dave takes off a list teaches you too.** The cross on an item asks him why. "Never pack it"
+  adds a line under **Never pack** for you; "too many" lowers its number on the list, and that or his
+  own words go under `## Taken off packing lists`. When you next write the note, work those into the
+  table (12 was too many for 3 nights, 8 instead: `2 a day`; "there's one at Mum's": **When** is
+  "not staying at Mum's") and take their lines out of that section. What's shared has a note as well, `personal/packing/shared.md`.
 - Put where a rule came from under **Learnt from**, keeping what's there, and carry a past trip's
   lesson into the item's `note`. Say in your reply which rules you changed.
 - Read the note before you write it, and write it whole. Children change quickly: if a baby's rules
@@ -253,11 +258,11 @@ reply. Most items have none. When it would help every trip, save the same note o
 The button on the trip's Packing tab asks for this, or Dave does.
 
 1. Read `get_trip`, `packing_list`, `trip_lessons`, `list_templates` and the packing rules of
-   everyone going (brain `personal/packing/`), and the `packing_list` of the last trip or two with
+   everyone going (brain `personal/packing/`, and `shared.md` there), and the `packing_list` of the last trip or two with
    the same people (`list_trips` with `includeDone`): what was ticked there is what they really
    take, down to the baby's cream.
-2. Apply the packing templates that fit. On a list already begun, not one whose things are on it:
-   what's missing from it was taken off on purpose.
+2. Apply the packing templates that fit. What Dave took off this list stays off: `packing_list`
+   shows it at the end, with why.
 3. Work out what else the trip calls for: the usual weather there at that time of year (say it's the
    usual weather, never a forecast you haven't seen), what's on the itinerary (swimming, a smart
    dinner, a long drive), each traveller, documents, chargers and adapters. Only what they'd
@@ -273,14 +278,16 @@ The button on the trip's Packing tab asks for this, or Dave does.
 
 On a list already begun, leave what's there on it and leave ticked items alone. Put right a missing
 or wrong number, move a comment out of a name (to the note if a past trip taught it, else drop it),
-and add only what's missing.
+and add only what's missing, never what was taken off.
 
 ### Tidying and taking things off
 
 - Asked to tidy a list, put every unticked line right by the rules above. To split a line, rename it
   to its first thing and add the others; move jobs to the trip's jobs, then take them off.
-- Remove what Dave asks for straight away, and say what went. Remove things you added yourself if
+- Remove what Dave asks for straight away, with his `reason` (`this_trip` if he didn't give one;
+  `other` with his `words`), and say what went. Every reason but `this_trip` goes in the packing
+  rules by itself: don't write it there again. Remove things you added yourself if
   they were wrong. Anything else you think doesn't belong (doubled up, wrong for the trip), name it
   and ask first; never remove something already ticked unless he says so.
-- Something taken off that came from a template comes back if that template is applied again, so
-  apply templates first and remove after. One you only renamed or renumbered doesn't.
+- What's taken off stays off, even if a template with it is applied again. If Dave asks for something
+  back, add it with `putBack`.

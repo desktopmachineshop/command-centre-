@@ -62,6 +62,34 @@ describe.skipIf(!DB_URL)("travel (server)", () => {
     expect((await ctx.api("/api/pa/lists?vertical=personal")).body.map((l: any) => l.path)).not.toContain("Trips / Lisbon");
   });
 
+  it("takes an item off with a reason, which goes in that person's packing rules, and undoes both", async () => {
+    const trip = (await ctx.api("/api/travel/trips", { method: "POST", json: { title: "Porto", startDate: "2030-06-01", endDate: "2030-06-04", travellers: ["Dave", "Noah"] } })).body;
+    const [socks, potty] = (await ctx.api(`/api/travel/trips/${trip.id}/packing`, { method: "POST", json: { items: [{ text: "Socks", traveller: "Noah", qty: 9 }, { text: "Potty", traveller: "Noah" }] } })).body;
+    const view = async () => (await ctx.api(`/api/travel/trips/${trip.id}`)).body;
+    const note = () => ctx.api(`/api/brain/note?path=${encodeURIComponent("personal/packing/noah.md")}`);
+    expect((await ctx.api(`/api/travel/packing/${potty.id}`, { method: "DELETE" })).body).toMatchObject({ text: "Potty", removedBy: "dave", reason: null });
+    expect((await ctx.api(`/api/travel/packing/${potty.id}`, { method: "DELETE" })).status).toBe(404);
+    expect(await view()).toMatchObject({ packing: [{ text: "Socks" }], packingRemoved: [{ text: "Potty" }] });
+    expect((await note()).status).toBe(404);
+
+    const why = (id: string, json: unknown) => ctx.api(`/api/travel/packing/${id}/removed`, { method: "POST", json });
+    expect((await why(potty.id, { reason: "never" })).body).toMatchObject({ item: { reason: "never" }, rules: "personal/packing/noah.md" });
+    await ctx.api(`/api/travel/packing/${socks.id}`, { method: "DELETE" });
+    expect((await ctx.api(`/api/travel/packing/${socks.id}/fewer`, { method: "POST", json: { qty: 9 } })).status).toBe(400);
+    expect((await ctx.api(`/api/travel/packing/${socks.id}/fewer`, { method: "POST", json: { qty: 6 } })).body).toMatchObject({ item: { text: "Socks", qty: 6 }, rules: "personal/packing/noah.md" });
+    expect((await view()).packing).toMatchObject([{ text: "Socks", qty: 6 }]);
+    expect((await note()).body.body).toBe("# Packing rules: Noah\n\n## Never pack\n\n- Potty (Dave, Porto 2030)\n\n## Taken off packing lists\n\n- Socks: 9 was too many for 3 nights, 6 instead (Dave, Porto 2030)\n");
+    expect((await why(potty.id, { reason: "because" })).status).toBe(400);
+    expect((await why(potty.id, { reason: "other" })).status).toBe(400);
+
+    expect((await ctx.api(`/api/travel/packing/${potty.id}/restore`, { method: "POST" })).body).toMatchObject({ text: "Potty" });
+    expect((await ctx.api(`/api/travel/packing/${potty.id}/restore`, { method: "POST" })).status).toBe(404);
+    expect((await why(potty.id, { reason: "never" })).status).toBe(404);
+    expect(await view()).toMatchObject({ packing: [{ text: "Socks" }, { text: "Potty" }], packingRemoved: [] });
+    expect((await note()).body.body).not.toContain("Potty");
+    await ctx.api(`/api/travel/trips/${trip.id}`, { method: "DELETE" });
+  });
+
   it("writes a chat task's trip directly through the travel tools", async () => {
     calls.push({ server: "travel", tool: "create_trip", args: { title: "Cornwall", startDate: "2030-08-01", endDate: "2030-08-08", tags: ["beach"] } });
     await ctx.api("/api/chat", { method: "POST", json: { text: "start a trip to Cornwall in August", vertical: "personal" } });

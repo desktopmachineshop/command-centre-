@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { type CreatedBy, ITEM_KINDS, ITEM_STATUSES, itemLine, packingName, tagOwner, TEMPLATE_KINDS, TRIP_STATUSES, tripLine } from "./model";
+import { type CreatedBy, type RemovedItem, ITEM_KINDS, ITEM_STATUSES, itemLine, keptOff, packingName, reasonText, REMOVE_REASONS, sameThing, tagOwner, TEMPLATE_KINDS, TRIP_STATUSES, tripLine } from "./model";
 import type { TravelOps } from "./ops";
 import { ReviewFields, reviewText } from "./review";
 import { TravelInputError } from "./store";
@@ -72,13 +72,25 @@ export const PackingFields = z.object({
   qty: opt(z.number().int().min(1).max(999)).describe("How many to take for the whole trip, worked out from its nights and days, spares included; none for just one"),
   note: z.string().max(1000).optional().describe(NOTE),
 });
-export const PackingAdd = z.object({ tripId: z.string(), items: z.array(PackingFields).min(1).max(100) });
+export const PackingAdd = z.object({
+  tripId: z.string(),
+  items: z.array(PackingFields).min(1).max(100),
+  putBack: z.boolean().optional().describe("Only when Dave asks for something back that was taken off this trip's list; without it, those are left off"),
+});
 export const PackingTick = z.object({ tripId: z.string(), ids: z.array(z.string()).min(1).max(200), packed: z.boolean().default(true) });
 export const PackingUpdate = z.object({
   tripId: z.string(),
   items: z.array(PackingFields.partial().extend({ id: z.string() })).min(1).max(200).describe("Each item's id (packing_list has them) with only the fields to change"),
 });
-export const PackingRemove = z.object({ tripId: z.string(), ids: z.array(z.string()).min(1).max(200) });
+/** Why something is taken off, by Dave with its cross or by an agent he told. */
+export const RemoveWhy = z.object({
+  reason: z.enum(REMOVE_REASONS).describe("this_trip: not wanted this time; never: never pack it; other: in words"),
+  words: z.string().trim().max(300).optional().describe("For other: why, as Dave said it"),
+});
+export const PackingRemove = RemoveWhy.partial().extend({
+  tripId: z.string(),
+  ids: z.array(z.string()).min(1).max(200),
+});
 export const JobsAdd = z.object({ tripId: z.string(), items: z.array(z.object({ text: z.string().trim().min(1).max(500), due: opt(date) })).min(1).max(50) });
 
 export const ReviewSave = ReviewFields.extend({ tripId: z.string() });
@@ -89,6 +101,9 @@ interface TravelAction<S extends z.ZodTypeAny> {
   run(ops: TravelOps, p: z.infer<S>, createdBy: CreatedBy): Promise<string>;
 }
 const action = <S extends z.ZodTypeAny>(a: TravelAction<S>) => a;
+
+/** "Wool hat (Dave): never pack it". */
+export const removedText = (i: RemovedItem) => `${packingName(i)}${reasonText(i) ? `: ${reasonText(i)}` : ""}`;
 
 const must = <T>(v: T | null, what: string): T => {
   if (v == null) throw new TravelInputError(`no ${what} with that id`);
@@ -183,11 +198,20 @@ export const TRAVEL_ACTIONS = {
     },
   }),
   "travel.packing.add": action({
-    description: "Add items to a trip's packing list. payload: { tripId, items: [{ text, section?, traveller?, qty?, note? }] }",
+    description: "Add items to a trip's packing list. payload: { tripId, items: [{ text, section?, traveller?, qty?, note? }], putBack? }",
     schema: PackingAdd,
     run: async (ops, p) => {
-      const added = await ops.store.addPacking(p.tripId, p.items);
-      return `Added ${added.length} item${added.length === 1 ? "" : "s"} to the packing list.`;
+      const trip = must(await ops.store.getTrip(p.tripId), "trip");
+      const off = p.putBack ? [] : keptOff(await ops.store.listRemovedPacking(p.tripId));
+      const left = new Set<RemovedItem>();
+      const items = p.items.filter((i) => {
+        const gone = off.find((x) => sameThing(x, tagOwner(i, trip.travellers)));
+        if (gone) left.add(gone);
+        return !gone;
+      });
+      const added = await ops.store.addPacking(p.tripId, items);
+      const kept = left.size ? ` Left off, because they were taken off this list: ${[...left].map(removedText).join("; ")}. If Dave asks for one back, add it with putBack.` : "";
+      return `Added ${added.length} item${added.length === 1 ? "" : "s"} to the packing list.${kept}`;
     },
   }),
   "travel.packing.tick": action({
@@ -208,10 +232,10 @@ export const TRAVEL_ACTIONS = {
     },
   }),
   "travel.packing.remove": action({
-    description: "Take items off a trip's packing list. payload: { tripId, ids }",
+    description: "Take items off a trip's packing list. payload: { tripId, ids, reason? (this_trip | never | other), words? }",
     schema: PackingRemove,
-    run: async (ops, p) => {
-      const removed = await ops.store.removePacking(p.tripId, p.ids);
+    run: async (ops, p, by) => {
+      const removed = await ops.removePacking(p.tripId, p.ids, by, { reason: p.reason ?? (p.words ? "other" : null), words: p.words });
       if (!removed.length) throw new TravelInputError("none of those ids are on this trip's packing list (packing_list has them)");
       const missing = new Set(p.ids).size - removed.length;
       return `Removed ${removed.length} item${removed.length === 1 ? "" : "s"} from the packing list: ${removed.map(packingName).join(", ")}.${missing ? ` ${missing} of the ids weren't on it.` : ""}`;

@@ -38,7 +38,7 @@ trip_items        id, trip_id, kind (flight | train | ferry | car | stay | activ
 places            id, name, address, lat, lng, provider_id, cached_at   (geocode cache)
 list_templates    id, name ("Beach", "Ski", "Weekend city", "Before any trip abroad"), kind (packing | tasks)
 template_items    id, template_id, text, section, per_person bool, per_night qty?, when_tags[]
-trip_list_items   id, trip_id, text, section, traveller?, qty, packed bool, template_item_id?
+trip_list_items   id, trip_id, text, section, traveller?, qty, packed bool, template_item_id?, removed_at?, removed_reason?
 travel_documents  id, kind (passport | licence | insurance | ghic | visa | booking | other),
                   holder (contact id), number_masked, issued, expires, blob_id?, notes
 trip_documents    trip_id, document_id   (which documents a trip needs)
@@ -193,7 +193,10 @@ Each step is useful on its own and ships as its own PR:
    which the agent starts, follows and keeps up to date (the `trip-planning` skill has the layout).
    Each traveller has a list of their own, by the item's `traveller`, which a template's item can
    have too (migration `0040_travel_packing_people`); a name written into the text or the section is
-   moved to it on saving (`tagOwner`).
+   moved to it on saving (`tagOwner`). What's taken off a list is kept with why (migration
+   `0041_travel_packing_removed`): the cross offers Undo and a few reasons, nothing puts it back
+   unasked ("Too many" does, with a lower number), and a reason that outlasts the trip is written straight into that person's packing rules
+   (`apps/server/src/packing-rules-note.ts`), with what's shared in `personal/packing/shared.md`.
 2. **Maps** (done): coordinates on itinerary items and a `places` cache (migration
    `0032_travel_places`), Nominatim lookups in the background (paced, cached, destination first:
    "Rossio station, Lisbon"), a Map tab (MapLibre, OpenFreeMap tiles; pins by day, routes, flights

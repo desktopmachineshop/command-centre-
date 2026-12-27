@@ -94,6 +94,7 @@ import { type VoiceCalendar, VoiceService } from "./voice/service";
 import { type VideoMediaStore, VideoProductions, videoTtsFromConfig } from "./video";
 import { createVideoMcpServer } from "./video-mcp";
 import { tripChatLines, tripChatText } from "./trip-chat";
+import { writePackingRule } from "./packing-rules-note";
 import { writeReviewNote } from "./trip-review-note";
 import { createDriveMcpServer } from "./drive-mcp";
 import { cachedFiles, dropFileCache } from "./file-cache";
@@ -724,6 +725,12 @@ export function createServer(config: Config, overrides: Overrides = {}) {
   travelOps.onReview = async (trip, review) => {
     await writeReviewNote(brain, travelOps.store, trip, review).catch((err) => console.warn(`travel: the review of ${trip.title} was not written to the brain: ${(err as Error).message}`));
   };
+  // Why something was taken off a packing list goes in that person's packing rules. It's kept with the trip too, where the agent also reads it.
+  travelOps.onPackingLesson = (trip, now, before) =>
+    writePackingRule(brain, trip, now, before).catch((err) => {
+      console.warn(`travel: the packing rules were not updated for ${trip.title}: ${(err as Error).message}`);
+      return null;
+    });
   // Maps: itinerary places are looked up in the background (Nominatim, paced and cached in Postgres).
   // With a Google Maps key (Accounts, Google OAuth client): Eircodes exactly, and what OpenStreetMap can't find.
   const geocoder = config.geocoderUrl

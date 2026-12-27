@@ -1,7 +1,7 @@
 import { itemStops, stopsOn, type TripStop, tripPoints, tripStops } from "@cc/travel/stops";
 import { type FormEvent, Fragment, lazy, type ReactNode, Suspense, useEffect, useId, useMemo, useRef, useState } from "react";
 import { LinkCards, LinkedText } from "../links";
-import type { Api, ListTemplate, PackingItem, TemplateItem, Trip, TripInput, TripItem, TripItemInput, TripItemKind, TripStatus, TripSummary, TripView } from "../api";
+import type { Api, ListTemplate, PackingItem, RemovedItem, RemoveReason, TemplateItem, Trip, TripInput, TripItem, TripItemInput, TripItemKind, TripStatus, TripSummary, TripView } from "../api";
 import { Icon } from "../icons";
 import { type LiveFeed, useLoad } from "../live";
 import { go } from "../router";
@@ -933,6 +933,15 @@ function ItemDialog({
 /** What the Packing tab shows: everything, one person's list, or what's shared. */
 type PackingFor = { all: true } | { who: string | null };
 
+/** Why something came off a list, as buttons (with "Too many" and "Other", which ask for more). */
+const REMOVE_REASONS: { value: Exclude<RemoveReason, "other">; label: string }[] = [
+  { value: "this_trip", label: "Not this trip" },
+  { value: "never", label: "Never pack it" },
+];
+const isRemoved = (i: PackingItem): i is RemovedItem => "removedAt" in i;
+const saidWhy = (i: RemovedItem) =>
+  i.reason === "other" ? `“${i.words}”` : (REMOVE_REASONS.find((x) => x.value === i.reason)?.label ?? "");
+
 /** The sections of some packing items: what has none first, then by name. */
 const sectionsOf = (items: PackingItem[]) => [...new Set(items.map((i) => i.section))].sort((a, b) => a.localeCompare(b));
 
@@ -942,37 +951,79 @@ function Packing({ api, view, templates, run }: { api: Api; view: TripView; temp
   const [show, setShow] = useState<PackingFor>({ all: true });
   const items = view.packing;
   const packed = items.filter((i) => i.packed).length;
+  // What was just taken off stays in its place for a moment, to undo it or say why.
+  const [justRemoved, setJustRemoved] = useState<string | null>(null);
+  const [rules, setRules] = useState<string | null>(null);
+  const [lowered, setLowered] = useState<{ id: string; was: number } | null>(null);
+  const removed = view.packingRemoved ?? [];
+  const asking = removed.find((i) => i.id === justRemoved);
+  const rowsOf = (list: PackingItem[], fits: (i: PackingItem) => boolean): PackingItem[] => {
+    if (!asking || !fits(asking)) return list;
+    const at = list.findIndex((i) => i.position > asking.position);
+    return at < 0 ? [...list, asking] : [...list.slice(0, at), asking, ...list.slice(at)];
+  };
+  const takeOff = (i: PackingItem) =>
+    run(async () => {
+      await api.deletePacking(i.id);
+      setRules(null);
+      setLowered(null);
+      setJustRemoved(i.id);
+    });
   // Everyone with something to pack has their own list, in the trip's order; what's shared goes by section after them.
-  const owners = new Set(items.map((i) => i.traveller).filter((t): t is string => !!t));
+  const owners = new Set([...items, ...(asking ? [asking] : [])].map((i) => i.traveller).filter((t): t is string => !!t));
   const people = [...view.trip.travellers.filter((t) => owners.has(t)), ...[...owners].filter((t) => !view.trip.travellers.includes(t))];
-  const shared = items.filter((i) => !i.traveller);
+  const shared = rowsOf(
+    items.filter((i) => !i.traveller),
+    (i) => !i.traveller,
+  );
   const lists: { who: string | null; name: string; items: PackingItem[] }[] = [
-    ...people.map((who) => ({ who, name: who, items: items.filter((i) => i.traveller === who) })),
+    ...people.map((who) => ({ who, name: who, items: rowsOf(items.filter((i) => i.traveller === who), (i) => i.traveller === who) })),
     ...(shared.length ? [{ who: null, name: "Shared", items: shared }] : []),
   ];
   // Whoever was picked may have nothing left on the list.
   const picked = "all" in show ? undefined : lists.find((l) => l.who === show.who);
   const shown = picked ? [picked] : lists;
-  const visible = (list: PackingItem[]) => (hidePacked ? list.filter((i) => !i.packed) : list);
+  const visible = (list: PackingItem[]) => (hidePacked ? list.filter((i) => !i.packed || isRemoved(i)) : list);
   const packingTemplates = templates.filter((t) => t.kind === "packing");
   const rows = (list: PackingItem[]) => (
     <ul className="list">
-      {list.map((i) => (
+      {list.map((i) => isRemoved(i) ? (
+        <RemovedRow
+          key={i.id}
+          item={i}
+          rules={rules}
+          undo={() => run(() => api.restorePacking(i.id))}
+          explain={(reason, words) => run(async () => setRules((await api.explainPackingRemoval(i.id, reason, words)).rules))}
+          fewer={(qty) =>
+            run(async () => {
+              setRules((await api.fewerPacking(i.id, qty)).rules);
+              setLowered({ id: i.id, was: i.qty! });
+            })
+          }
+        />
+      ) : (
         <li key={i.id} className="row">
-          <label className="row grow">
-            <input type="checkbox" checked={i.packed} onChange={() => void run(() => api.updatePacking(i.id, { packed: !i.packed }))} />
-            <span className={i.packed ? "muted packed" : ""}>
-              {i.text}
-              {i.qty ? <span className="muted"> ×{i.qty}</span> : null}
-            </span>
-          </label>
+          <div className="grow">
+            <label className="row">
+              <input type="checkbox" checked={i.packed} onChange={() => void run(() => api.updatePacking(i.id, { packed: !i.packed }))} />
+              <span className={i.packed ? "muted packed" : ""}>
+                {i.text}
+                {i.qty ? <span className="muted"> ×{i.qty}</span> : null}
+              </span>
+            </label>
+            {lowered?.id === i.id && (
+              <p className="muted small packing-lowered" role="status">
+                Was {lowered.was}. <RulesLink rules={rules} who={i.traveller} />
+              </p>
+            )}
+          </div>
           <ItemNote of={i.text} note={i.note} />
           {!i.templateId && packingTemplates.length > 0 && (
             <a className="small" title="Add to a template for next time" onClick={() => setSaving(i)}>
               Keep
             </a>
           )}
-          <button className="ghost icon-btn" aria-label={`Remove ${i.text}${i.traveller ? ` (${i.traveller})` : ""}`} onClick={() => void run(() => api.deletePacking(i.id))}>
+          <button className="ghost icon-btn" aria-label={`Remove ${i.text}${i.traveller ? ` (${i.traveller})` : ""}`} onClick={() => void takeOff(i)}>
             <Icon name="x" />
           </button>
         </li>
@@ -991,7 +1042,7 @@ function Packing({ api, view, templates, run }: { api: Api; view: TripView; temp
           </>
         }
         apply={(ids) => run(() => api.applyTemplates(view.trip.id, ids))}
-        hint="Sized for the trip's nights, travellers and tags. Applying again only adds what's missing."
+        hint="Sized for the trip's nights, travellers and tags. Applying again only adds what's missing, not what you took off."
       />
       {items.length > 0 && (
         <div className="card">
@@ -1020,7 +1071,7 @@ function Packing({ api, view, templates, run }: { api: Api; view: TripView; temp
             <button key={l.name} type="button" className={picked === l ? "chip on" : "chip"} aria-pressed={picked === l} onClick={() => setShow({ who: l.who })}>
               {l.name}
               <span className="muted">
-                {l.items.filter((i) => i.packed).length}/{l.items.length}
+                {countOf(l.items).join("/")}
               </span>
             </button>
           ))}
@@ -1050,6 +1101,7 @@ function Packing({ api, view, templates, run }: { api: Api; view: TripView; temp
           </section>
         );
       })}
+      <TakenOff items={removed.filter((i) => i.id !== justRemoved && (!picked || (i.traveller ?? null) === picked.who))} putBack={(id) => run(() => api.restorePacking(id))} />
       <AddPacking
         key={picked?.name ?? ""}
         add={(text, section, traveller) => run(() => api.addPacking(view.trip.id, { text, section, traveller }))}
@@ -1089,10 +1141,130 @@ function PackingHead({ name, items }: { name: string; items: PackingItem[] }) {
   return (
     <div className="row between">
       <h3>{name}</h3>
-      <span className="muted small">
-        {items.filter((i) => i.packed).length} of {items.length}
-      </span>
+      <span className="muted small">{countOf(items).join(" of ")}</span>
     </div>
+  );
+}
+
+/** How many are packed, of how many: what was just taken off isn't counted. */
+function countOf(items: PackingItem[]): [number, number] {
+  const on = items.filter((i) => !isRemoved(i));
+  return [on.filter((i) => i.packed).length, on.length];
+}
+
+/** Where what was said about an item went. */
+function RulesLink({ rules, who }: { rules: string | null; who: string | null }) {
+  if (!rules) return <>Kept with this trip, for the travel assistant.</>;
+  return (
+    <>
+      Added to <a href={`#/brain/${encodeURIComponent(rules)}`}>{who ? `${who}'s` : "the shared"} packing rules</a>.
+    </>
+  );
+}
+
+type RemovedRowProps = {
+  item: RemovedItem;
+  rules: string | null;
+  undo: () => Promise<void>;
+  explain: (reason: RemoveReason, words?: string) => Promise<void>;
+  fewer: (qty: number) => Promise<void>;
+};
+
+/** Where an item was, just after its cross: undo it, or say why so the next list is better. Saying nothing is fine. */
+function RemovedRow({ item: i, rules, undo, explain, fewer }: RemovedRowProps) {
+  const [words, setWords] = useState<string | null>(null);
+  const [count, setCount] = useState<string | null>(null);
+  const most = (i.qty ?? 1) - 1;
+  const enough = /^\d+$/.test(count ?? "") && Number(count) >= 1 && Number(count) <= most;
+  const box = useRef<HTMLLIElement>(null);
+  // The cross that was pressed is gone: carry on from here with the keyboard.
+  useEffect(() => box.current?.focus({ preventScroll: true }), []);
+  return (
+    <li ref={box} tabIndex={-1} className="packing-removed" aria-label={`Took ${i.text} off the list`}>
+      <div className="row between">
+        <span className="muted">
+          Took off <strong>{i.text}</strong>
+        </span>
+        <button type="button" className="small" onClick={() => void undo()}>
+          Undo
+        </button>
+      </div>
+      {i.reason ? (
+        <p className="muted small" role="status">
+          {saidWhy(i)}.{" "}
+          {i.reason === "this_trip" ? "It stays off this list." : <RulesLink rules={rules} who={i.traveller} />}
+        </p>
+      ) : count !== null ? (
+        <form
+          className="row"
+          onSubmit={(e) => {
+            e.preventDefault();
+            if (enough) void fewer(Number(count));
+          }}
+        >
+          <label className="row grow">
+            <span>How many instead of {i.qty}?</span>
+            <input type="number" inputMode="numeric" min={1} max={most} className="packing-count" autoFocus value={count} onChange={(e) => setCount(e.target.value)} />
+          </label>
+          <button type="submit" disabled={!enough}>
+            Save
+          </button>
+        </form>
+      ) : words === null ? (
+        <div className="chips" role="group" aria-label={`Why take ${i.text} off?`}>
+          {REMOVE_REASONS.map((x) => (
+            <button key={x.value} type="button" className="chip" onClick={() => void explain(x.value)}>
+              {x.label}
+            </button>
+          ))}
+          {most > 0 && (
+            <button type="button" className="chip" onClick={() => setCount("")}>
+              Too many
+            </button>
+          )}
+          <button type="button" className="chip" onClick={() => setWords("")}>
+            Other…
+          </button>
+        </div>
+      ) : (
+        <form
+          className="row"
+          onSubmit={(e) => {
+            e.preventDefault();
+            if (words.trim()) void explain("other", words.trim());
+          }}
+        >
+          <input className="grow" autoFocus value={words} onChange={(e) => setWords(e.target.value)} maxLength={300} placeholder="There's one at Mum's" aria-label={`Why take ${i.text} off?`} />
+          <button type="submit" disabled={!words.trim()}>
+            Save
+          </button>
+        </form>
+      )}
+    </li>
+  );
+}
+
+/** What was taken off a list, folded away: any of it can go back on. */
+function TakenOff({ items, putBack }: { items: RemovedItem[]; putBack: (id: string) => Promise<void> }) {
+  if (!items.length) return null;
+  return (
+    <details className="card todo-list template-fold packing-off">
+      <summary className="small">Taken off ({items.length})</summary>
+      <ul className="list">
+        {items.map((i) => (
+          <li key={i.id} className="row">
+            <span className="grow">
+              {i.text}
+              {i.qty ? <span className="muted"> ×{i.qty}</span> : null} {i.traveller && <span className="tag">{i.traveller}</span>}
+              {i.reason && <span className="muted small packing-why">{saidWhy(i)}</span>}
+            </span>
+            <button type="button" className="small" aria-label={`Put ${i.text}${i.traveller ? ` (${i.traveller})` : ""} back`} onClick={() => void putBack(i.id)}>
+              Put back
+            </button>
+          </li>
+        ))}
+      </ul>
+    </details>
   );
 }
 
@@ -1134,7 +1306,7 @@ const PACKING_ASK =
   "Generate the packing list for this trip. Base it on where we're going, the usual weather then, who's going and their packing rules, the itinerary, my templates and past trips. One actual thing to a line, with how many to take worked out, and what past trips taught us in the notes.";
 /** What Dave sees he has asked for, in the trip's chat: a list already begun is added to, never swept away. */
 const packingAsk = (started: boolean) =>
-  `${PACKING_ASK} ${started ? "There are things on it already: leave them there, put right any numbers and comments in them, add only what's missing, and tell me about anything that looks doubled up or doesn't suit the trip." : "Tell me in a line or two what you based it on."}`;
+  `${PACKING_ASK} ${started ? "There are things on it already: leave them there, put right any numbers and comments in them, add only what's missing and not what I took off, and tell me about anything that looks doubled up or doesn't suit the trip." : "Tell me in a line or two what you based it on."}`;
 
 /** Asks the travel agent, in the trip's own chat, to write the packing list; it fills in here as the agent works. */
 function GeneratePacking({ api, tripId, started, run }: { api: Api; tripId: string; started: boolean; run: Run }) {

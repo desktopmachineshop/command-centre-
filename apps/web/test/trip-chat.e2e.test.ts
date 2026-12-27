@@ -42,7 +42,7 @@ describe.skipIf(!existsSync(CHROMIUM))("Trip chat (Playwright)", () => {
   });
 
   /** The trip page with the server mocked; `state` is changed by the test as the "server" moves on. */
-  async function open(page: Page, state: { chatTaskId: string | null; items: ReturnType<typeof item>[]; posted: string[]; answered: boolean; busy?: boolean; packing?: unknown[]; list?: boolean; maps?: boolean; home?: { place: string; lat: number; lng: number } }) {
+  async function open(page: Page, state: { chatTaskId: string | null; items: ReturnType<typeof item>[]; posted: string[]; answered: boolean; busy?: boolean; packing?: unknown[]; removed?: unknown[]; said?: unknown[]; list?: boolean; maps?: boolean; home?: { place: string; lat: number; lng: number } }) {
     await page.addInitScript(() => {
       // A live feed the test can push messages into (window.__push).
       (window as unknown as { WebSocket: unknown }).WebSocket = class {
@@ -83,7 +83,32 @@ describe.skipIf(!existsSync(CHROMIUM))("Trip chat (Playwright)", () => {
       }
       if (path === `/travel/trips/${TRIP}`) {
         const days = ["2027-12-03", "2027-12-04", "2027-12-05"].map((day) => ({ day, items: state.items.filter((i) => i.day === day), staying: null }));
-        return json({ trip, nights: 2, items: state.items, itinerary: { days, undated: [] }, packing: state.packing ?? [], jobs: [], maps: { on: !!state.maps, locating: 0 }, home: state.home ?? null, chatTaskId: state.chatTaskId });
+        return json({ trip, nights: 2, items: state.items, itinerary: { days, undated: [] }, packing: state.packing ?? [], packingRemoved: state.removed ?? [], jobs: [], maps: { on: !!state.maps, locating: 0 }, home: state.home ?? null, chatTaskId: state.chatTaskId });
+      }
+      const pack = /^\/travel\/packing\/([^/]+)(\/removed|\/restore|\/fewer)?$/.exec(path);
+      if (pack) {
+        type P = { id: string; position: number; traveller: string | null };
+        const [on, off] = [(state.packing ?? []) as P[], (state.removed ?? []) as P[]];
+        const it = [...on, ...off].find((p) => p.id === pack[1])!;
+        const without = (l: P[]) => l.filter((p) => p !== it);
+        if (route.request().method() === "DELETE") {
+          state.packing = without(on);
+          state.removed = [{ ...it, removedAt: now, removedBy: "dave", reason: null, words: "" }, ...off];
+          return json((state.removed as P[])[0]);
+        }
+        const rules = `personal/packing/${(it.traveller ?? "shared").toLowerCase()}.md`;
+        if (pack[2] === "/restore" || pack[2] === "/fewer") {
+          const { removedAt: _at, removedBy: _by, reason: _why, words: _words, ...back } = it as P & Record<string, unknown>;
+          state.removed = without(off);
+          const now = pack[2] === "/fewer" ? { ...back, ...(route.request().postDataJSON() as { qty: number }) } : back;
+          state.packing = [...on, now].sort((a, b) => a.position - b.position);
+          return json(pack[2] === "/fewer" ? { item: now, rules } : now);
+        }
+        const why = route.request().postDataJSON() as { reason: string; words?: string };
+        (state.said ??= []).push(why);
+        const said = { ...it, reason: why.reason, words: why.words ?? "" };
+        state.removed = off.map((p) => (p === it ? said : p));
+        return json({ item: said, rules: why.reason === "this_trip" ? null : rules });
       }
       if (path === `/travel/trips/${TRIP}/chat` && route.request().method() === "POST") {
         if (state.busy) return json({ error: "The agent is still answering: send this once it has." }, 409);
@@ -451,6 +476,88 @@ describe.skipIf(!existsSync(CHROMIUM))("Trip chat (Playwright)", () => {
       if (SHOTS) await page.screenshot({ path: `${SHOTS}/packing-bourbon-${name}.png`, fullPage: true });
       await pick.getByRole("button", { name: "Shared" }).click();
       await expect.poll(() => heads.allInnerTexts()).toEqual(["Tech", "Toiletries"]);
+      await page.close();
+    }, 60_000);
+  }
+
+  for (const [name, viewport] of [["desktop", { width: 1400, height: 900 }], ["phone", { width: 390, height: 844 }]] as const) {
+    it(`takes an item off with one press, then offers to undo it or say why (${name})`, async () => {
+      const page = await browser.newPage({ viewport, hasTouch: name === "phone", isMobile: name === "phone" });
+      const packing = [["Toothpaste", "Toiletries", null, null], ["Potty", "Bathroom", "Noah", null], ["Socks", "Clothes", "Noah", 9], ["Vests", "Clothes", "Noah", 4], ["Jumper", "Clothes", "Dave", 2]].map(([text, section, traveller, qty], position) => ({
+        id: text as string, tripId: TRIP, text, section, traveller, qty, note: "", packed: false, templateId: null, templateItemId: null, position,
+      }));
+      const state = { chatTaskId: null as string | null, items: [] as ReturnType<typeof item>[], posted: [] as string[], answered: false, packing: packing as unknown[], removed: [] as unknown[], said: [] as unknown[] };
+      await open(page, state);
+      await page.getByRole("tab", { name: "Packing" }).click();
+      const noah = page.getByRole("region", { name: "Noah's packing list" });
+      const text = async () => (await noah.innerText()).replace(/\s+/g, " ");
+      await noah.getByText("Socks").waitFor();
+      const before = await text();
+
+      // Gone at once, with the bar where it was; the numbers no longer count it.
+      await page.getByRole("button", { name: "Remove Socks (Noah)" }).click();
+      const bar = page.getByRole("listitem", { name: "Took Socks off the list" });
+      await bar.waitFor();
+      expect(await text()).toBe("Noah 0 of 2 Bathroom Potty Clothes Took off Socks Undo Not this trip Never pack it Too many Other… Vests ×4");
+      expect(await bar.evaluate((el) => el === document.activeElement)).toBe(true);
+      expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(viewport.width);
+      if (SHOTS) await page.screenshot({ path: `${SHOTS}/packing-off-${name}.png`, fullPage: true });
+      // Big enough to press on a phone.
+      if (name === "phone") for (const b of await bar.getByRole("button").all()) expect((await b.boundingBox())!.height).toBeGreaterThanOrEqual(32);
+      await bar.getByRole("button", { name: "Undo" }).click();
+      await expect.poll(text).toBe(before);
+      expect(state.said).toEqual([]);
+
+      // Too many: it goes back with fewer, and that's in Noah's packing rules.
+      await page.getByRole("button", { name: "Remove Socks (Noah)" }).click();
+      await bar.getByRole("button", { name: "Too many" }).click();
+      const save = bar.getByRole("button", { name: "Save" });
+      for (const [n, ok] of [["9", false], ["0", false], ["6", true]] as const) {
+        await bar.getByLabel("How many instead of 9?").fill(n);
+        expect(await save.isEnabled()).toBe(ok);
+      }
+      if (SHOTS) await page.screenshot({ path: `${SHOTS}/packing-fewer-${name}.png`, fullPage: true });
+      await save.click();
+      await noah.getByRole("status").getByText("Was 9. Added to Noah's packing rules.").waitFor();
+      expect(await text()).toBe("Noah 0 of 3 Bathroom Potty Clothes Socks ×6 Was 9. Added to Noah's packing rules. Vests ×4");
+      expect(await noah.getByRole("link", { name: "Noah's packing rules" }).getAttribute("href")).toBe(`#/brain/${encodeURIComponent("personal/packing/noah.md")}`);
+
+      // Never: in one press.
+      await page.getByRole("button", { name: "Remove Socks (Noah)" }).click();
+      await bar.getByRole("button", { name: "Never pack it" }).click();
+      await bar.getByText("Never pack it. Added to Noah's packing rules.").waitFor();
+      if (SHOTS) await page.screenshot({ path: `${SHOTS}/packing-why-${name}.png`, fullPage: true });
+
+      // The next one: the last is put away. "Too many" isn't asked of a single thing.
+      await page.getByRole("button", { name: "Remove Toothpaste" }).click();
+      const paste = page.getByRole("listitem", { name: "Took Toothpaste off the list" });
+      await paste.waitFor();
+      expect(await bar.count()).toBe(0);
+      expect(await paste.getByRole("button").allInnerTexts()).toEqual(["Undo", "Not this trip", "Never pack it", "Other…"]);
+      await paste.getByRole("button", { name: "Other…" }).click();
+      await paste.getByLabel("Why take Toothpaste off?").fill("There's some at Mum's");
+      if (SHOTS) await page.screenshot({ path: `${SHOTS}/packing-words-${name}.png`, fullPage: true });
+      await paste.getByRole("button", { name: "Save" }).click();
+      await paste.getByText("“There's some at Mum's”. Added to the shared packing rules.").waitFor();
+      expect(state.said).toEqual([{ reason: "never" }, { reason: "other", words: "There's some at Mum's" }]);
+
+      // Not this trip, and no reason at all.
+      await page.getByRole("button", { name: "Remove Jumper (Dave)" }).click();
+      await page.getByRole("listitem", { name: "Took Jumper off the list" }).getByRole("button", { name: "Not this trip" }).click();
+      await page.getByText("Not this trip. It stays off this list.").waitFor();
+      await page.getByRole("button", { name: "Remove Potty (Noah)" }).click();
+      await page.getByRole("listitem", { name: "Took Potty off the list" }).waitFor();
+
+      // What's gone is folded away at the bottom, to put back.
+      const fold = page.locator(".packing-off");
+      expect(await fold.locator("summary").innerText()).toBe("Taken off (3)");
+      await fold.locator("summary").click();
+      expect((await fold.locator("li").allInnerTexts()).map((t) => t.replace(/\s+/g, " "))).toEqual(["Jumper ×2 Dave Not this trip Put back", "Toothpaste “There's some at Mum's” Put back", "Socks ×6 Noah Never pack it Put back"]);
+      expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(viewport.width);
+      if (SHOTS) await page.screenshot({ path: `${SHOTS}/packing-off-list-${name}.png`, fullPage: true });
+      await fold.getByRole("button", { name: "Put Socks (Noah) back" }).click();
+      await page.getByRole("button", { name: "Remove Socks (Noah)" }).waitFor();
+      expect(await fold.locator("summary").innerText()).toBe("Taken off (2)");
       await page.close();
     }, 60_000);
   }

@@ -1,6 +1,6 @@
 import { addTodos, localDate, type PgPaStore, type TodoItem } from "@cc/pa";
 import type { TravelLocator } from "./geo";
-import { type CreatedBy, expandTasksTemplate, type PackingItem, type Trip, tripJobsSection } from "./model";
+import { type CreatedBy, expandTasksTemplate, type PackingItem, type PackingLesson, type RemovedItem, type RemoveReason, type Trip, tripJobsSection } from "./model";
 import type { ItemVerdict, ReviewInput, TripReview } from "./review";
 import { homeAddress, type TravelHome } from "./stops";
 import { type PgTravelStore, TravelInputError, type TripInput } from "./store";
@@ -56,6 +56,57 @@ export class TravelOps {
 
   /** Called after a trip's review is saved (its brain note is written from it). */
   onReview: ((trip: Trip, review: TripReview) => Promise<void>) | null = null;
+
+  /**
+   * Called when it's said why something was taken off a packing list (or that there were too many),
+   * and again when that's taken back: whoever's it is, their packing rules are kept from it. Returns
+   * the brain note changed.
+   */
+  onPackingLesson: ((trip: Trip, now: PackingLesson | null, before: PackingLesson | null) => Promise<string | null>) | null = null;
+
+  /** Takes items off a trip's packing list, with why if it was said. */
+  async removePacking(tripId: string, ids: string[], by: CreatedBy, why: { reason?: RemoveReason | null; words?: string } = {}): Promise<RemovedItem[]> {
+    if (why.reason === "other" && !why.words?.trim()) throw new TravelInputError("say why, or pick one of the reasons");
+    const removed = await this.store.removePacking(tripId, ids, by, why);
+    const trip = removed.length && why.reason ? await this.store.getTrip(tripId) : null;
+    if (trip) for (const i of removed) await this.onPackingLesson?.(trip, i, null);
+    return removed;
+  }
+
+  /** Why something was taken off, said (or changed) afterwards. `rules`: the packing rules it went into, if it's more than for this trip. */
+  async explainRemoval(id: string, why: { reason: RemoveReason; words?: string }): Promise<{ item: RemovedItem; rules: string | null } | null> {
+    if (why.reason === "other" && !why.words?.trim()) throw new TravelInputError("say why, or pick one of the reasons");
+    const before = await this.store.getRemovedPacking(id);
+    const item = before && (await this.store.setRemoveReason(id, why));
+    const trip = item && (await this.store.getTrip(item.tripId));
+    if (!trip) return null;
+    const rules = (await this.onPackingLesson?.(trip, item, before.reason ? before : null)) ?? null;
+    return { item, rules };
+  }
+
+  /** Too many, not unwanted: puts something taken off back with a lower number. `rules` as for explainRemoval. */
+  async lowerPacking(id: string, qty: number): Promise<{ item: PackingItem; rules: string | null } | null> {
+    const before = await this.store.getRemovedPacking(id);
+    if (!before) return null;
+    if (before.qty == null || qty >= before.qty) throw new TravelInputError(before.qty == null ? "there was no number on it to lower" : `take fewer than ${before.qty}, or undo it`);
+    await this.restorePacking(id);
+    const item = await this.store.updatePacking(id, { qty });
+    const trip = item && (await this.store.getTrip(item.tripId));
+    if (!trip) return null;
+    const rules = (await this.onPackingLesson?.(trip, { ...before, reason: "too_many", instead: qty }, null)) ?? null;
+    return { item, rules };
+  }
+
+  /** Puts something back on the list. What was said about it is taken back too. */
+  async restorePacking(id: string): Promise<PackingItem | null> {
+    const before = await this.store.getRemovedPacking(id);
+    const item = before && (await this.store.restorePacking(id));
+    if (item && before.reason) {
+      const trip = await this.store.getTrip(item.tripId);
+      if (trip) await this.onPackingLesson?.(trip, null, before);
+    }
+    return item;
+  }
 
   /** Today where Dave is, YYYY-MM-DD. */
   today = () => localDate(this.now(), this.opts.timeZone);
