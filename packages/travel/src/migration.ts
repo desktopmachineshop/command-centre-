@@ -271,3 +271,25 @@ export const TRAVEL_REVIEWS_MIGRATION_SQL = `
     updated_at timestamptz not null default now()
   );
 `;
+
+export const TRAVEL_PACKING_NOTES_MIGRATION_ID = "0039_travel_packing_notes";
+
+/**
+ * What's known about taking a thing before ("Dublin 2026: didn't pack enough"), apart from its
+ * name. Until now that went in the name in brackets: "Muslins (we ran short in Dublin)" becomes
+ * Muslins with the note "We ran short in Dublin", on packing templates and trips not over yet.
+ */
+export const TRAVEL_PACKING_NOTES_MIGRATION_SQL = `
+  alter table template_items add column note text not null default '';
+  alter table trip_list_items add column note text not null default '';
+
+  update template_items i
+  set text = m.part[1], note = upper(left(m.part[2], 1)) || substr(m.part[2], 2)
+  from (select id, regexp_match(text, '^(.*[^[:space:]])[[:space:]]*[(]([^()]*[^()[:space:]])[[:space:]]*[)]$') as part from template_items) m, list_templates t
+  where m.id = i.id and m.part is not null and t.id = i.template_id and t.kind = 'packing';
+
+  update trip_list_items i
+  set text = m.part[1], note = upper(left(m.part[2], 1)) || substr(m.part[2], 2)
+  from (select id, regexp_match(text, '^(.*[^[:space:]])[[:space:]]*[(]([^()]*[^()[:space:]])[[:space:]]*[)]$') as part from trip_list_items) m, trips t
+  where m.id = i.id and m.part is not null and t.id = i.trip_id and t.status <> 'done';
+`;

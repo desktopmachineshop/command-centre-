@@ -331,7 +331,7 @@ export function travelApiRoutes({ ops, mapsOn = false, documents, folders, drive
     if (!item) return c.json(notFound, 404);
     const dup = template.items.some((i) => i.text.toLowerCase() === item.text.toLowerCase() && i.section.toLowerCase() === item.section.toLowerCase());
     if (dup) return c.json({ added: [] });
-    return c.json({ added: await store.addTemplateItems(template.id, [{ text: item.text, section: item.section, perPerson: !!item.traveller }]) }, 201);
+    return c.json({ added: await store.addTemplateItems(template.id, [{ text: item.text, section: item.section, perPerson: !!item.traveller, note: item.note }]) }, 201);
   });
 
   return app;

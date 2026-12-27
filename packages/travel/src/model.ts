@@ -98,6 +98,8 @@ export interface TemplateItem {
   maxQty: number | null;
   tags: string[];
   daysBefore: number | null;
+  /** What past trips taught about it, a line each; goes onto the trip's list with it. */
+  note: string;
   position: number;
 }
 
@@ -116,6 +118,8 @@ export interface PackingItem {
   section: string;
   traveller: string | null;
   qty: number | null;
+  /** What past trips taught about it ("Dublin 2026: didn't pack enough"), a line each. */
+  note: string;
   packed: boolean;
   templateId: string | null;
   templateItemId: string | null;
@@ -166,6 +170,7 @@ export interface PackingLine {
   section: string;
   traveller: string | null;
   qty: number | null;
+  note: string;
   templateItemId: string;
 }
 
@@ -180,7 +185,7 @@ export function expandPackingTemplate(items: TemplateItem[], trip: Pick<Trip, "s
     if (!templateItemApplies(item, trip.tags)) continue;
     const qty = packQuantity(item, nights);
     const who = item.perPerson && trip.travellers.length ? trip.travellers : [null];
-    for (const traveller of who) out.push({ text: item.text, section: item.section, traveller, qty, templateItemId: item.id });
+    for (const traveller of who) out.push({ text: item.text, section: item.section, traveller, qty, note: item.note, templateItemId: item.id });
   }
   return out;
 }

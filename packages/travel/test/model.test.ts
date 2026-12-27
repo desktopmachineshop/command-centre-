@@ -11,6 +11,7 @@ const tItem = (over: Partial<TemplateItem>): TemplateItem => ({
   maxQty: null,
   tags: [],
   daysBefore: null,
+  note: "",
   position: 0,
   ...over,
 });

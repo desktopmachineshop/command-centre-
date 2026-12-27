@@ -308,7 +308,7 @@ export type TripItemInput = Partial<
   start?: string | null;
   end?: string | null;
 };
-export type PackingItem = { id: string; tripId: string; text: string; section: string; traveller: string | null; qty: number | null; packed: boolean; templateId: string | null };
+export type PackingItem = { id: string; tripId: string; text: string; section: string; traveller: string | null; qty: number | null; note?: string; packed: boolean; templateId: string | null };
 export type TemplateItem = {
   id: string;
   templateId: string;
@@ -319,6 +319,8 @@ export type TemplateItem = {
   maxQty: number | null;
   tags: string[];
   daysBefore: number | null;
+  /** What past trips taught about it, a line each. */
+  note?: string;
 };
 export type ListTemplate = { id: string; name: string; kind: "packing" | "tasks"; items: TemplateItem[] };
 export type TemplateItemInput = Partial<Omit<TemplateItem, "id" | "templateId">> & { text?: string };

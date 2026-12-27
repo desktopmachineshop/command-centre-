@@ -43,14 +43,19 @@ export const ItemsAdd = z.object({ tripId: z.string(), items: z.array(ItemFields
 export const ItemUpdate = ItemFields.partial().extend({ id: z.string() });
 export const ById = z.object({ id: z.string() });
 
+/** What a line on a list may be: the thing itself. Everything else about it has a field of its own. */
+const THING = "The thing itself and nothing else, a few words: Socks, Muslins, Phone charger. One thing a line. No brackets, reasons, rates, names of people, 'or', '/' or 'if needed'";
+const NOTE = "What past trips taught about it, shown when Dave points at the item: one a line, starting with the trip (\"Dublin 2026: didn't pack enough\"). Replaces the note there. Only what a review or Dave said; empty for most things";
+
 export const TemplateItemFields = z.object({
-  text: z.string().trim().min(1).max(200),
+  text: z.string().trim().min(1).max(200).describe(`packing templates: ${THING}. tasks templates: the job`),
   section: z.string().max(60).optional().describe("Clothes, Toiletries, Tech, Documents…"),
   perPerson: z.boolean().optional().describe("One for each traveller"),
   perNight: opt(z.number().positive().max(20)).describe("Quantity per night away, e.g. 1 for socks"),
   maxQty: opt(z.number().int().min(1).max(99)).describe("Cap for perNight"),
   tags: z.array(z.string().max(30)).max(10).optional().describe("Only for trips with one of these tags; none: every trip"),
   daysBefore: opt(z.number().int().min(0).max(365)).describe("tasks templates: due this many days before leaving"),
+  note: z.string().max(1000).optional().describe(NOTE),
 });
 export const TemplateSave = z.object({
   name: z.string().trim().min(1).max(60),
@@ -59,13 +64,18 @@ export const TemplateSave = z.object({
 });
 export const TemplatesApply = z.object({ tripId: z.string(), templates: z.array(z.string()).min(1).max(10).describe("Template names or ids") });
 export const PackingFields = z.object({
-  text: z.string().trim().min(1).max(200),
-  section: z.string().max(60).optional(),
-  traveller: opt(z.string().max(60)),
-  qty: opt(z.number().int().min(1).max(99)),
+  text: z.string().trim().min(1).max(200).describe(THING),
+  section: z.string().max(60).optional().describe("Clothes, Toiletries, Tech, Documents…"),
+  traveller: opt(z.string().max(60)).describe("Whose it is, by first name (the dog too); none for something shared"),
+  qty: opt(z.number().int().min(1).max(999)).describe("How many to take for the whole trip, worked out from its nights and days, spares included; none for just one"),
+  note: z.string().max(1000).optional().describe(NOTE),
 });
 export const PackingAdd = z.object({ tripId: z.string(), items: z.array(PackingFields).min(1).max(100) });
 export const PackingTick = z.object({ tripId: z.string(), ids: z.array(z.string()).min(1).max(200), packed: z.boolean().default(true) });
+export const PackingUpdate = z.object({
+  tripId: z.string(),
+  items: z.array(PackingFields.partial().extend({ id: z.string() })).min(1).max(200).describe("Each item's id (packing_list has them) with only the fields to change"),
+});
 export const PackingRemove = z.object({ tripId: z.string(), ids: z.array(z.string()).min(1).max(200) });
 export const JobsAdd = z.object({ tripId: z.string(), items: z.array(z.object({ text: z.string().trim().min(1).max(500), due: opt(date) })).min(1).max(50) });
 
@@ -125,18 +135,35 @@ export const TRAVEL_ACTIONS = {
   }),
   "travel.template.save": action({
     description:
-      "Create a re-usable list template, or add items to one. payload: { name, kind? (packing | tasks), items: [{ text, section?, perPerson?, perNight?, maxQty?, tags?, daysBefore? }] }",
+      "Create a re-usable list template, or add and change items on one. payload: { name, kind? (packing | tasks), items: [{ text, section?, perPerson?, perNight?, maxQty?, tags?, daysBefore?, note? }] }",
     schema: TemplateSave,
     run: async (ops, p) => {
       let t = await ops.store.findTemplate(p.name);
       const made = !t;
       if (!t) t = await ops.store.createTemplate(p.name, p.kind ?? "packing");
       else if (p.kind && p.kind !== t.kind) throw new TravelInputError(`${t.name} is a ${t.kind} template`);
-      // Items already on it (same text and section) are left as they are.
-      const have = new Set(t.items.map((i) => `${i.section.toLowerCase()}|${i.text.toLowerCase()}`));
-      const fresh = p.items.filter((i) => !have.has(`${(i.section ?? "").trim().toLowerCase()}|${i.text.trim().toLowerCase()}`));
+      // An item already on it gets the rules and note given; the rest of it stays. It's the same one if its
+      // text and section match, or its text alone when no section was given and only one item has that text.
+      const { items } = t;
+      const existing = (item: { text: string; section?: string }) => {
+        const named = items.filter((i) => i.text.toLowerCase() === item.text.trim().toLowerCase());
+        if (item.section === undefined && named.length === 1) return named[0]!.id;
+        return named.find((i) => i.section.toLowerCase() === (item.section ?? "").trim().toLowerCase())?.id;
+      };
+      const fresh: typeof p.items = [];
+      let changed = 0;
+      let same = 0;
+      for (const item of p.items) {
+        const id = existing(item);
+        const { text: _text, section: _section, ...rules } = item;
+        if (!id) fresh.push(item);
+        else if (Object.values(rules).some((v) => v !== undefined)) {
+          await ops.store.updateTemplateItem(id, rules);
+          changed++;
+        } else same++;
+      }
       const added = await ops.store.addTemplateItems(t.id, fresh);
-      return `${made ? "Created" : "Updated"} the ${t.kind} template ${t.name}: ${added.length} item${added.length === 1 ? "" : "s"} added${p.items.length > fresh.length ? `, ${p.items.length - fresh.length} already on it` : ""}.`;
+      return `${made ? "Created" : "Updated"} the ${t.kind} template ${t.name}: ${added.length} item${added.length === 1 ? "" : "s"} added${changed ? `, ${changed} changed` : ""}${same ? `, ${same} already on it` : ""}.`;
     },
   }),
   "travel.templates.apply": action({
@@ -148,7 +175,7 @@ export const TRAVEL_ACTIONS = {
     },
   }),
   "travel.packing.add": action({
-    description: "Add items to a trip's packing list. payload: { tripId, items: [{ text, section?, traveller?, qty? }] }",
+    description: "Add items to a trip's packing list. payload: { tripId, items: [{ text, section?, traveller?, qty?, note? }] }",
     schema: PackingAdd,
     run: async (ops, p) => {
       const added = await ops.store.addPacking(p.tripId, p.items);
@@ -159,6 +186,18 @@ export const TRAVEL_ACTIONS = {
     description: "Tick (or untick, packed: false) packing items. payload: { tripId, ids, packed? }",
     schema: PackingTick,
     run: async (ops, p) => `${await ops.store.setPacked(p.tripId, p.ids, p.packed)} item(s) marked ${p.packed ? "packed" : "not packed"}.`,
+  }),
+  "travel.packing.update": action({
+    description: "Change items on a trip's packing list. payload: { tripId, items: [{ id, text?, section?, traveller?, qty?, note? }] }",
+    schema: PackingUpdate,
+    run: async (ops, p) => {
+      const list = new Set((await ops.store.listPacking(p.tripId)).map((i) => i.id));
+      const missing = p.items.filter((i) => !list.has(i.id));
+      if (missing.length) throw new TravelInputError(`nothing changed: not on this trip's packing list (packing_list has the ids): ${missing.map((i) => i.id).join(", ")}`);
+      const changed = [];
+      for (const { id, ...patch } of p.items) changed.push(must(await ops.store.updatePacking(id, patch), "packing item"));
+      return `Changed ${changed.length} item${changed.length === 1 ? "" : "s"} on the packing list: ${changed.map(packingName).join(", ")}.`;
+    },
   }),
   "travel.packing.remove": action({
     description: "Take items off a trip's packing list. payload: { tripId, ids }",

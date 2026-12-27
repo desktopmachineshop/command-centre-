@@ -1,5 +1,5 @@
 import { itemStops, stopsOn, type TripStop, tripPoints, tripStops } from "@cc/travel/stops";
-import { type FormEvent, Fragment, lazy, type ReactNode, Suspense, useEffect, useMemo, useRef, useState } from "react";
+import { type FormEvent, Fragment, lazy, type ReactNode, Suspense, useEffect, useId, useMemo, useRef, useState } from "react";
 import { LinkCards, LinkedText } from "../links";
 import type { Api, ListTemplate, PackingItem, TemplateItem, Trip, TripInput, TripItem, TripItemInput, TripItemKind, TripStatus, TripSummary, TripView } from "../api";
 import { Icon } from "../icons";
@@ -986,6 +986,7 @@ function Packing({ api, view, templates, run }: { api: Api; view: TripView; temp
                       {i.traveller && <span className="tag">{i.traveller}</span>}
                     </span>
                   </label>
+                  <ItemNote of={i.text} note={i.note} />
                   {!i.templateId && packingTemplates.length > 0 && (
                     <a className="small" title="Add to a template for next time" onClick={() => setSaving(i)}>
                       Keep
@@ -1028,11 +1029,45 @@ function Packing({ api, view, templates, run }: { api: Api; view: TripView; temp
   );
 }
 
+/** What past trips taught about an item ("Dublin 2026: didn't pack enough"): point at it, tab to it or tap it. */
+function ItemNote({ of, note }: { of: string; note?: string }) {
+  const [open, setOpen] = useState(false);
+  const box = useRef<HTMLSpanElement>(null);
+  const id = useId();
+  // Opened by a tap or a click: a press anywhere else, or Escape, puts it away.
+  useEffect(() => {
+    if (!open) return;
+    const away = (e: Event) => {
+      if (e instanceof KeyboardEvent ? e.key === "Escape" : !box.current?.contains(e.target as Node)) setOpen(false);
+    };
+    document.addEventListener("pointerdown", away);
+    document.addEventListener("keydown", away);
+    return () => {
+      document.removeEventListener("pointerdown", away);
+      document.removeEventListener("keydown", away);
+    };
+  }, [open]);
+  const lines = (note ?? "").split("\n").map((l) => l.trim()).filter(Boolean);
+  if (!lines.length) return null;
+  return (
+    <span ref={box} className={open ? "item-note is-open" : "item-note"}>
+      <button type="button" className="ghost icon-btn" aria-label={`${of}: from past trips`} aria-describedby={id} aria-expanded={open} onClick={() => setOpen(!open)}>
+        <Icon name="history" size={16} />
+      </button>
+      <span role="tooltip" id={id} className="item-note-pop small">
+        {lines.map((l, n) => (
+          <span key={n}>{l}</span>
+        ))}
+      </span>
+    </span>
+  );
+}
+
 const PACKING_ASK =
-  "Generate the packing list for this trip. Work it out from where we're going, the dates and the usual weather then, who's going, what's on the itinerary, my packing templates and what past trips taught you, and put it on the trip's list in sections.";
+  "Generate the packing list for this trip. Base it on where we're going, the usual weather then, who's going and their packing rules, the itinerary, my templates and past trips. One actual thing to a line, with how many to take worked out, and what past trips taught us in the notes.";
 /** What Dave sees he has asked for, in the trip's chat: a list already begun is added to, never swept away. */
 const packingAsk = (started: boolean) =>
-  `${PACKING_ASK} ${started ? "It has things on it already: leave them there, add only what's missing, and tell me about anything that looks doubled up or doesn't suit the trip so I can say whether to take it off." : "Tell me in a line or two what you based it on."}`;
+  `${PACKING_ASK} ${started ? "There are things on it already: leave them there, put right any numbers and comments in them, add only what's missing, and tell me about anything that looks doubled up or doesn't suit the trip." : "Tell me in a line or two what you based it on."}`;
 
 /** Asks the travel agent, in the trip's own chat, to write the packing list; it fills in here as the agent works. */
 function GeneratePacking({ api, tripId, started, run }: { api: Api; tripId: string; started: boolean; run: Run }) {
@@ -1281,6 +1316,7 @@ function TemplateCard({ api, template: t, run }: { api: Api; template: ListTempl
                     <span>{i.text}</span>
                     {rulesOf(i).length > 0 && <span className="muted small"> · {rulesOf(i).join(" · ")}</span>}
                   </button>
+                  <ItemNote of={i.text} note={i.note} />
                   <button className="ghost icon-btn" aria-label={`Delete ${i.text}`} onClick={() => void run(() => api.deleteTemplateItem(i.id))}>
                     <Icon name="x" />
                   </button>
@@ -1332,6 +1368,7 @@ function TemplateItemDialog({
     maxQty: item?.maxQty != null ? String(item.maxQty) : "",
     tags: item?.tags.join(", ") ?? "",
     daysBefore: item?.daysBefore != null ? String(item.daysBefore) : "",
+    note: item?.note ?? "",
   });
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<string | null>(null);
@@ -1345,6 +1382,7 @@ function TemplateItemDialog({
         text: f.text.trim(),
         section: f.section.trim(),
         tags: splitList(f.tags),
+        note: f.note.trim(),
         ...(kind === "packing"
           ? { perPerson: f.perPerson, perNight: f.perNight ? Number(f.perNight) : null, maxQty: f.perNight && f.maxQty ? Number(f.maxQty) : null }
           : { daysBefore: f.daysBefore ? Number(f.daysBefore) : null }),
@@ -1413,6 +1451,13 @@ function TemplateItemDialog({
           <input value={f.tags} onChange={set("tags")} placeholder="beach, skiing" />
           <span className="muted small">Trip tags, comma-separated. Empty: every trip.</span>
         </label>
+        {kind === "packing" && (
+          <label className="field">
+            <span>From past trips</span>
+            <textarea value={f.note} onChange={set("note")} rows={2} maxLength={1000} placeholder="Dublin 2026: didn't pack enough" />
+            <span className="muted small">One a line. Shown when you point at the item on a trip's list.</span>
+          </label>
+        )}
         {err && <p className="error">{err}</p>}
       </form>
     </Dialog>
