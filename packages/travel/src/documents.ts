@@ -486,7 +486,20 @@ export class TravelDocuments {
 
   /** The trip's Drive folder, made in the trips location the first time ("2026-12 Lisbon at Easter"). */
   async tripFolder(trip: Trip): Promise<{ accountId: string; folderId: string; link: string | null }> {
-    const { rows } = await this.db.query(`select drive_account, drive_folder_id, drive_folder_link, drive_folder_how from trips where id = $1`, [trip.id]);
+    return (await this.folderOf(trip, false))!;
+  }
+
+  /**
+   * The same for a sync nobody asked for: null when the trip has no folder and doesn't get one by
+   * itself. Dave can unlink a folder while a sync is under way, so that is checked again as the
+   * new folder is saved, not only when the sync starts.
+   */
+  async tripFolderByItself(trip: Trip): Promise<{ accountId: string; folderId: string; link: string | null } | null> {
+    return this.folderOf(trip, true);
+  }
+
+  private async folderOf(trip: Trip, byItself: boolean): Promise<{ accountId: string; folderId: string; link: string | null } | null> {
+    const { rows } = await this.db.query(`select drive_account, drive_folder_id, drive_folder_link, drive_folder_how, drive_auto from trips where id = $1`, [trip.id]);
     const r = rows[0];
     if (r?.drive_folder_id) {
       const drive = this.deps.drive(r.drive_account);
@@ -494,7 +507,7 @@ export class TravelDocuments {
       if (still && !still.trashed) return { accountId: r.drive_account, folderId: r.drive_folder_id, link: r.drive_folder_link };
       // A folder Dave linked is his to fix: never quietly replaced with a new one.
       if (r.drive_folder_how === "linked") throw new TravelInputError("The trip's linked Drive folder can't be reached any more (unshared, or in the bin): link it again or unlink it in the trip's details");
-    }
+    } else if (byItself && !r?.drive_auto) return null;
     const location = (await this.settings()).trips;
     if (!location) throw new DriveSetupError("Choose where trip folders go on Google Drive first (Settings, Travel)");
     const drive = this.client(location.accountId);
@@ -503,10 +516,11 @@ export class TravelDocuments {
     // Only if the trip's folder didn't change meanwhile (Dave linked one, say); otherwise use that.
     const { rowCount } = await this.db.query(
       `update trips set drive_account = $2, drive_folder_id = $3, drive_folder_link = $4, drive_folder_name = $5, drive_folder_how = 'created', drive_folder_writable = true,
-         summary_doc_id = null, summary_hash = null where id = $1 and drive_folder_id is not distinct from $6`,
-      [trip.id, location.accountId, folder.id, folder.webViewLink, folder.name, r?.drive_folder_id ?? null],
+         summary_doc_id = null, summary_hash = null
+       where id = $1 and drive_folder_id is not distinct from $6 and (drive_folder_id is not null or drive_auto or not $7::boolean)`,
+      [trip.id, location.accountId, folder.id, folder.webViewLink, folder.name, r?.drive_folder_id ?? null, byItself],
     );
-    if (!rowCount) return this.tripFolder(trip);
+    if (!rowCount) return this.folderOf(trip, byItself);
     return { accountId: location.accountId, folderId: folder.id, link: folder.webViewLink };
   }
 

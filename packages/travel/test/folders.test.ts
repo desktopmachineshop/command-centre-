@@ -142,6 +142,7 @@ describe("summary of an empty trip", () => {
 describe.skipIf(!DB_URL)("trip folders Dave links", () => {
   let pool: pg.Pool;
   let store: PgTravelStore;
+  let pa: PgPaStore;
   let ops: TravelOps;
   let fake: FakeDrive;
   let docs: TravelDocuments;
@@ -152,7 +153,6 @@ describe.skipIf(!DB_URL)("trip folders Dave links", () => {
 
   beforeEach(async () => {
     await pool?.end();
-    let pa: PgPaStore;
     ({ pool, store, pa, ops } = await freshOps(new Date("2027-03-01T09:00:00Z")));
     fake = new FakeDrive();
     docs = new TravelDocuments({ db: pool, pa, timeZone: "Europe/London", drive: client, accountIds: () => ["home", "other"] });
@@ -198,6 +198,56 @@ describe.skipIf(!DB_URL)("trip folders Dave links", () => {
     await folders.sweep();
     expect(await docs.tripFolderInfo(trip.id)).toBeNull();
     expect(fake.files.get(shared)!.trashed).toBe(false);
+  });
+
+  it("stays unlinked when Dave unlinks the folder while a sync is under way", async () => {
+    const none = { folder: null, how: null, summary: null };
+    /** Runs `during` once, just before the sync's next call to this Drive method (or to read the to-dos). */
+    const interrupt = async (at: "jobs" | "ensureFolder" | "putDoc", tripId: string, during: () => Promise<void>) => {
+      let ran = false;
+      const once = async () => {
+        if (ran) return;
+        ran = true;
+        await during();
+      };
+      const drive = client("home")!;
+      if (at !== "jobs") {
+        const real = drive[at].bind(drive) as (...args: unknown[]) => Promise<unknown>;
+        Object.assign(drive, { [at]: async (...args: unknown[]) => (await once(), real(...args)) });
+      }
+      const slowOps = Object.create(ops, { jobs: { value: async (t: Parameters<TravelOps["jobs"]>[0]) => (at === "jobs" && (await once()), ops.jobs(t)) } }) as TravelOps;
+      const slowDocs = new TravelDocuments({ db: pool, pa, timeZone: "Europe/London", drive: () => drive });
+      const slow = new TripFolders({ db: pool, ops: slowOps, documents: slowDocs, drive: () => drive });
+      await slow.sync((await store.getTrip(tripId))!);
+      expect(ran).toBe(true);
+    };
+    const mine = fake.addFolder("Holiday");
+    const linkAndUnlink = (trip: Parameters<TravelDocuments["linkTripFolder"]>[0]) => async () => {
+      await docs.linkTripFolder(trip, mine, "home");
+      await docs.unlinkTripFolder(trip.id);
+    };
+
+    // Linked, and unlinked once the sync has decided the trip has a folder.
+    const first = await store.createTrip({ title: "Rome" }, "dave");
+    await docs.linkTripFolder(first, mine, "home");
+    await interrupt("jobs", first.id, () => docs.unlinkTripFolder(first.id));
+    expect(await folders.links(first.id)).toMatchObject(none);
+
+    // A new trip, linked and unlinked while its own folder is being made.
+    const second = await store.createTrip({ title: "Oslo" }, "dave");
+    await interrupt("ensureFolder", second.id, linkAndUnlink(second));
+    expect(await folders.links(second.id)).toMatchObject(none);
+
+    // Unlinked while the summary is being written.
+    const third = await store.createTrip({ title: "Bern" }, "dave");
+    await docs.linkTripFolder(third, mine, "home");
+    await interrupt("putDoc", third.id, () => docs.unlinkTripFolder(third.id));
+    expect(await folders.links(third.id)).toMatchObject(none);
+
+    // Later syncs leave them alone, and asking for a folder still makes one.
+    await folders.sweep();
+    for (const t of [first, second, third]) expect(await folders.links(t.id)).toMatchObject(none);
+    expect(await docs.tripFolder(first)).toMatchObject({ accountId: "home" });
   });
 
   it("writes nothing into a linked folder the account can only read, and says so", async () => {
