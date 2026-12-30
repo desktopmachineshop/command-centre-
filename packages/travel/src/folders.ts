@@ -217,7 +217,8 @@ export class TripFolders {
     const { rows } = await this.deps.db.query(`select drive_folder_id, drive_folder_link, drive_folder_name, summary_doc_id, summary_doc_link, summary_hash from trips where id = $1`, [trip.id]);
     const row = rows[0] ?? {};
     if (row.drive_folder_id && row.summary_doc_id && row.summary_hash === hash) return { folderLink: row.drive_folder_link, summaryLink: row.summary_doc_link, wrote: false };
-    const folder = await this.deps.documents.tripFolder(trip);
+    const folder = opts.create ? await this.deps.documents.tripFolder(trip) : await this.deps.documents.tripFolderByItself(trip);
+    if (!folder) return { folderLink: null, summaryLink: null, wrote: false }; // unlinked since the check above
     const info = await this.deps.documents.tripFolderInfo(trip.id);
     // A linked folder the account can only read: nothing is written there.
     if (info && !info.writable) return { folderLink: folder.link, summaryLink: null, wrote: false };
@@ -234,10 +235,11 @@ export class TripFolders {
       if (!(existing && err instanceof DriveError && err.status === 404)) throw err;
       doc = await drive.putDoc(folder.folderId, `${trip.title}: trip summary`, html, null);
     }
+    // Only while it is still the trip's folder: it may have been unlinked, or another linked, meanwhile.
     await this.deps.db.query(
       `update trips set drive_folder_name = case when drive_folder_how = 'linked' then drive_folder_name else $2 end, summary_doc_id = $3, summary_doc_link = $4,
-         summary_hash = $5, summary_synced_at = now() where id = $1`,
-      [trip.id, name, doc.id, doc.webViewLink, hash],
+         summary_hash = $5, summary_synced_at = now() where id = $1 and drive_folder_id = $6`,
+      [trip.id, name, doc.id, doc.webViewLink, hash, folder.folderId],
     );
     return { folderLink: folder.link, summaryLink: doc.webViewLink, wrote: true };
   }

@@ -71,6 +71,8 @@ describe.skipIf(!DB_URL)("Software Lead: coding in a checkout and raising PRs (i
     await resetDatabase(DB_URL!);
     ctx = await makeServer({ runner, overrides: { code: { gitBase: github, apiBase: "https://api.test", fetch: fakeApi } } });
     runner.app = ctx.server.app;
+    // A supplier the brain knows, whose name must never reach GitHub (read once, then kept a while).
+    await ctx.server.brain.write("dms/people/spindle-supplies.md", { body: "# Spindle Supplies Ltd\n\nCollets." });
   });
   afterAll(async () => ctx?.server.stop());
 
@@ -129,14 +131,16 @@ describe.skipIf(!DB_URL)("Software Lead: coding in a checkout and raising PRs (i
       severity: "high",
       reportedBy: "pa",
     });
-    const filed = await ctx.server.actions.propose({ vertical: "command-centre", actionType: "github.issue.create", summary: "Issue: push opens Inbox", payload: { path: issue.path } });
+    const filed = await ctx.server.actions.propose({ vertical: "command-centre", actionType: "github.issue.create", summary: "Issue: push opens Inbox", payload: { path: issue.path, title: "Reminder push opens Inbox", body: "## What\nTapping a reminder opens Inbox, not Today." } });
     expect(filed).toMatchObject({ policy: "auto", status: "executed", result: { ok: true, result: { number: 7, url: `https://github.test/${REPO}/issues/7`, already: false } } });
     const post = api.at(-1)!;
     expect(post).toMatchObject({ method: "POST", path: `/repos/${REPO}/issues` });
     expect(post.body.title).toBe("Reminder push opens Inbox");
     expect(post.body.labels).toEqual(["bug", "area:ui", "severity:high", "from-brain", "agent:pa"]);
     expect(post.body.body).toContain("| Agent affected | pa |");
-    expect(post.body.body).toContain(`<!-- brain:${issue.path} -->`);
+    // The marker finds it again without giving away the note's path, which is made from its title.
+    expect(post.body.body).toMatch(/<!-- brain:[0-9a-f]{16} -->$/);
+    expect(post.body.body).not.toContain(issue.path);
     expect((await ctx.server.brain.read(issue.path))!.frontmatter.github).toBe(7);
 
     // Filed already: no second GitHub issue.
@@ -168,6 +172,38 @@ describe.skipIf(!DB_URL)("Software Lead: coding in a checkout and raising PRs (i
     expect(comment).toMatchObject({ policy: "auto", status: "executed", result: { ok: true, result: { number: 12 } } });
     expect(api.at(-1)).toMatchObject({ method: "POST", path: `/repos/${REPO}/issues/12/comments` });
     expect(api.at(-1)!.body.body).toContain("Also seen today.");
+  });
+
+  it("never copies a private note to GitHub, and takes private details out of what the agent wrote", async () => {
+    const { issue } = await reportIssue(ctx.server.brain, {
+      title: "Handoff for Spindle Supplies refused",
+      description: "RFQ P00042 (vendor Spindle Supplies) at $9.75 per collet could not be routed.",
+      category: "agent",
+      agent: "chief-of-staff",
+      reportedBy: "chief-of-staff",
+    });
+    const propose = (actionType: string, payload: Record<string, unknown>) => ctx.server.actions.propose({ vertical: "command-centre", actionType, summary: "x", payload });
+
+    // Only the note: refused, so its text can't be what is posted.
+    const before = api.length;
+    await expect(propose("github.issue.create", { path: issue.path })).rejects.toThrow(/note is not copied/);
+    expect(api.length).toBe(before);
+
+    // The agent forgot to leave things out: the server takes them out, and says what kind they were.
+    const filed = await propose("github.issue.create", { path: issue.path, title: "Handoff for spindle supplies refused", body: "RFQ P00042 from Spindle Supplies Ltd ($9.75 per collet) could not be routed." });
+    expect(filed.result).toMatchObject({ ok: true, result: { number: 7, removed: { name: 2, reference: 1, amount: 1 } } });
+    expect(api.at(-1)!.body.title).toBe("Handoff for [name] refused");
+    expect(api.at(-1)!.body.body).toContain("RFQ [reference] from [name] ([amount] per collet) could not be routed.");
+    expect(JSON.stringify(api.at(-1)!.body)).not.toMatch(/spindle|P00042|9\.75/i);
+
+    const own = await propose("github.issue.create", { title: "Quote for Spindle Supplies failed", body: "Mail jane@example.com", labels: ["supplier:Spindle Supplies", "area:agent"] });
+    expect(own.result).toMatchObject({ ok: true, result: { removed: { name: 2, email: 1 } } });
+    expect(api.at(-1)!.body).toMatchObject({ title: "Quote for [name] failed", labels: ["enhancement", "area:agent", "from-command-centre"] });
+    expect(api.at(-1)!.body.body).toContain("Mail [email]");
+
+    const comment = await propose("github.issue.comment", { number: 12, body: "Seen again for Spindle Supplies." });
+    expect(comment.result).toMatchObject({ ok: true, result: { removed: { name: 1 } } });
+    expect(api.at(-1)!.body.body).toContain("Seen again for [name].");
   });
 
   it("refuses to push the default branch or a branch that doesn't exist", async () => {
