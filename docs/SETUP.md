@@ -3086,6 +3086,15 @@ checkout is logged as `[code] checkout of … failed: …`.
   it only records them in your repository). The labels are `bug`, `area:<category>`,
   `agent:<agent>`, `severity:<severity>` and `from-brain`, and the GitHub number is written back
   to the note. To run it now, ask the Software Lead in Chat: "file the issue log now".
+- **Nothing private goes on GitHub.** A brain note is never copied to an issue: the Software Lead
+  writes a separate title and body for it. The server then checks every issue and comment before it
+  is posted (`apps/server/src/public-text.ts`) and replaces private details with `[name]`,
+  `[email]`, `[phone]`, `[postcode]`, `[amount]`, `[reference]` (order, quote and invoice numbers)
+  or `[secret]`. Names come from Odoo's contacts and the brain's `people/`, `customers/` and
+  `suppliers/` notes, read at most every 10 minutes. If they can't be read and there is no earlier
+  list, nothing is posted and the issue waits in the log. What an agent's run cost is left in. The
+  check can't recognise a nickname or a street address, and it doesn't cover pull requests, where
+  the skill's own rule applies.
 - A checkout is removed once its PR is merged (by `github.pr.merge`, or nightly for PRs merged on
   GitHub); one with uncommitted changes is kept. Checkouts of tasks that never raised a PR stay on
   the volume; delete `workspaces/command-centre/software-lead/work/*` to free space (a task whose

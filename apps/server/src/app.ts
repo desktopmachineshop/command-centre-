@@ -53,6 +53,7 @@ import { addDays } from "./days";
 import { createPool, migrate } from "./db/pool";
 import { Store } from "./db/store";
 import { type CodeOptions, createCodeExecutors, sweepMergedCheckouts } from "./code";
+import { namesOfNote, privateNames } from "./public-text";
 import { DigestService } from "./digest";
 import type { OdooLateNow, OdooStockNow } from "./odoo-digest";
 import { ShippingNotes } from "./shipping-notes";
@@ -834,6 +835,16 @@ export function createServer(config: Config, overrides: Overrides = {}) {
   const codeExecutors = createCodeExecutors({
     ...code,
     brain,
+    // Kept off GitHub: every contact in Odoo (archived ones too), and everyone the brain has a note on.
+    privateNames: privateNames([
+      async () => {
+        const client = odoo.current.client;
+        if (!client) return [];
+        const rows = await client.searchRead("res.partner", [["active", "in", [true, false]]], ["name"]);
+        return rows.map((r) => r.name).filter((n): n is string => typeof n === "string");
+      },
+      async () => (await brain.summaries()).flatMap((n) => namesOfNote(n.path, n.title)),
+    ]),
     locate: (vertical) => {
       const role = verticals.get(vertical) ? verticals.roles(vertical).find((r) => r.repo) : undefined;
       return role?.repo ? { roleDir: join(config.dataDir, "workspaces", vertical, role.id), repo: role.repo } : null;

@@ -21,6 +21,22 @@ rewriting history.
 `pnpm typecheck`, and `TEST_DATABASE_URL=postgres://… pnpm test` (see docs/SETUP.md). Run them
 before pushing.
 
+## Nothing private on GitHub
+
+Before creating or commenting on an issue or pull request, here or in any other repository, take
+out private details. The same goes for commit messages, docs and test data. Treat GitHub as
+public, and get it right first time: editing keeps the old text in the history.
+
+- Out: names of customers, suppliers and contacts (people and companies), emails, phone numbers,
+  addresses, prices, quantities, order, quote, RFQ and invoice numbers, credentials, and quotes
+  from emails or chats. Say what kind of thing it was instead ("a supplier's purchase order").
+- Fine: task and proposal ids, file names, error messages, and what an agent's run cost.
+- Use invented names in tests and examples (the Odoo fake has some, e.g. Jane Doe).
+
+The server does this for the issues and comments the Software Lead files
+(`apps/server/src/public-text.ts`, called from `apps/server/src/code.ts`). Any new action that
+posts text to GitHub must go through it too.
+
 ## Settings live in Settings
 
 Every user-facing setting goes on the Settings page (`apps/web/src/pages/Settings.tsx`), in one of

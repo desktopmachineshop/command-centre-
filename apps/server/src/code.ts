@@ -1,10 +1,12 @@
 import { execFile } from "node:child_process";
+import { createHash } from "node:crypto";
 import { existsSync } from "node:fs";
 import { mkdir } from "node:fs/promises";
 import { join } from "node:path";
 import { promisify } from "node:util";
 import { type Brain, ISSUE_CATEGORIES, issueOf, isIssuePath, notePath, updateIssue } from "@cc/brain";
 import type { ActionExecutor } from "./actions";
+import { publicText } from "./public-text";
 
 const exec = promisify(execFile);
 
@@ -151,6 +153,8 @@ export function createCodeExecutors(
     locate: (vertical: string) => { roleDir: string; repo: string } | null;
     /** The brain, for github.issue.create (reads the issue note, writes the GitHub number back). */
     brain?: Brain;
+    /** Names of customers, suppliers and contacts, taken out of every issue and comment (./public-text.ts). */
+    privateNames?: () => Promise<string[]>;
   },
 ): Record<string, ActionExecutor> {
   const parse = (payload: Record<string, unknown>) => {
@@ -181,7 +185,7 @@ export function createCodeExecutors(
     if (!path || !isIssuePath(path)) throw new Error("payload.path must be an issue note in the brain's issues/ folder (from list_issues)");
     const note = await o.brain.read(path);
     if (!note) throw new Error(`There is no issue note at ${path}`);
-    return { path, note, issue: issueOf(note) };
+    return { path, issue: issueOf(note) };
   };
 
   /** A GitHub issue written by the agent itself (not from a brain note): a suggestion, a bug, a question. */
@@ -195,6 +199,30 @@ export function createCodeExecutors(
     const extra = Array.isArray(payload.labels) ? payload.labels.filter((l): l is string => typeof l === "string" && LABEL.test(l)).slice(0, 5) : [];
     return { title, body: body.slice(0, 60_000), labels: [...new Set([ISSUE_KINDS[kind as keyof typeof ISSUE_KINDS], ...extra, "from-command-centre"])] };
   };
+  /** The title and body written for GitHub about an issue note. The note itself is private and is never copied. */
+  const publicVersion = (payload: Record<string, unknown>) => {
+    const title = typeof payload.title === "string" ? payload.title.trim() : "";
+    const body = typeof payload.body === "string" ? payload.body.trim() : "";
+    if (!title || title.length > 250 || !body) {
+      throw new Error(
+        "payload.title (1 to 250 characters) and payload.body are needed with payload.path: GitHub may be public, so the note is not copied. Write what is broken, where in the code, and the fix, without names, contact details, prices, quantities or order references",
+      );
+    }
+    return { title, body: body.slice(0, 60_000) };
+  };
+  /** Takes private details out of each text before it is posted, and says what kinds were removed. */
+  const clean = async <T extends Record<string, string>>(texts: T): Promise<{ texts: T; removed?: Record<string, number> }> => {
+    const names = (await o.privateNames?.()) ?? [];
+    const removed: Record<string, number> = {};
+    const out = Object.fromEntries(
+      Object.entries(texts).map(([key, text]) => {
+        const p = publicText(text, names);
+        for (const [kind, n] of Object.entries(p.removed)) removed[kind] = (removed[kind] ?? 0) + n;
+        return [key, p.text];
+      }),
+    ) as T;
+    return { texts: out, ...(Object.keys(removed).length ? { removed } : {}) };
+  };
   const repoOf = (vertical: string | null | undefined) => {
     const where = vertical ? o.locate(vertical) : null;
     if (!where) throw new Error(`${vertical ?? "This vertical"} has no coding role with a repository`);
@@ -205,16 +233,21 @@ export function createCodeExecutors(
   return {
     "github.issue.create": {
       description:
-        "Open a GitHub issue in your repository. Either from the brain's issue log: payload { path (issues/… from list_issues), title? } (the server builds the body and labels from the note and writes the GitHub number back to it; already filed: returns the existing issue). Or written by you, for a suggestion, an improvement, a bug or a question: payload { title, body (markdown: what and why, the suggested change, the files involved), kind? (\"enhancement\" default, \"bug\", \"docs\" or \"question\"), labels? (up to 5 more) }. An open issue with the same title is returned instead of a duplicate.",
+        "Open a GitHub issue in your repository. Either from the brain's issue log: payload { path (issues/… from list_issues), title, body } (the title and body are your own public version: the note is private and is not copied; the server adds the labels from the note and writes the GitHub number back to it; already filed: returns the existing issue). Or written by you, for a suggestion, an improvement, a bug or a question: payload { title, body (markdown: what and why, the suggested change, the files involved), kind? (\"enhancement\" default, \"bug\", \"docs\" or \"question\"), labels? (up to 5 more) }. An open issue with the same title is returned instead of a duplicate. GitHub may be public: leave out names, contact details, prices, quantities and order references. The server removes any it finds and says so in `removed`.",
       validate: async (payload, ctx) => {
-        if (payload.path !== undefined) await issueNote(payload);
-        else directIssue(payload);
+        if (payload.path !== undefined) {
+          const { issue } = await issueNote(payload);
+          if (!issue.github) publicVersion(payload);
+        } else directIssue(payload);
         if (!o.locate(ctx.vertical)) throw new Error(`${ctx.vertical} has no coding role with a repository`);
       },
       execute: async (payload, ctx) => {
         if (payload.path === undefined) {
-          const d = directIssue(payload);
+          const written = directIssue(payload);
           const where = repoOf(ctx.vertical);
+          const { texts, removed } = await clean({ title: written.title, body: written.body, labels: written.labels.join("\n") });
+          // A label can't hold a "[": one that does now had something private in it, so it is dropped.
+          const d = { title: texts.title.slice(0, 250), body: texts.body, labels: texts.labels.split("\n").filter((l) => !l.includes("[")) };
           const open = await api<{ number: number; title: string; html_url: string; pull_request?: unknown }[]>(`/repos/${where.repo}/issues?state=open&per_page=100`);
           if (open.status === 403 || open.status === 401) throw new Error(githubIssueAccess(open, where.repo, "read issues"));
           const same = Array.isArray(open.json) ? open.json.find((i) => !i.pull_request && i.title.trim().toLowerCase() === d.title.toLowerCase()) : undefined;
@@ -225,25 +258,29 @@ export function createCodeExecutors(
           });
           if (created.status === 403 || created.status === 401) throw new Error(githubIssueAccess(created, where.repo, "create issues"));
           if (created.status >= 300 || !created.json.number) throw new Error(`GitHub refused the issue: ${created.json.message ?? `HTTP ${created.status}`}`);
-          return { number: created.json.number, url: created.json.html_url ?? `https://github.com/${where.repo}/issues/${created.json.number}`, already: false, labels: d.labels };
+          return { number: created.json.number, url: created.json.html_url ?? `https://github.com/${where.repo}/issues/${created.json.number}`, already: false, labels: d.labels, ...(removed ? { removed } : {}) };
         }
-        const { path, note, issue } = await issueNote(payload);
+        const { path, issue } = await issueNote(payload);
         const where = repoOf(ctx.vertical);
         const url = (n: number) => `https://github.com/${where.repo}/issues/${n}`;
         if (issue.github) return { number: issue.github, url: url(issue.github), already: true };
-        // The marker finds an issue filed before a failed write-back, so it is never filed twice.
-        const marker = `<!-- brain:${path} -->`;
+        // The marker finds an issue filed before a failed write-back, so it is never filed twice. It is a
+        // hash because the path is made from the private note's title; older issues carry the path itself.
+        const marker = `<!-- brain:${createHash("sha256").update(path).digest("hex").slice(0, 16)} -->`;
+        const oldMarker = `<!-- brain:${path} -->`;
         const found = await api<{ number: number; html_url: string; body?: string | null; pull_request?: unknown }[]>(`/repos/${where.repo}/issues?state=all&labels=from-brain&per_page=100`);
         if (found.status === 403 || found.status === 401) throw new Error(githubIssueAccess(found, where.repo, "read issues"));
-        const existing = Array.isArray(found.json) ? found.json.find((i) => !i.pull_request && i.body?.includes(marker)) : undefined;
+        const existing = Array.isArray(found.json) ? found.json.find((i) => !i.pull_request && (i.body?.includes(marker) || i.body?.includes(oldMarker))) : undefined;
         let number: number;
         let link: string;
+        let removed: Record<string, number> | undefined;
         if (existing) {
           ({ number, html_url: link } = existing);
         } else {
-          const title = (typeof payload.title === "string" && payload.title.trim()) || issue.title;
+          const cleaned = await clean(publicVersion(payload));
+          removed = cleaned.removed;
           const body = [
-            note.body.replace(/^#\s+.+\n+/, "").trim(),
+            cleaned.texts.body,
             "",
             "| Field | Value |",
             "| --- | --- |",
@@ -252,7 +289,6 @@ export function createCodeExecutors(
             `| Severity | ${issue.severity} |`,
             ...(issue.vertical ? [`| Vertical | ${issue.vertical} |`] : []),
             `| Reported | ${issue.reported} by ${issue.reportedBy} |`,
-            `| Brain note | \`${path}\` |`,
             "",
             "_Filed by the Command Centre Software Lead from the brain's issue log._",
             marker,
@@ -260,7 +296,7 @@ export function createCodeExecutors(
           const labels = [issue.category === "docs" ? "documentation" : "bug", `area:${issue.category}`, `severity:${issue.severity}`, "from-brain", ...(issue.agent !== "none" ? [`agent:${issue.agent}`] : [])];
           const created = await api<{ number?: number; html_url?: string; message?: string }>(`/repos/${where.repo}/issues`, {
             method: "POST",
-            body: { title: title.slice(0, 250), body: body.slice(0, 60_000), labels },
+            body: { title: cleaned.texts.title.slice(0, 250), body: body.slice(0, 61_000), labels },
           });
           if (created.status === 403 || created.status === 401) throw new Error(githubIssueAccess(created, where.repo, "create issues"));
           if (created.status >= 300 || !created.json.number) throw new Error(`GitHub refused the issue: ${created.json.message ?? `HTTP ${created.status}`}`);
@@ -268,12 +304,12 @@ export function createCodeExecutors(
           link = created.json.html_url ?? url(number);
         }
         await updateIssue(o.brain!, path, { github: number, by: "software-lead" });
-        return { number, url: link, already: !!existing };
+        return { number, url: link, already: !!existing, ...(removed ? { removed } : {}) };
       },
     },
     "github.issue.comment": {
       description:
-        "Comment on an issue or pull request in your repository: a suggestion, findings from the code, a status update. payload: { number, body (markdown) }.",
+        "Comment on an issue or pull request in your repository: a suggestion, findings from the code, a status update. payload: { number, body (markdown) }. Leave out names, contact details, prices, quantities and order references: the server removes any it finds and says so in `removed`.",
       validate: (payload, ctx) => {
         parseComment(payload);
         if (!o.locate(ctx.vertical)) throw new Error(`${ctx.vertical} has no coding role with a repository`);
@@ -281,14 +317,15 @@ export function createCodeExecutors(
       execute: async (payload, ctx) => {
         const c = parseComment(payload);
         const where = repoOf(ctx.vertical);
+        const { texts, removed } = await clean({ body: c.body });
         const created = await api<{ id?: number; html_url?: string; message?: string }>(`/repos/${where.repo}/issues/${c.number}/comments`, {
           method: "POST",
-          body: { body: `${c.body}\n\n_From the Command Centre Software Lead._` },
+          body: { body: `${texts.body}\n\n_From the Command Centre Software Lead._` },
         });
         if (created.status === 404) throw new Error(`There is no issue or pull request #${c.number} in ${where.repo}`);
         if (created.status === 403 || created.status === 401) throw new Error(githubIssueAccess(created, where.repo, `comment on #${c.number}`));
         if (created.status >= 300 || !created.json.id) throw new Error(`GitHub refused the comment: ${created.json.message ?? `HTTP ${created.status}`}`);
-        return { number: c.number, url: created.json.html_url };
+        return { number: c.number, url: created.json.html_url, ...(removed ? { removed } : {}) };
       },
     },
     "github.pr.create": {

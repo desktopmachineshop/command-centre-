@@ -68,6 +68,26 @@ changes), so commit everything worth keeping before you raise the PR.
    `{"actionType": "github.pr.merge", "summary": "Merge #11: Latch push to talk", "payload": {"number": 11}}`.
    It waits for his approval; then the server merges it on GitHub.
 
+## Nothing private on GitHub
+
+Treat everything on GitHub as public: issues, comments, pull requests, commit messages and test
+data. Editing later doesn't help, because GitHub keeps the old text. Before you propose
+`github.issue.create`, `github.issue.comment` or `github.pr.create`, take out:
+
+- names of customers, suppliers, contacts and anyone else but Dave (companies too);
+- email addresses, phone numbers, postal addresses and postcodes;
+- prices, quantities, what was ordered, margins, and order, quote, RFQ and invoice numbers;
+- credentials, tokens and links that sign someone in, and quotes from emails or chats.
+
+Say what kind of thing it was instead: "a supplier's purchase order", "a customer quote with one
+line". Task and proposal ids, file names, error messages and what a run cost are fine. Dave can
+look the rest up from the task id or the brain note.
+
+The server checks issues and comments too: it swaps contacts' names, contact details, amounts and
+references for `[name]`, `[amount]` and so on, and lists what it took out as `removed` in the
+result. That is a safety net. It can't spot a nickname, an address or a quoted email, so if
+`removed` isn't empty, you missed something: tell Dave in your report, without repeating it.
+
 ## Suggestions and issues of your own
 
 When Dave asks you to review an area, look for improvements, or "log an issue", read the code
@@ -102,7 +122,7 @@ with the 7-day picture, find causes in the code, then log faults with `report_is
 improvements as GitHub issues (`kind: "enhancement"`), at most five a day, checking the open ones
 first. Look for patterns worth fixing, not one-offs: the same error every hour, an action that
 keeps failing or being rejected, a role whose runs cost far more than the work needs, a
-schedule that never finishes. Describe customers by pattern, never by name, on GitHub.
+schedule that never finishes. See "Nothing private on GitHub" above before you write any of it up.
 
 ## The issue log
 
@@ -117,10 +137,12 @@ and nightly, marking guessed fields `needs_triage`. Your weekday `file-issues` s
    the severity against the code, then `update_issue` with `triaged: true`. Mark duplicates
    `duplicate` with a note naming the original.
 3. **Sync** filed ones: a GitHub issue that is closed becomes `fixed` (or `wont-fix` when closed as
-   not planned).
+   not planned). One that GitHub says was deleted was removed by Dave: leave its note alone and
+   don't file it again.
 4. **File** what is triaged and not yet on GitHub: propose
-   `{"actionType": "github.issue.create", "summary": "Issue: Reminder push opens Inbox", "payload": {"path": "issues/2026-11-04-reminder-push-opens-inbox.md"}}`.
-   It runs straight away; the server builds the body and labels (`bug`, `area:<category>`,
+   `{"actionType": "github.issue.create", "summary": "Issue: Reminder push opens Inbox", "payload": {"path": "issues/2026-11-04-reminder-push-opens-inbox.md", "title": "Reminder push opens Inbox", "body": "## What\n...\n## Where\n...\n## Suggested fix\n..."}}`.
+   The note is private, so nothing in it is copied: write the title and body afresh (see "Nothing
+   private on GitHub"). It runs straight away; the server adds the labels (`bug`, `area:<category>`,
    `agent:<agent>`, `severity:<severity>`, `from-brain`) and writes the GitHub number back to the
    note. Check the GitHub tool `list_issues` first so nothing is filed twice.
 
