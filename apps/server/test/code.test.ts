@@ -177,7 +177,7 @@ describe.skipIf(!DB_URL)("Software Lead: coding in a checkout and raising PRs (i
   it("never copies a private note to GitHub, and takes private details out of what the agent wrote", async () => {
     const { issue } = await reportIssue(ctx.server.brain, {
       title: "Handoff for Spindle Supplies refused",
-      description: "RFQ P00042 (vendor Spindle Supplies) at $2.40 per collet could not be routed.",
+      description: "RFQ P00042 (vendor Spindle Supplies) at $9.75 per collet could not be routed.",
       category: "agent",
       agent: "chief-of-staff",
       reportedBy: "chief-of-staff",
@@ -190,11 +190,11 @@ describe.skipIf(!DB_URL)("Software Lead: coding in a checkout and raising PRs (i
     expect(api.length).toBe(before);
 
     // The agent forgot to leave things out: the server takes them out, and says what kind they were.
-    const filed = await propose("github.issue.create", { path: issue.path, title: "Handoff for spindle supplies refused", body: "RFQ P00042 from Spindle Supplies Ltd ($2.40 per collet) could not be routed." });
+    const filed = await propose("github.issue.create", { path: issue.path, title: "Handoff for spindle supplies refused", body: "RFQ P00042 from Spindle Supplies Ltd ($9.75 per collet) could not be routed." });
     expect(filed.result).toMatchObject({ ok: true, result: { number: 7, removed: { name: 2, reference: 1, amount: 1 } } });
     expect(api.at(-1)!.body.title).toBe("Handoff for [name] refused");
     expect(api.at(-1)!.body.body).toContain("RFQ [reference] from [name] ([amount] per collet) could not be routed.");
-    expect(JSON.stringify(api.at(-1)!.body)).not.toMatch(/spindle|P00042|2\.40/i);
+    expect(JSON.stringify(api.at(-1)!.body)).not.toMatch(/spindle|P00042|9\.75/i);
 
     const own = await propose("github.issue.create", { title: "Quote for Spindle Supplies failed", body: "Mail jane@example.com", labels: ["supplier:Spindle Supplies", "area:agent"] });
     expect(own.result).toMatchObject({ ok: true, result: { removed: { name: 2, email: 1 } } });

@@ -39,16 +39,16 @@ describe("publicText", () => {
   });
 
   it("takes out amounts", () => {
-    expect(clean("20 at £4.33, $2.40 each, €1,250.00, £3k, £10-£12 or 50 GBP")).toBe("20 at [amount], [amount] each, [amount], [amount], [amount] or [amount]");
+    expect(clean("20 at £7.25, $9.75 each, €1,250.00, £3k, £10-£12 or 50 GBP")).toBe("20 at [amount], [amount] each, [amount], [amount], [amount] or [amount]");
   });
 
   it("keeps what a run cost, but not a price that mentions a run", () => {
     const cost = "Four runs recorded $1.14 and $1.18.\nEach pair cost about $0.08-0.16 per run. The session's total was $5.84.";
     expect(clean(cost)).toBe(cost);
-    expect(clean("The run updated the supplier's quote to $2.40.")).toBe("The run updated the supplier's quote to [amount].");
+    expect(clean("The run updated the supplier's quote to $9.75.")).toBe("The run updated the supplier's quote to [amount].");
     expect(clean("A production run at $400.")).toBe("A production run at [amount].");
     expect(clean("The run took £4.")).toBe("The run took [amount]."); // runs are billed in dollars
-    expect(clean("Four runs cost $1.14. It sold for $66.90.")).toBe("Four runs cost $1.14. It sold for [amount].");
+    expect(clean("Four runs cost $1.14. It sold for $31.50.")).toBe("Four runs cost $1.14. It sold for [amount].");
   });
 
   it("takes out credentials", () => {
